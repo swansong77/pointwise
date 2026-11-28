@@ -14,6 +14,7 @@ describe('TwoFactorService', () => {
   let prisma: PrismaMock;
   let notify: jest.Mock;
   let svc: TwoFactorService;
+  let throttle: { assertMayTry: jest.Mock; recordFailure: jest.Mock; clear: jest.Mock };
   const secret = newTotpSecret();
   const now = new Date(1_800_000_000_000);
   const code = (d = 0) => hotp(secret, stepAt(now.getTime()) + d);
@@ -21,7 +22,8 @@ describe('TwoFactorService', () => {
   beforeEach(() => {
     prisma = createPrismaMock();
     notify = jest.fn();
-    svc = new TwoFactorService(prisma as never, { notify } as never);
+    throttle = { assertMayTry: jest.fn(), recordFailure: jest.fn(), clear: jest.fn() };
+    svc = new TwoFactorService(prisma as never, { notify } as never, throttle as never);
     prisma.auditLog.create.mockResolvedValue({});
     prisma.profile.findUnique.mockResolvedValue(null);
   });
@@ -73,11 +75,17 @@ describe('TwoFactorService', () => {
     expect(await svc.verify('u1', code(), now)).toBeNull();
   });
 
-  it('turning it off needs a code; the person is told; the administrator can reset it', async () => {
+  it('turning it off needs a code, and wrong codes count in the per-account wait; the person is told; the administrator can reset it', async () => {
     prisma.twoFactor.findUnique.mockResolvedValue({ userId: 'u1', secretEnc: encryptSecret(secret), enabledAt: now, lastStep: 0 });
     prisma.twoFactor.updateMany.mockResolvedValue({ count: 0 });
+    prisma.user.findUnique.mockResolvedValue({ id: 'u1', email: 'a@b.co' });
     await expect(svc.disable('u1', '000000')).rejects.toBeInstanceOf(BadRequestException);
+    expect(throttle.assertMayTry).toHaveBeenCalledWith('a@b.co');
+    expect(throttle.recordFailure).toHaveBeenCalledWith('a@b.co');
     expect(prisma.twoFactor.deleteMany).not.toHaveBeenCalled();
+    throttle.assertMayTry.mockRejectedValueOnce(new Error('wait'));
+    await expect(svc.regenerate('u1', '000000')).rejects.toThrow('wait');
+    expect(prisma.recoveryCode.deleteMany).not.toHaveBeenCalled();
     prisma.user.findUnique.mockResolvedValue({ id: 'u2' });
     await svc.adminReset('admin', 'u2');
     expect(prisma.twoFactor.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u2' } });
@@ -99,7 +107,7 @@ describe('sign-in with two-step on', () => {
     prisma = createPrismaMock();
     throttle = { assertMayTry: jest.fn(), recordFailure: jest.fn().mockResolvedValue({ failures: 1, waitSec: 0 }), clear: jest.fn(), notifyAt: 10 };
     twoFactor = { isEnabled: jest.fn().mockResolvedValue(true), verify: jest.fn() };
-    svc = new AuthService(prisma as never, jwt, configMock() as never, { send: jest.fn() } as never, throttle as never, { notify: jest.fn() } as never, twoFactor as never);
+    svc = new AuthService(prisma as never, jwt, configMock() as never, { send: jest.fn() } as never, throttle as never, { notify: jest.fn() } as never, twoFactor as never, {} as never);
     prisma.refreshToken.create.mockResolvedValue({});
     prisma.analyticsEvent.create.mockResolvedValue({});
     user.passwordHash = await argon2.hash('correct-horse-1', { type: argon2.argon2id });

@@ -4,6 +4,7 @@ import { PrismaService } from '../common/prisma.service';
 import { MEMBER_HOME } from '../domain/member-access';
 import { hashRecoveryCode, looksLikeRecoveryCode, matchTotp, newRecoveryCodes, newTotpSecret, otpauthUri } from '../domain/totp';
 import { NotificationsService } from '../notifications/notifications.service';
+import { LoginThrottleService } from './login-throttle.service';
 
 /** A household member's own settings page (their notices point there). */
 const MEMBER_SETTINGS = `${MEMBER_HOME}/settings`;
@@ -26,6 +27,7 @@ export class TwoFactorService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly throttle: LoginThrottleService,
   ) {}
 
   async status(userId: string): Promise<TwoFactorStatus> {
@@ -87,9 +89,24 @@ export class TwoFactorService {
     return claimed.count === 1 ? 'APP' : null;
   }
 
+  /**
+   * A code asked for while signed in (turning off, new recovery codes). Wrong codes count in the same per-account wait as sign-in, so a
+   * stolen session cannot guess its way through six digits.
+   */
+  private async verifyChange(userId: string, code: string): Promise<void> {
+    const email = (await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } }))?.email;
+    if (!email) throw new NotFoundException('User not found');
+    await this.throttle.assertMayTry(email);
+    if (!(await this.verify(userId, code))) {
+      await this.throttle.recordFailure(email);
+      throw new BadRequestException('That code is not right.');
+    }
+    await this.throttle.clear(email);
+  }
+
   /** Ten new recovery codes (the old ones stop working). Needs a current code. */
   async regenerate(userId: string, code: string): Promise<{ recoveryCodes: string[] }> {
-    if (!(await this.verify(userId, code))) throw new BadRequestException('That code is not right.');
+    await this.verifyChange(userId, code);
     const recoveryCodes = newRecoveryCodes();
     await this.prisma.$transaction([
       this.prisma.recoveryCode.deleteMany({ where: { userId } }),
@@ -101,7 +118,7 @@ export class TwoFactorService {
 
   /** Turns two-step off. Needs a current app code or a recovery code, so a stolen session alone cannot do it. */
   async disable(userId: string, code: string): Promise<void> {
-    if (!(await this.verify(userId, code))) throw new BadRequestException('That code is not right.');
+    await this.verifyChange(userId, code);
     await this.remove(userId, userId, 'auth.2fa.disabled');
     await this.tell(userId, 'Two-step sign-in was turned off', 'Two-step sign-in was turned off for your account. If this was not you, change your password and turn it on again.');
   }

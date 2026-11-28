@@ -33,8 +33,18 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | M-1 | Medium (partially mitigated) | `POST /auth/oauth` trusts the caller after checking a shared secret. If `INTERNAL_API_SECRET` leaks, anyone who can reach the API can mint tokens for any email. **Mitigated during review:** the Next.js rewrite now excludes `auth/oauth`, so browsers get 404 through the public origin (regex verified; E2E PW-SMK-04). Still open: in the dev compose file the API is also published directly on :4000. | In production, do not publish the API port (only the frontend/edge is public); additionally verify the provider `id_token` signature server-side instead of relying on a shared secret alone. |
 | M-2 | Medium | ~~Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching).~~ **Fixed 2026-11-28** (security phase 2, below). | — |
 | M-3 | Medium | ~~CSP `script-src 'unsafe-inline'`.~~ **Fixed 2026-11-28** (security phase 3, below). | — |
-| M-4 | Medium | No passkeys yet (the analyzed app defaults to passkeys). Per-account throttling and authenticator-app two-step sign-in: **fixed 2026-11-28**, see below. | WebAuthn passkeys (security phase 5). |
+| M-4 | Medium | ~~No account-level throttling, MFA or passkeys.~~ **Fixed 2026-11-28**: per-account throttling (phase 1), authenticator-app two-step sign-in (phase 4), passkeys (phase 5). | — |
 | L-1…L-6 | Low | See table above. | — |
+
+### Security hardening, phase 5: passkeys (2026-11-28) — closes M-4
+
+| Control | Detail | Evidence |
+|---|---|---|
+| WebAuthn | SimpleWebAuthn 13.3 (MIT): `residentKey: required`, `userVerification: required` (fingerprint, face or device PIN), `attestation: none`. RP ID and expected origins come from `APP_URL` (override: `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS`); https only, except localhost. | INT `passkeys.int-spec` (software authenticator), PW-PASSKEY-01/02 (Chromium virtual authenticator) |
+| Challenges | Stored server-side (`AuthChallenge`), single use (atomic claim), 5 minutes, bound to their purpose and, when adding a passkey, to the account; expired ones are cleared as new ones are made. | INT (replay, expiry, purpose, other account) |
+| Sign-in | Usernameless: the browser offers this server's passkeys. The returned `userHandle` must match the passkey's account; every failure gets the same answer; the signature counter is updated. A passkey sign-in skips the authenticator-app step (it already verified the person). | INT (wrong origin, no user verification, other account's handle, unknown or removed passkey) |
+| Storage | Only the public key, credential id, counter, transports and a name (`Passkey`); not in a member's own export (tied to this server's address); `Bytes` column backed up as base64. Adding a passkey notifies the person; adding and removing are audited. Up to 20 per account. | INT |
+| UI | Settings and a member's My settings list, rename, add and remove passkeys; the sign-in page offers *Sign in with a passkey* only where the browser can use one; a plain-http address explains why not. | FE `passkeys.test` |
 
 ### Security hardening, phase 4: two-step sign-in with an authenticator app (2026-11-28)
 

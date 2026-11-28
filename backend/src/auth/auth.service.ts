@@ -11,6 +11,8 @@ import { hashInviteToken, inviteState } from '../domain/member-access';
 import { AcceptInviteDto, OAuthExchangeDto, RegisterDto } from './dto/auth.dto';
 import { LoginThrottleService } from './login-throttle.service';
 import { TwoFactorService } from './two-factor.service';
+import { PasskeyService } from './passkey.service';
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MEMBER_HOME } from '../domain/member-access';
 import { CONFIRM_LINK_TTL_MS, CONFIRM_RESEND_GAP_MS, mailEnabled, oauthLinkDecision, signupOpen } from '../domain/account-access';
@@ -51,6 +53,7 @@ export class AuthService {
     private readonly throttle: LoginThrottleService,
     private readonly notifications: NotificationsService,
     private readonly twoFactor: TwoFactorService,
+    private readonly passkeys: PasskeyService,
   ) {}
 
   private get accessTtl(): number {
@@ -166,6 +169,15 @@ export class AuthService {
     }
     await this.throttle.clear(email);
     await this.track(user.id, 'user_logged_in', { method: 'password' });
+    return this.issueTokens(user);
+  }
+
+  /** Passkey sign-in. The passkey checked the person (fingerprint, face or device PIN), so no authenticator code is asked. */
+  async loginWithPasskey(challengeId: string, response: AuthenticationResponseJSON): Promise<TokenPair> {
+    const userId = await this.passkeys.authenticate(challengeId, response);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    await this.throttle.clear(user.email);
+    await this.track(user.id, 'user_logged_in', { method: 'passkey' });
     return this.issueTokens(user);
   }
 

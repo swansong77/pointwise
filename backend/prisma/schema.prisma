@@ -89,6 +89,7 @@ model User {
   emailConfirmations   EmailVerificationToken[]
   twoFactor            TwoFactor?
   recoveryCodes        RecoveryCode[]
+  passkeys             Passkey[]
   statementImports     StatementImport[]
   loyaltyAccounts      LoyaltyAccount[]
   loyaltyEvents        LoyaltyEvent[]
@@ -110,6 +111,39 @@ model TwoFactor {
   lastStep  Int       @default(0)
   createdAt DateTime  @default(now())
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// A passkey (WebAuthn credential) that signs this person in without a password (security M-4). Only the public key is stored.
+model Passkey {
+  id           String    @id @default(uuid())
+  userId       String
+  /// the authenticator's credential id, base64url
+  credentialId String    @unique
+  publicKey    Bytes
+  counter      Int       @default(0)
+  transports   String[]
+  /// singleDevice or multiDevice (synced, for example iCloud Keychain or Google Password Manager)
+  deviceType   String
+  backedUp     Boolean   @default(false)
+  name         String
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// A WebAuthn challenge: single use, 5 minutes. userId is set for adding a passkey, empty for signing in.
+model AuthChallenge {
+  id        String    @id @default(uuid())
+  challenge String
+  purpose   String
+  userId    String?
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([expiresAt])
 }
 
 /// Single-use codes for a lost phone. Only SHA-256(userId:code) is stored.

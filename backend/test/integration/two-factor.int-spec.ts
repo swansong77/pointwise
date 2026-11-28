@@ -98,6 +98,15 @@ describe('two-step sign-in', () => {
     expect((await pw(u.email).expect(200)).body.accessToken).toBeTruthy();
   });
 
+  it('a signed-in session cannot guess codes to turn two-step off: wrong codes start the per-account wait', async () => {
+    const u = await withTwoStep();
+    const token = (await mfa((await pw(u.email)).body.mfaToken, codeAt(u.secret, 1)).expect(200)).body.accessToken as string;
+    for (let i = 0; i < 5; i++) await api(app).post(`${V}/me/two-factor/disable`).set(bearer(token)).send({ code: '000000' }).expect(400);
+    const res = await api(app).post(`${V}/me/two-factor/disable`).set(bearer(token)).send({ code: u.recovery[0] });
+    expect(res.status).toBe(429);
+    expect(await prisma.twoFactor.count({ where: { userId: u.userId } })).toBe(1);
+  });
+
   it('the administrator can reset it (audited, the person is told); others cannot', async () => {
     const u = await withTwoStep();
     const other = await register(app);

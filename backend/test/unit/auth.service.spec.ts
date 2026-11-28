@@ -20,7 +20,7 @@ describe('AuthService', () => {
     throttle = { assertMayTry: jest.fn().mockResolvedValue(undefined), recordFailure: jest.fn().mockResolvedValue({ failures: 1, waitSec: 0 }), clear: jest.fn(), notifyAt: 10 };
     notifications = { notify: jest.fn().mockResolvedValue({}) };
     twoFactor = { isEnabled: jest.fn().mockResolvedValue(false), verify: jest.fn() };
-    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, notifications as never, twoFactor as never);
+    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, notifications as never, twoFactor as never, {} as never);
     prisma.refreshToken.create.mockResolvedValue({});
     prisma.analyticsEvent.create.mockResolvedValue({});
     user.passwordHash = await argon2.hash('correct-horse-1', { type: argon2.argon2id });

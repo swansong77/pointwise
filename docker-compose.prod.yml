@@ -41,6 +41,9 @@ x-backend-env: &backend-env
   LOGIN_MAX_DELAY_SEC: ${LOGIN_MAX_DELAY_SEC:-900}
   # false closes public sign-up (new installs write false; unset keeps sign-up open as before)
   PUBLIC_SIGNUP: ${PUBLIC_SIGNUP:-true}
+  # passkeys belong to the app's address (APP_URL); set these only to serve them on another one
+  WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+  WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
   RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-100}
   # encrypted backups: the nightly backup runs only when BACKUP_PASSPHRASE is set (12+ characters)
   BACKUP_DIR: /var/backups/pointwise

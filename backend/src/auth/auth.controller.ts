@@ -1,17 +1,22 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { AuthUser, CurrentUser, MemberSafe, Public } from '../common/decorators';
 import { AuthService } from './auth.service';
 import { TwoFactorService } from './two-factor.service';
-import { AcceptInviteDto, ConfirmEmailDto, ForgotPasswordDto, LoginMfaDto, TwoFactorCodeDto, LoginDto, OAuthExchangeDto, RefreshDto, RegisterDto, ResetPasswordDto, TokenPairDto } from './dto/auth.dto';
+import { PasskeyService } from './passkey.service';
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
+import { AcceptInviteDto, ConfirmEmailDto, ForgotPasswordDto, LoginMfaDto, PasskeyLoginDto, PasskeyRegisterDto, PasskeyRenameDto, TwoFactorCodeDto, LoginDto, OAuthExchangeDto, RefreshDto, RegisterDto, ResetPasswordDto, TokenPairDto } from './dto/auth.dto';
 
 @ApiTags('auth')
 @Public()
 @Throttle({ default: { limit: Number(process.env.AUTH_RATE_LIMIT_PER_MIN ?? 10), ttl: 60_000 } })
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly passkeys: PasskeyService,
+  ) {}
 
   /** Whether this server takes sign-ups and sends email (the sign-in and sign-up pages adapt). */
   @Get('options')
@@ -44,6 +49,20 @@ export class AuthController {
   @ApiOkResponse({ type: TokenPairDto })
   loginMfa(@Body() dto: LoginMfaDto) {
     return this.auth.loginMfa(dto.mfaToken, dto.code);
+  }
+
+  /** Starts a passkey sign-in: a single-use challenge (5 minutes). */
+  @Post('passkey/options')
+  @HttpCode(200)
+  passkeyOptions() {
+    return this.passkeys.authenticationOptions();
+  }
+
+  @Post('passkey')
+  @HttpCode(200)
+  @ApiOkResponse({ type: TokenPairDto })
+  passkeyLogin(@Body() dto: PasskeyLoginDto) {
+    return this.auth.loginWithPasskey(dto.challengeId, dto.response as unknown as AuthenticationResponseJSON);
   }
 
   @Post('refresh')
@@ -103,7 +122,7 @@ export class EmailConfirmationController {
   @Post('confirm')
   @MemberSafe()
   @HttpCode(200)
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Throttle({ default: { limit: Math.max(5, Number(process.env.AUTH_RATE_LIMIT_PER_MIN ?? 5) / 2), ttl: 60_000 } })
   request(@CurrentUser() u: AuthUser) {
     return this.auth.requestConfirmation(u.sub);
   }
@@ -113,7 +132,7 @@ export class EmailConfirmationController {
 @ApiTags('me')
 @ApiBearerAuth()
 @Controller('me/two-factor')
-@Throttle({ default: { limit: 10, ttl: 60_000 } })
+@Throttle({ default: { limit: Number(process.env.AUTH_RATE_LIMIT_PER_MIN ?? 10), ttl: 60_000 } })
 export class TwoFactorController {
   constructor(private readonly twoFactor: TwoFactorService) {}
 
@@ -134,5 +153,30 @@ export class TwoFactorController {
   }
   @Post('disable') @MemberSafe() @HttpCode(204) async disable(@CurrentUser() u: AuthUser, @Body() dto: TwoFactorCodeDto) {
     await this.twoFactor.disable(u.sub, dto.code);
+  }
+}
+
+/** The signed-in person's own passkeys. Household members may add passkeys for their own sign-in. */
+@ApiTags('me')
+@ApiBearerAuth()
+@Controller('me/passkeys')
+@Throttle({ default: { limit: 2 * Number(process.env.AUTH_RATE_LIMIT_PER_MIN ?? 10), ttl: 60_000 } })
+export class PasskeyController {
+  constructor(private readonly passkeys: PasskeyService) {}
+
+  @Get() @MemberSafe() list(@CurrentUser() u: AuthUser) {
+    return this.passkeys.list(u.sub);
+  }
+  @Post('options') @MemberSafe() @HttpCode(200) options(@CurrentUser() u: AuthUser) {
+    return this.passkeys.registrationOptions(u.sub);
+  }
+  @Post() @MemberSafe() add(@CurrentUser() u: AuthUser, @Body() dto: PasskeyRegisterDto) {
+    return this.passkeys.register(u.sub, dto.challengeId, dto.response as unknown as RegistrationResponseJSON, dto.name);
+  }
+  @Patch(':id') @MemberSafe() @HttpCode(204) async rename(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PasskeyRenameDto) {
+    await this.passkeys.rename(u.sub, id, dto.name);
+  }
+  @Delete(':id') @MemberSafe() @HttpCode(204) async remove(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.passkeys.remove(u.sub, id);
   }
 }
