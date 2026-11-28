@@ -13,6 +13,7 @@ import { CopilotSettingsSection } from '@/components/copilot-settings';
 import { NotificationPrefs } from '@/components/notification-prefs';
 import { clearOfflineData } from '@/lib/offline';
 import { EmailConfirmation } from '@/components/email-confirmation';
+import { TwoFactorSettings } from '@/components/two-factor-settings';
 
 interface Me {
   id: string;
@@ -22,6 +23,11 @@ interface Me {
   hasPassword: boolean;
   emailVerified: string | null;
   accounts: Array<{ provider: string }>;
+}
+
+function SecuritySection() {
+  const me = useAuthedQuery<Me>(['me'], '/me');
+  return me.data ? <TwoFactorSettings account={me.data.email} /> : null;
 }
 
 function ProfileSection() {
@@ -165,6 +171,7 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <PageHeader title="Settings" />
       <ProfileSection />
+      <SecuritySection />
       <SubscriptionSection />
       <NotificationPrefs />
       <AiSettingsSection />

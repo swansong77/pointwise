@@ -10,6 +10,7 @@ describe('AuthService', () => {
   let mail: { send: jest.Mock };
   let throttle: { assertMayTry: jest.Mock; recordFailure: jest.Mock; clear: jest.Mock; notifyAt: number };
   let notifications: { notify: jest.Mock };
+  let twoFactor: { isEnabled: jest.Mock; verify: jest.Mock };
   let svc: AuthService;
   const user = { id: 'u1', email: 'a@b.co', name: 'A', role: 'USER', passwordHash: '', deletedAt: null, emailVerified: null };
 
@@ -18,7 +19,8 @@ describe('AuthService', () => {
     mail = { send: jest.fn().mockResolvedValue(true) };
     throttle = { assertMayTry: jest.fn().mockResolvedValue(undefined), recordFailure: jest.fn().mockResolvedValue({ failures: 1, waitSec: 0 }), clear: jest.fn(), notifyAt: 10 };
     notifications = { notify: jest.fn().mockResolvedValue({}) };
-    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, notifications as never);
+    twoFactor = { isEnabled: jest.fn().mockResolvedValue(false), verify: jest.fn() };
+    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, notifications as never, twoFactor as never);
     prisma.refreshToken.create.mockResolvedValue({});
     prisma.analyticsEvent.create.mockResolvedValue({});
     user.passwordHash = await argon2.hash('correct-horse-1', { type: argon2.argon2id });

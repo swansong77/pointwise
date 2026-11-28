@@ -10,11 +10,20 @@ import { isTrustedInternal } from '../common/throttler.guard';
 import { hashInviteToken, inviteState } from '../domain/member-access';
 import { AcceptInviteDto, OAuthExchangeDto, RegisterDto } from './dto/auth.dto';
 import { LoginThrottleService } from './login-throttle.service';
+import { TwoFactorService } from './two-factor.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MEMBER_HOME } from '../domain/member-access';
 import { CONFIRM_LINK_TTL_MS, CONFIRM_RESEND_GAP_MS, mailEnabled, oauthLinkDecision, signupOpen } from '../domain/account-access';
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/** Password accepted, but the account has two-step sign-in: the code comes next, with this short-lived ticket (5 minutes). */
+export interface MfaChallenge {
+  mfaRequired: true;
+  mfaToken: string;
+}
+
+const MFA_TTL_SEC = 300;
 
 export interface TokenPair {
   accessToken: string;
@@ -41,6 +50,7 @@ export class AuthService {
     private readonly mail: MailService,
     private readonly throttle: LoginThrottleService,
     private readonly notifications: NotificationsService,
+    private readonly twoFactor: TwoFactorService,
   ) {}
 
   private get accessTtl(): number {
@@ -137,7 +147,7 @@ export class AuthService {
     return { email: rec.email };
   }
 
-  async login(email: string, password: string): Promise<TokenPair> {
+  async login(email: string, password: string): Promise<TokenPair | MfaChallenge> {
     // per-account wait after repeated wrong passwords (M-4); checked before any password work, for known and unknown addresses alike
     await this.throttle.assertMayTry(email);
     const user = await this.prisma.user.findUnique({ where: { email } });
@@ -149,8 +159,38 @@ export class AuthService {
       if (user && !user.deletedAt && failures === this.throttle.notifyAt) await this.warnOwner(user.id, failures);
       throw new UnauthorizedException('Invalid email or password');
     }
+    if (await this.twoFactor.isEnabled(user.id)) {
+      // the run of failures is not cleared yet: a wrong code still counts towards the same wait
+      const mfaToken = await this.jwt.signAsync({ sub: user.id, typ: 'mfa' }, { secret: this.config.getOrThrow<string>('JWT_ACCESS_SECRET'), expiresIn: MFA_TTL_SEC });
+      return { mfaRequired: true, mfaToken };
+    }
     await this.throttle.clear(email);
     await this.track(user.id, 'user_logged_in', { method: 'password' });
+    return this.issueTokens(user);
+  }
+
+  /** The second step: the ticket from `login` plus a code from the authenticator app (or a recovery code). */
+  async loginMfa(mfaToken: string, code: string): Promise<TokenPair> {
+    const expired = () => new UnauthorizedException('The sign-in took too long. Enter your email and password again.');
+    let sub: string;
+    try {
+      const p = await this.jwt.verifyAsync<{ sub: string; typ: string }>(mfaToken, { secret: this.config.getOrThrow<string>('JWT_ACCESS_SECRET') });
+      if (p.typ !== 'mfa') throw new Error('wrong type');
+      sub = p.sub;
+    } catch {
+      throw expired();
+    }
+    const user = await this.prisma.user.findUnique({ where: { id: sub } });
+    if (!user || user.deletedAt) throw expired();
+    await this.throttle.assertMayTry(user.email);
+    const how = await this.twoFactor.verify(user.id, code);
+    if (!how) {
+      const { failures } = await this.throttle.recordFailure(user.email);
+      if (failures === this.throttle.notifyAt) await this.warnOwner(user.id, failures);
+      throw new UnauthorizedException('That code is not right. Use the newest code from your app, or a recovery code.');
+    }
+    await this.throttle.clear(user.email);
+    await this.track(user.id, 'user_logged_in', { method: 'password', secondStep: how === 'APP' ? 'app' : 'recovery' });
     return this.issueTokens(user);
   }
 
@@ -329,7 +369,7 @@ export class AuthService {
         userId,
         'SYSTEM',
         'Repeated failed sign-ins',
-        `Someone entered a wrong password for your account ${failures} times in a row. Each further try now has to wait. If this was not you, change your password.`,
+        `Someone entered a wrong password or sign-in code for your account ${failures} times in a row. Each further try now has to wait. If this was not you, change your password.`,
         isMember ? MEMBER_HOME : '/settings',
       );
       await this.prisma.auditLog.create({ data: { actorId: userId, action: 'auth.login.repeated-failures', entity: 'User', entityId: userId } });

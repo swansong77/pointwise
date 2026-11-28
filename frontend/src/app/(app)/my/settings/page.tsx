@@ -1,6 +1,7 @@
 'use client';
 
 import { EmailConfirmation } from '@/components/email-confirmation';
+import { TwoFactorSettings } from '@/components/two-factor-settings';
 import { NotificationPrefs } from '@/components/notification-prefs';
 import { PageHeader, Panel, Spinner } from '@/components/ui';
 import type { MemberMe } from '@/lib/member';
@@ -23,6 +24,7 @@ export default function MySettingsPage() {
           </div>
         </Panel>
       )}
+      {me.data && <TwoFactorSettings account={me.data.email} />}
       <NotificationPrefs member />
     </div>
   );

@@ -31,7 +31,8 @@ Start with **cards, then statements, then loyalty**. That alone gives you most o
 ## Step 1: Sign in and set up your household
 
 1. Open the address the server owner gave you and sign in with the account they made for you (change the password in **Settings**). If their server is open for sign-up, you can **sign up** instead, with a password of at least 10 characters, with a letter and a non-letter. Then confirm your email address: open the link in the email, or choose **Send confirmation email** in **Settings**.
-2. Open **Household**.
+2. **Turn on two-step sign-in (recommended).** In **Settings**, **Two-step sign-in**, choose **Set up two-step sign-in**, scan the QR code with an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden and others; all free), and type the 6-digit code it shows. Save the ten **recovery codes** it then shows, once, somewhere apart from your phone: each signs you in once if you lose the phone. From then on, signing in with your password also asks for the code from the app. Members with their own sign-in find the same section in **My settings**. If someone loses both their phone and their recovery codes, the administrator can turn it off for them (**Admin**, **Users**, **Reset**) after checking with them. Signing in with Google or Apple uses their own protection and does not ask for this code.
+3. Open **Household**.
 
 **How a household works.** One person, the *account owner*, holds the household. Everyone else in the family is a **member inside that account**: a spouse, a partner, children, parents. Every member has a name and a role. By default the account owner enters and looks at everything, per person or combined. A member can also be given **their own sign-in** (below).
 

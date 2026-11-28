@@ -77,3 +77,43 @@ describe('oauthRefusal', () => {
     expect(oauthRefusal(new Error('network'))).toBe('OAuthSignin');
   });
 });
+
+describe('two-step sign-in on the sign-in page', () => {
+  beforeEach(() => {
+    push.mockReset();
+    signIn.mockReset();
+    search = new URLSearchParams();
+  });
+
+  it('asks for the code after a right password, then signs in with the ticket', async () => {
+    const { LoginForm: Form } = await import('@/app/login/login-form');
+    signIn.mockResolvedValueOnce({ ok: false, error: 'MFA_REQUIRED:ticket-abc' }).mockResolvedValueOnce({ ok: true, error: null });
+    render(<Form providers={{ google: false, apple: false }} />);
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'a@b.co' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByTestId('mfa-step')).toBeTruthy();
+    expect(screen.queryByLabelText('Password')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Code'), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/dashboard'));
+    expect(signIn).toHaveBeenLastCalledWith('credentials', { mfaToken: 'ticket-abc', code: '123456', redirect: false });
+  });
+
+  it('a wrong code asks again; an expired ticket starts over from the password', async () => {
+    const { LoginForm: Form } = await import('@/app/login/login-form');
+    signIn
+      .mockResolvedValueOnce({ ok: false, error: 'MFA_REQUIRED:ticket-abc' })
+      .mockResolvedValueOnce({ ok: false, error: 'CredentialsSignin' })
+      .mockResolvedValueOnce({ ok: false, error: 'MFA_EXPIRED' });
+    render(<Form providers={{ google: false, apple: false }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    fireEvent.change(await screen.findByLabelText('Code'), { target: { value: '000000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('That code is not right');
+    fireEvent.click(screen.getByRole('button', { name: 'Verify' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('took too long');
+    expect(screen.getByLabelText('Password')).toBeTruthy();
+    expect(push).not.toHaveBeenCalled();
+  });
+});

@@ -68,6 +68,14 @@ export function oauthRefusal(e: unknown): 'EmailNotConfirmed' | 'SignupClosed' |
   return 'OAuthSignin';
 }
 
+interface MfaChallenge {
+  mfaRequired: true;
+  mfaToken: string;
+}
+/** Sign-in errors for the two-step page: "MFA_REQUIRED:<ticket>" (ask for the code) and "MFA_EXPIRED" (start again). */
+export const MFA_REQUIRED = 'MFA_REQUIRED';
+export const MFA_EXPIRED = 'MFA_EXPIRED';
+
 /** What a sign-in error tells the browser: a wait (per-account or per-address limit) is passed on as "TOO_MANY:<seconds>". */
 export const TOO_MANY = 'TOO_MANY';
 
@@ -99,14 +107,30 @@ const providers: NextAuthOptions['providers'] = [
   CredentialsProvider({
     id: 'credentials',
     name: 'Email',
-    credentials: { email: { label: 'Email', type: 'email' }, password: { label: 'Password', type: 'password' } },
+    credentials: {
+      email: { label: 'Email', type: 'email' },
+      password: { label: 'Password', type: 'password' },
+      // second step when the account has two-step sign-in: the ticket from the first step and the code from the app
+      mfaToken: { label: 'Ticket', type: 'text' },
+      code: { label: 'Code', type: 'text' },
+    },
     async authorize(credentials, req) {
-      if (!credentials?.email || !credentials.password) return null;
       const ip = clientIpFrom(req?.headers as Record<string, unknown> | undefined);
+      const fwd: Record<string, string> = ip ? { 'x-client-ip': ip } : {};
       try {
-        const pair = await post<TokenPair>('/auth/login', { email: credentials.email, password: credentials.password }, ip ? { 'x-client-ip': ip } : {});
+        let res: TokenPair | MfaChallenge;
+        if (credentials?.mfaToken && credentials.code) res = await post<TokenPair>('/auth/login/mfa', { mfaToken: credentials.mfaToken, code: credentials.code }, fwd);
+        else if (credentials?.email && credentials.password)
+          res = await post<TokenPair | MfaChallenge>('/auth/login', { email: credentials.email, password: credentials.password }, fwd);
+        else return null;
+        // password right, code next: the sign-in page asks for it and comes back with the ticket
+        if ('mfaRequired' in res) throw new Error(`${MFA_REQUIRED}:${res.mfaToken}`);
+        const pair = res;
         return { id: pair.user.id, email: pair.user.email, name: pair.user.name, pair } as never;
       } catch (e) {
+        if (e instanceof Error && e.message.startsWith(`${MFA_REQUIRED}:`)) throw e;
+        // the ticket ran out (5 minutes): start again from the password
+        if (e instanceof ApiCallError && e.status === 401 && /took too long/i.test(e.apiMessage ?? '')) throw new Error(MFA_EXPIRED);
         // too many attempts: say how long to wait instead of "wrong password" (NextAuth hands the message to signIn())
         if (e instanceof ApiCallError && e.status === 429) throw new Error(`${TOO_MANY}:${e.retryAfter ?? 60}`);
         return null;
