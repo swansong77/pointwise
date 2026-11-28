@@ -139,7 +139,7 @@ function WalletCardRow({ wc, members }: { wc: WalletCard; members: Member[] }) {
         <CardArt name={wc.card.name} color={wc.card.color} issuer={wc.card.issuer.name} />
         <div className="min-w-0 flex-1">
           <p className="font-medium text-slate-900">
-            {wc.nickname || wc.card.name} {wc.lastFour && <span className="text-xs text-slate-400">•••• {wc.lastFour}</span>}
+            {wc.nickname || wc.card.name} {wc.lastFour && <span className="text-xs text-slate-500">•••• {wc.lastFour}</span>}
           </p>
           <p className="text-xs text-slate-500">
             {wc.card.issuer.name} · {wc.card.currency.name} @ {wc.card.currency.centsPerPoint}¢ · approved {shortDate(wc.approvedAt)}

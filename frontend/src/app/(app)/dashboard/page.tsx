@@ -54,7 +54,7 @@ export default function DashboardPage() {
       <Panel title="Best card by category" data-testid="best-by-category">
         <ul className="grid gap-2 sm:grid-cols-2">
           {data.bestByCategory.map(({ category, best }) => (
-            <li key={category.id} className={category.parentSlug ? 'sm:pl-6' : undefined} data-testid={category.parentSlug ? 'best-sub-category' : 'best-category'}>
+            <li key={category.id} className={category.parentSlug ? 'min-w-0 sm:pl-6' : 'min-w-0'} data-testid={category.parentSlug ? 'best-sub-category' : 'best-category'}>
               <Link href={`/categories/${category.slug}`} className="flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-brand-200 hover:bg-brand-50/40">
                 <span className="text-xl" aria-hidden>
                   {categoryEmoji(category.icon)}
@@ -65,7 +65,7 @@ export default function DashboardPage() {
                   {best && rateNotes(best).length > 0 && <p className="truncate text-xs text-amber-700">{rateNotes(best).join(' · ')}</p>}
                 </div>
                 {best && (
-                  <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <span className="flex shrink-0 items-center gap-2 text-sm font-semibold text-slate-900">
                     <WalletCardArt walletCardId={best.walletCardId} cardId={best.cardId} name={best.name} color={best.color} size="sm" />
                     {centsPerDollar(best.centsPerDollar)}
                   </span>
