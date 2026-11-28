@@ -72,8 +72,8 @@ export function MailboxPanel({ assignable = false }: { assignable?: boolean }) {
           <BrandLogo brand={{ code: 'GRAPH' }} name="Outlook" size="sm" decorative /> Connect Outlook
         </Button>
         {providers.data && !(providers.data.gmail && providers.data.outlook) && (
-          <span className="text-xs text-slate-600">
-            Gmail and Outlook sign-in need your own free app registration (see the setup notes in docs/email-ingestion-research.md). Redirect address to register: <code>{providers.data.redirectUri}</code>
+          <span className="min-w-0 basis-full break-words text-xs text-slate-600">
+            Gmail and Outlook sign-in need your own free app registration (see the setup notes in docs/email-ingestion-research.md). Redirect address to register: <code className="break-all">{providers.data.redirectUri}</code>
           </span>
         )}
       </div>
