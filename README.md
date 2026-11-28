@@ -31,6 +31,7 @@ project-analysis/
 | [4. On a Mac](docs/guides/04-mac.md) | develop on, or run PointWise on, a Mac |
 | [5. On a Windows PC](docs/guides/05-windows.md) | develop on, or run PointWise on, a Windows PC (WSL 2 and Docker Desktop) |
 | [6. Getting started (for your household)](docs/guides/06-getting-started.md) | for the people who use it: add cards, spending, transactions and loyalty data, and what can be automatic |
+| [7. On your phone](docs/guides/07-phone-app.md) | PointWise as an app on iPhone and Android, with notifications, for free: private HTTPS through Tailscale |
 
 **Fastest install on a fresh Linux server:** `curl -fsSL <raw address of deploy/get.sh> | sudo bash -s -- --domain your.name --admin-email you@example.com` (details in guide 2).
 

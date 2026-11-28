@@ -108,6 +108,8 @@ rollback() {
 }
 
 # ── 5/6. restart and check ──────────────────────────────────────────────────────
+# push notification keys for installs made before the installer created them
+ensure_vapid
 say "Restarting"
 pw_compose up -d --remove-orphans || rollback
 for svc in postgres redis; do wait_healthy "$svc" 120 || rollback; done
