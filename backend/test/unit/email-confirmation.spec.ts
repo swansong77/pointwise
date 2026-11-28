@@ -38,7 +38,7 @@ describe('AuthService email confirmation and sign-up switch', () => {
     prisma = createPrismaMock();
     mail = { send: jest.fn().mockResolvedValue(true) };
     const throttle = { assertMayTry: jest.fn(), recordFailure: jest.fn(), clear: jest.fn(), notifyAt: 10 };
-    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, { notify: jest.fn() } as never);
+    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, { notify: jest.fn() } as never, { isEnabled: jest.fn().mockResolvedValue(false) } as never);
     prisma.refreshToken.create.mockResolvedValue({});
     prisma.analyticsEvent.create.mockResolvedValue({});
     prisma.auditLog.create.mockResolvedValue({});

@@ -88,3 +88,17 @@ export class ConfirmEmailDto {
   @ApiProperty() @IsString() @MinLength(20) @MaxLength(256)
   token: string;
 }
+
+export class LoginMfaDto {
+  @ApiProperty() @IsString() @MinLength(20) @MaxLength(2048)
+  mfaToken: string;
+
+  @ApiProperty({ example: '123456', description: 'A 6-digit code from the authenticator app, or a recovery code' })
+  @IsString() @MinLength(6) @MaxLength(20)
+  code: string;
+}
+
+export class TwoFactorCodeDto {
+  @ApiProperty({ example: '123456' }) @IsString() @MinLength(6) @MaxLength(20)
+  code: string;
+}

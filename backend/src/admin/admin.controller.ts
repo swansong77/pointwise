@@ -5,6 +5,8 @@ import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsHexColor, IsI
 import { CardNetwork, CardType, OfferKind, Role, CreditBand } from '@prisma/client';
 import { AuthUser, CurrentUser, Roles } from '../common/decorators';
 import { RolesGuard } from '../common/guards';
+import { AuthModule } from '../auth/auth.module';
+import { TwoFactorService } from '../auth/two-factor.service';
 import { PrismaService } from '../common/prisma.service';
 import { applyRotating, rotatingCoverage } from '../seed/rotating.apply';
 import { ROTATING_SOURCES } from '../seed/rotating-sources';
@@ -205,7 +207,7 @@ export class AdminService {
     const [items, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
         where,
-        select: { id: true, email: true, name: true, role: true, createdAt: true, emailVerified: true, subscription: { select: { plan: true, status: true } }, _count: { select: { transactions: true } } },
+        select: { id: true, email: true, name: true, role: true, createdAt: true, emailVerified: true, twoFactor: { select: { enabledAt: true } }, subscription: { select: { plan: true, status: true } }, _count: { select: { transactions: true } } },
         orderBy: { createdAt: 'desc' },
         ...paginate(q),
       }),
@@ -244,13 +246,18 @@ export class AdminService {
 @UseGuards(RolesGuard)
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly admin: AdminService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly twoFactor: TwoFactorService,
+  ) {}
 
   @Get('stats') stats() { return this.admin.stats(); }
   @Post('rotating-categories') @HttpCode(200) rotating(@CurrentUser() u: AuthUser, @Body() dto: RotatingQuarterInput) { return this.admin.setRotating(u.sub, dto); }
   @Get('rotating-categories') rotatingStatus() { return this.admin.rotatingStatus(); }
   @Get('rotating-categories/settings') rotatingSettings() { return this.admin.rotatingSettings(); }
   @Get('users') users(@Query() q: PageQuery) { return this.admin.users(q); }
+  /** For someone who lost both their phone and their recovery codes: turns two-step sign-in off (audited; the person is told). */
+  @Post('users/:id/two-factor/reset') @HttpCode(204) async resetTwoFactor(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { await this.twoFactor.adminReset(u.sub, id); }
   @Post('users/:id/confirm-email') @HttpCode(200) confirmEmail(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.admin.confirmEmail(u.sub, id); }
   @Patch('users/:id/role') role(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RoleInput) { return this.admin.setRole(u.sub, id, dto.role); }
   @Get('audit') audit(@Query() q: PageQuery) { return this.admin.auditLog(q); }
@@ -270,5 +277,5 @@ export class AdminController {
   @Delete('offers/:id') @HttpCode(204) deleteOffer(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.admin.deleteOffer(u.sub, id); }
 }
 
-@Module({ imports: [AnalyticsModule], controllers: [AdminController], providers: [AdminService] })
+@Module({ imports: [AnalyticsModule, AuthModule], controllers: [AdminController], providers: [AdminService] })
 export class AdminModule {}

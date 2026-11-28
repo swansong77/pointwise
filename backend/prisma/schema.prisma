@@ -87,6 +87,8 @@ model User {
   auditLogs            AuditLog[]
   passwordResets       PasswordResetToken[]
   emailConfirmations   EmailVerificationToken[]
+  twoFactor            TwoFactor?
+  recoveryCodes        RecoveryCode[]
   statementImports     StatementImport[]
   loyaltyAccounts      LoyaltyAccount[]
   loyaltyEvents        LoyaltyEvent[]
@@ -96,6 +98,30 @@ model User {
   awardTrips           AwardTrip[]
   loyaltyObservations  LoyaltyObservation[]
   loyaltySyncRuns      LoyaltySyncRun[]
+}
+
+/// Two-step sign-in with an authenticator app (security M-4). The secret is encrypted with TOKEN_ENC_KEY; enabledAt is null while
+/// the person is still setting it up (scanned, not yet confirmed with a code).
+model TwoFactor {
+  userId    String    @id
+  secretEnc String
+  enabledAt DateTime?
+  /// the last time step that signed in, so one code cannot be used twice
+  lastStep  Int       @default(0)
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Single-use codes for a lost phone. Only SHA-256(userId:code) is stored.
+model RecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 /// One-time link that confirms a member owns their email address (security M-2). Only the SHA-256 of the token is stored.

@@ -3,7 +3,8 @@ import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiTags } from '@nestjs/swagge
 import { Throttle } from '@nestjs/throttler';
 import { AuthUser, CurrentUser, MemberSafe, Public } from '../common/decorators';
 import { AuthService } from './auth.service';
-import { AcceptInviteDto, ConfirmEmailDto, ForgotPasswordDto, LoginDto, OAuthExchangeDto, RefreshDto, RegisterDto, ResetPasswordDto, TokenPairDto } from './dto/auth.dto';
+import { TwoFactorService } from './two-factor.service';
+import { AcceptInviteDto, ConfirmEmailDto, ForgotPasswordDto, LoginMfaDto, TwoFactorCodeDto, LoginDto, OAuthExchangeDto, RefreshDto, RegisterDto, ResetPasswordDto, TokenPairDto } from './dto/auth.dto';
 
 @ApiTags('auth')
 @Public()
@@ -35,6 +36,14 @@ export class AuthController {
   @ApiOkResponse({ type: TokenPairDto })
   login(@Body() dto: LoginDto) {
     return this.auth.login(dto.email, dto.password);
+  }
+
+  /** Second step of a password sign-in when two-step is on. Counted by the same per-account wait as passwords. */
+  @Post('login/mfa')
+  @HttpCode(200)
+  @ApiOkResponse({ type: TokenPairDto })
+  loginMfa(@Body() dto: LoginMfaDto) {
+    return this.auth.loginMfa(dto.mfaToken, dto.code);
   }
 
   @Post('refresh')
@@ -97,5 +106,33 @@ export class EmailConfirmationController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   request(@CurrentUser() u: AuthUser) {
     return this.auth.requestConfirmation(u.sub);
+  }
+}
+
+/** The signed-in person's own two-step sign-in. Household members may use it for their own sign-in. */
+@ApiTags('me')
+@ApiBearerAuth()
+@Controller('me/two-factor')
+@Throttle({ default: { limit: 10, ttl: 60_000 } })
+export class TwoFactorController {
+  constructor(private readonly twoFactor: TwoFactorService) {}
+
+  @Get() @MemberSafe() status(@CurrentUser() u: AuthUser) {
+    return this.twoFactor.status(u.sub);
+  }
+  @Post('setup') @MemberSafe() @HttpCode(200) setup(@CurrentUser() u: AuthUser) {
+    return this.twoFactor.setup(u.sub);
+  }
+  @Post('cancel') @MemberSafe() @HttpCode(204) async cancel(@CurrentUser() u: AuthUser) {
+    await this.twoFactor.cancelSetup(u.sub);
+  }
+  @Post('enable') @MemberSafe() @HttpCode(200) enable(@CurrentUser() u: AuthUser, @Body() dto: TwoFactorCodeDto) {
+    return this.twoFactor.enable(u.sub, dto.code);
+  }
+  @Post('recovery-codes') @MemberSafe() @HttpCode(200) regenerate(@CurrentUser() u: AuthUser, @Body() dto: TwoFactorCodeDto) {
+    return this.twoFactor.regenerate(u.sub, dto.code);
+  }
+  @Post('disable') @MemberSafe() @HttpCode(204) async disable(@CurrentUser() u: AuthUser, @Body() dto: TwoFactorCodeDto) {
+    await this.twoFactor.disable(u.sub, dto.code);
   }
 }

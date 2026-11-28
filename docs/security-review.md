@@ -33,8 +33,19 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | M-1 | Medium (partially mitigated) | `POST /auth/oauth` trusts the caller after checking a shared secret. If `INTERNAL_API_SECRET` leaks, anyone who can reach the API can mint tokens for any email. **Mitigated during review:** the Next.js rewrite now excludes `auth/oauth`, so browsers get 404 through the public origin (regex verified; E2E PW-SMK-04). Still open: in the dev compose file the API is also published directly on :4000. | In production, do not publish the API port (only the frontend/edge is public); additionally verify the provider `id_token` signature server-side instead of relying on a shared secret alone. |
 | M-2 | Medium | ~~Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching).~~ **Fixed 2026-11-28** (security phase 2, below). | — |
 | M-3 | Medium | ~~CSP `script-src 'unsafe-inline'`.~~ **Fixed 2026-11-28** (security phase 3, below). | — |
-| M-4 | Medium | No MFA or passkeys (the analyzed app defaults to passkeys). Per-account throttling: **fixed 2026-11-28**, see below. | Authenticator-app two-step sign-in and WebAuthn passkeys (security phases 4 and 5). |
+| M-4 | Medium | No passkeys yet (the analyzed app defaults to passkeys). Per-account throttling and authenticator-app two-step sign-in: **fixed 2026-11-28**, see below. | WebAuthn passkeys (security phase 5). |
 | L-1…L-6 | Low | See table above. | — |
+
+### Security hardening, phase 4: two-step sign-in with an authenticator app (2026-11-28)
+
+| Control | Detail | Evidence |
+|---|---|---|
+| Codes | RFC 6238 TOTP (HMAC-SHA1, 30 s, 6 digits, ±1 step), built on Node crypto (checked against the RFC's test values); constant-time compare. Each accepted step is stored with an atomic `lastStep < step` claim, so a code works once even when two requests race. | U `totp.spec` (RFC vectors, window, replay), `two-factor.spec`, INT `two-factor.int-spec` |
+| Secret | 160-bit secret, encrypted at rest with `TOKEN_ENC_KEY` (`TwoFactor.secretEnc`, AES-256-GCM); listed in `SECRET_COLUMNS` so backups re-encrypt it under a new key; never in a member's own export. Shown once, to the signed-in person, during setup; the QR code is drawn in the browser (`qrcode`, MIT), not by any outside service. Two-step is not on until a code confirms the setup. | U, INT |
+| Sign-in | A correct password returns only a 5-minute ticket (`typ: mfa`, rejected by the API guard as a bearer token); `/auth/login/mfa` with the ticket and a code returns the session. Wrong codes count in the same per-account wait as wrong passwords, and the run of failures is cleared only after the second step. | U, INT, PW-2FA-01 |
+| Recovery codes | Ten single-use codes (≈59 bits each) shown once; only SHA-256(userId:code) is stored; using one is audited; renewing needs a current code. | U, INT, PW-2FA-01 |
+| Changes | Turning off or renewing needs a current app or recovery code (a stolen session alone cannot do it); turning off notifies the person. The administrator can reset it for someone who lost phone and codes (`POST /admin/users/:id/two-factor/reset`, audited, the person is told). Household members manage their own (`MemberSafe`). | INT, PW-2FA-02 |
+| Scope | Google/Apple sign-ins do not ask for the code (the provider's own protection applies); stated in Settings and the guide. | — |
 
 ### Security hardening, phase 3: per-request nonce CSP (2026-11-28) — closes M-3
 

@@ -36,6 +36,9 @@ export const DATA_RULES: Record<string, ModelRule> = {
   OAuthAccount: { cls: 'USER', importable: false },
   PasswordResetToken: { cls: 'EPHEMERAL' },
   EmailVerificationToken: { cls: 'EPHEMERAL' },
+  // two-step sign-in: kept in a system backup (the secret re-encrypted like the others), never in a member's own export
+  TwoFactor: { cls: 'USER', importable: false, drop: ['secretEnc', 'lastStep'] },
+  RecoveryCode: { cls: 'USER', importable: false, drop: ['codeHash'] },
   RefreshToken: { cls: 'EPHEMERAL' },
   PersonalAccessToken: { cls: 'USER', importable: false },
   Household: { cls: 'USER', scope: 'ownerId', natural: ['name'] },
@@ -172,6 +175,7 @@ export const SECRET_COLUMNS: Record<string, string[]> = {
   Membership: ['memberNumberEnc'],
   AiProvider: ['apiKeyEnc'],
   McpServer: ['authSecretEnc'],
+  TwoFactor: ['secretEnc'],
 };
 
 /** Columns that are always stripped from a member export, whatever the model rule says. */
