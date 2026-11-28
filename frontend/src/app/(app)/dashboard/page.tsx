@@ -5,11 +5,18 @@ import { BrandLogo } from '@/components/brand-logo';
 import Link from 'next/link';
 import { Badge, EmptyState, ErrorText, Panel, PageHeader, ProgressBar, Spinner } from '@/components/ui';
 import { CardSwatch, categoryEmoji, WalletCardArt } from '@/components/card-bits';
-import { useDashboard } from '@/lib/queries';
+import { useDashboard, useWallet } from '@/lib/queries';
+import { useEffect } from 'react';
+import { buildOfflineSheet, saveOfflineSheet } from '@/lib/offline';
 import { centsPerDollar, daysLeftLabel, money, shortDate } from '@/lib/format';
 
 export default function DashboardPage() {
   const { data, isLoading, error } = useDashboard();
+  const wallet = useWallet();
+  // keep the "Which card to use" sheet on this device for times without a connection (cleared on sign-out)
+  useEffect(() => {
+    if (data?.bestByCategory && wallet.data) void saveOfflineSheet(buildOfflineSheet(data.bestByCategory, wallet.data));
+  }, [data, wallet.data]);
   if (isLoading) return <Spinner label="Loading dashboard" />;
   if (error) return <ErrorText error={error} />;
   if (!data) return null;

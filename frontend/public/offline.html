@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#4f46e5" />
+    <title>PointWise · offline</title>
+    <link rel="icon" href="/icons/icon-192.png" />
+    <style>
+      :root { color-scheme: light; }
+      * { box-sizing: border-box; }
+      body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #eef2ff; color: #0f172a; }
+      main { max-width: 40rem; margin: 0 auto; padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+      header { display: flex; align-items: center; gap: 10px; margin: 8px 0 12px; }
+      header img { width: 36px; height: 36px; border-radius: 8px; }
+      h1 { font-size: 20px; margin: 0; }
+      .note { background: #fff7ed; border: 1px solid #fed7aa; color: #7c2d12; border-radius: 10px; padding: 10px 12px; margin-bottom: 14px; }
+      .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 4px 12px; }
+      h2 { font-size: 16px; margin: 14px 0 6px; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
+      li:last-child { border-bottom: 0; }
+      li.sub { padding-left: 14px; }
+      .cat { font-weight: 600; }
+      .card { color: #475569; font-size: 13px; }
+      .rate { font-weight: 600; white-space: nowrap; color: #3730a3; }
+      .muted { color: #475569; font-size: 13px; }
+      button { margin-top: 16px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: #4f46e5; color: #fff; font-size: 15px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="/icons/icon-192.png" alt="" />
+        <h1>PointWise</h1>
+      </header>
+      <p class="note" role="status">You are offline. PointWise needs a connection for everything except this page.</p>
+      <section id="sheet" hidden>
+        <h2>Which card to use</h2>
+        <div class="panel"><ul id="rows"></ul></div>
+        <p class="muted" id="saved"></p>
+      </section>
+      <p id="none" class="muted" hidden>No card guide is saved on this device yet. Open the Dashboard once while online and it is kept here for times without a connection.</p>
+      <button type="button" id="retry">Try again</button>
+    </main>
+    <script>
+      (function () {
+        document.getElementById('retry').addEventListener('click', function () { location.reload(); });
+        function text(tag, cls, value) { var e = document.createElement(tag); if (cls) e.className = cls; e.textContent = value; return e; }
+        function show(sheet) {
+          if (!sheet || !Array.isArray(sheet.rows) || !sheet.rows.length) { document.getElementById('none').hidden = false; return; }
+          var ul = document.getElementById('rows');
+          sheet.rows.forEach(function (r) {
+            var li = document.createElement('li');
+            if (r.sub) li.className = 'sub';
+            var left = document.createElement('div');
+            left.appendChild(text('div', 'cat', r.category));
+            left.appendChild(text('div', 'card', r.card || 'No card yet'));
+            li.appendChild(left);
+            if (r.rate) li.appendChild(text('div', 'rate', r.rate));
+            ul.appendChild(li);
+          });
+          if (sheet.savedAt) document.getElementById('saved').textContent = 'Saved ' + new Date(sheet.savedAt).toLocaleString() + '. Rates may have changed since.';
+          document.getElementById('sheet').hidden = false;
+        }
+        if (!('caches' in window)) { show(null); return; }
+        caches.open('pw-private-v1')
+          .then(function (c) { return c.match('/__pw/offline-sheet.json'); })
+          .then(function (r) { return r ? r.json() : null; })
+          .then(show, function () { show(null); });
+      })();
+    </script>
+  </body>
+</html>
