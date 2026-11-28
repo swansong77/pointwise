@@ -1,5 +1,9 @@
 import { defineConfig, devices } from '@playwright/test';
 
+// Service-worker network requests follow context.setOffline (offline.spec.ts proves the offline page); without this the worker's
+// own fetches ignore it. No other spec routes the network, so nothing else changes.
+process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
+
 export default defineConfig({
   testDir: './tests',
   timeout: 60_000,
@@ -18,6 +22,6 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /search-mobile\.spec\.ts/ },
-    { name: 'mobile', use: { ...devices['Pixel 7'] }, testMatch: /(smoke|search-mobile)\.spec\.ts/ },
+    { name: 'mobile', use: { ...devices['Pixel 7'] }, testMatch: /(smoke|search-mobile|offline)\.spec\.ts/ },
   ],
 });

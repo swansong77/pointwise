@@ -3,8 +3,9 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { signIn } from 'next-auth/react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Button, ErrorText, Field, Input } from '@/components/ui';
+import { clearOfflineData } from '@/lib/offline';
 
 /** Only allow same-origin relative callback paths (prevents open redirects). */
 export function safeCallback(raw: string | null): string {
@@ -27,6 +28,8 @@ export function LoginForm({ providers }: { providers: { google: boolean; apple: 
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(params.get('error') ? 'Sign-in failed. Please try again.' : null);
   const [loading, setLoading] = useState(false);
+  // nothing from a previous session (an expired one, or another person on this device) stays on the device
+  useEffect(() => void clearOfflineData(), []);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();

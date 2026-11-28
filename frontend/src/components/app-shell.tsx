@@ -11,6 +11,7 @@ import { ADMIN_NAV, MEMBER_HOUSEHOLD_NAV, MEMBER_NAV, NAV } from '@/lib/nav';
 import { ASK_EVENT, isOpenShortcut } from '@/lib/search';
 import { useUnreadCount } from '@/lib/queries';
 import { initials } from '@/lib/format';
+import { clearOfflineData } from '@/lib/offline';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -24,7 +25,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isAdmin = session?.user?.role === 'ADMIN';
 
   useEffect(() => {
-    if (session?.error === 'RefreshAccessTokenError') void signOut({ callbackUrl: '/login' });
+    if (session?.error === 'RefreshAccessTokenError') void clearOfflineData().then(() => signOut({ callbackUrl: '/login' }));
   }, [session?.error]);
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => setSearchOpen(false), [pathname]);
@@ -106,7 +107,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700" title={session?.user?.email}>
               {initials(session?.user?.name, session?.user?.email)}
             </span>
-            <button className="text-sm text-slate-600 hover:text-slate-900" onClick={() => signOut({ callbackUrl: '/login' })} data-testid="sign-out">
+            <button className="text-sm text-slate-600 hover:text-slate-900" onClick={() => void clearOfflineData().then(() => signOut({ callbackUrl: '/login' }))} data-testid="sign-out">
               Sign out
             </button>
           </div>

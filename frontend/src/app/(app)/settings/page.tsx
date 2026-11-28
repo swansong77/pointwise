@@ -11,6 +11,7 @@ import { pushSupported, subscribeToPush, unsubscribeFromPush } from '@/lib/push'
 import { AiSettingsSection, TokensSection } from './ai-section';
 import { CopilotSettingsSection } from '@/components/copilot-settings';
 import { NotificationPrefs } from '@/components/notification-prefs';
+import { clearOfflineData } from '@/lib/offline';
 
 interface Me {
   id: string;
@@ -141,7 +142,7 @@ function PrivacySection() {
             variant="danger"
             disabled={confirm !== 'DELETE'}
             loading={del.isPending}
-            onClick={() => del.mutate(undefined, { onSuccess: () => signOut({ callbackUrl: '/' }) })}
+            onClick={() => del.mutate(undefined, { onSuccess: () => void clearOfflineData().then(() => signOut({ callbackUrl: '/' })) })}
           >
             Delete account
           </Button>

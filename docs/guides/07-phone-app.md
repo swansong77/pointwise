@@ -103,6 +103,17 @@ In the app opened **from its Home Screen icon**: **Settings**, **Notifications**
 
 Each phone and browser subscribes separately: turn it on on each device you want alerts on.
 
+## Without a connection
+
+PointWise needs your server for almost everything, but one thing works without a connection (in a shop with no signal, or when Tailscale is off): **Which card to use**.
+
+- Each time you open the **Dashboard**, PointWise keeps a small card guide on the phone: for each spending category, the best card, whose card it is, its last digits, and its value per dollar.
+- Without a connection, opening any PointWise page shows that guide (with the time it was saved) and a **Try again** button.
+- Nothing else is kept on the phone: no transactions, balances, statements, offers or sign-in details, and no page is shown from a stored copy.
+- **Signing out deletes the guide** from the phone, and so does reaching the sign-in page for any reason (an expired session, someone else signing in on the same phone).
+
+A household member with their own sign-in has no Dashboard, so their phone keeps no guide; the offline page says so.
+
 ## When something goes wrong
 
 | What you see | What to do |
@@ -114,6 +125,7 @@ Each phone and browser subscribes separately: turn it on on each device you want
 | The browser warns about the certificate | You opened the server's plain IP address or another name. Use the `https://….ts.net` address exactly as printed. |
 | No **Install app** / the iPhone icon opens Safari | Make sure you used the `https://….ts.net` address; plain `http://` addresses cannot be installed. On iPhone, use Safari for Add to Home Screen. |
 | Push notifications cannot be turned on | iPhone: open PointWise from its Home Screen icon (iOS 16.4 or later). Otherwise the server has no push keys: run `bash deploy/deploy.sh` once, which creates them. |
+| The offline page says no card guide is saved | Open the Dashboard once while online. Signing out removes the guide, so after signing in again open the Dashboard once more. |
 | Others on your Wi-Fi can no longer open the old `http://` address | Expected: with Tailscale access PointWise is only reachable through Tailscale. Give them Tailscale too, or go back with `bash deploy/tailscale.sh --off`. |
 
 ## Privacy
