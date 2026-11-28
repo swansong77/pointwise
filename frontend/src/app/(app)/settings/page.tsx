@@ -14,6 +14,7 @@ import { NotificationPrefs } from '@/components/notification-prefs';
 import { clearOfflineData } from '@/lib/offline';
 import { EmailConfirmation } from '@/components/email-confirmation';
 import { TwoFactorSettings } from '@/components/two-factor-settings';
+import { PasskeySettings } from '@/components/passkey-settings';
 
 interface Me {
   id: string;
@@ -27,7 +28,12 @@ interface Me {
 
 function SecuritySection() {
   const me = useAuthedQuery<Me>(['me'], '/me');
-  return me.data ? <TwoFactorSettings account={me.data.email} /> : null;
+  return me.data ? (
+    <>
+      <PasskeySettings />
+      <TwoFactorSettings account={me.data.email} />
+    </>
+  ) : null;
 }
 
 function ProfileSection() {

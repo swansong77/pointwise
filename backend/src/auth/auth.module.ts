@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
-import { AuthController, EmailConfirmationController, TwoFactorController } from './auth.controller';
+import { AuthController, EmailConfirmationController, PasskeyController, TwoFactorController } from './auth.controller';
+import { PasskeyService } from './passkey.service';
 import { TwoFactorService } from './two-factor.service';
 import { AuthService } from './auth.service';
 import { LoginThrottleService } from './login-throttle.service';
@@ -8,8 +9,8 @@ import { NotificationsModule } from '../notifications/notifications.service';
 
 @Module({
   imports: [JwtModule.register({}), NotificationsModule],
-  controllers: [AuthController, EmailConfirmationController, TwoFactorController],
-  providers: [AuthService, LoginThrottleService, TwoFactorService],
+  controllers: [AuthController, EmailConfirmationController, TwoFactorController, PasskeyController],
+  providers: [AuthService, LoginThrottleService, TwoFactorService, PasskeyService],
   exports: [AuthService, JwtModule, TwoFactorService],
 })
 export class AuthModule {}

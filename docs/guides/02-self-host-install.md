@@ -188,6 +188,8 @@ This makes them an administrator too. To make it an ordinary account, open **Adm
 bash deploy/make-admin.sh other@example.com
 ```
 
+**Passkeys and two-step sign-in.** Everyone can add passkeys and turn on two-step sign-in in **Settings** (Guide 6, Step 1). Passkeys need an https address (choice A or C); they belong to that address, so if you later change `PW_PUBLIC_URL`, people add their passkeys again. If someone loses their phone and their recovery codes, open **Admin**, **Users** and choose **Reset** in the Two-step column after checking with them.
+
 **Confirming email addresses.** Someone who signs up gets an email with a confirmation link (if mail is set up), and can send a new one from **Settings**. A Google or Apple sign-in is attached to an existing account only after its address is confirmed, so nobody can register your address first and receive your Google sign-in later. Without mail on the server, open **Admin**, **Users** and choose **Mark confirmed** after checking with the person. Accounts made with `deploy/make-admin.sh` are confirmed already.
 
 For **a spouse, children and authorized users in one household**, one person (the account owner) holds the household and adds the others as members inside that account (Guide 6, Step 1). A member can be given their own sign-in by an invitation link (Household, Own sign-in); that is not a separate account, it is a restricted view of the household. A person who signs up separately gets a separate account, and accounts do not share data.

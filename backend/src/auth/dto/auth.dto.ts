@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsIn, IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 const lower = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
@@ -101,4 +101,28 @@ export class LoginMfaDto {
 export class TwoFactorCodeDto {
   @ApiProperty({ example: '123456' }) @IsString() @MinLength(6) @MaxLength(20)
   code: string;
+}
+
+export class PasskeyLoginDto {
+  @ApiProperty() @IsUUID()
+  challengeId: string;
+
+  @ApiProperty({ description: 'AuthenticationResponseJSON from the browser' }) @IsObject()
+  response: Record<string, unknown>;
+}
+
+export class PasskeyRegisterDto {
+  @ApiProperty() @IsUUID()
+  challengeId: string;
+
+  @ApiProperty({ description: 'RegistrationResponseJSON from the browser' }) @IsObject()
+  response: Record<string, unknown>;
+
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60)
+  name?: string;
+}
+
+export class PasskeyRenameDto {
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(60)
+  name: string;
 }

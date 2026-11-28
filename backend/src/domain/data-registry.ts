@@ -39,6 +39,9 @@ export const DATA_RULES: Record<string, ModelRule> = {
   // two-step sign-in: kept in a system backup (the secret re-encrypted like the others), never in a member's own export
   TwoFactor: { cls: 'USER', importable: false, drop: ['secretEnc', 'lastStep'] },
   RecoveryCode: { cls: 'USER', importable: false, drop: ['codeHash'] },
+  // passkeys hold only public keys; kept in a system backup, never in a member's own export (they are tied to this server's address)
+  Passkey: { cls: 'USER', importable: false },
+  AuthChallenge: { cls: 'EPHEMERAL' },
   RefreshToken: { cls: 'EPHEMERAL' },
   PersonalAccessToken: { cls: 'USER', importable: false },
   Household: { cls: 'USER', scope: 'ownerId', natural: ['name'] },

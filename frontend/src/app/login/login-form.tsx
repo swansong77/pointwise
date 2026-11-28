@@ -7,6 +7,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button, ErrorText, Field, Input } from '@/components/ui';
 import { clearOfflineData } from '@/lib/offline';
 import { dropStaleShares } from '@/lib/share';
+import { isCancel, passkeyAssertion, passkeysSupported } from '@/lib/passkey';
 
 /** Only allow same-origin relative callback paths (prevents open redirects). */
 export function safeCallback(raw: string | null): string {
@@ -62,6 +63,9 @@ export function LoginForm({ providers }: { providers: { google: boolean; apple: 
   // set after a correct password when the account has two-step sign-in: the code is asked next
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [code, setCode] = useState('');
+  // shown only where passkeys can work (https or localhost, and a browser that supports them)
+  const [canPasskey, setCanPasskey] = useState(false);
+  useEffect(() => setCanPasskey(passkeysSupported()), []);
   // nothing from a previous session (an expired one, or another person on this device) stays on the device
   // (a statement shared moments ago is kept: sharing while signed out leads here, then on to Spending)
   useEffect(() => {
@@ -87,6 +91,24 @@ export function LoginForm({ providers }: { providers: { google: boolean; apple: 
     }
     router.push(callbackUrl);
     router.refresh();
+  }
+
+  async function onPasskey() {
+    setError(null);
+    setLoading(true);
+    try {
+      const res = await signIn('credentials', { ...(await passkeyAssertion()), redirect: false });
+      if (!res || res.error) {
+        setError(res?.error?.startsWith('TOO_MANY:') ? signInErrorText(res.error) : 'That passkey did not work. Try again, or sign in with your password.');
+        return;
+      }
+      router.push(callbackUrl);
+      router.refresh();
+    } catch (err) {
+      if (!isCancel(err)) setError('Passkey sign-in is not available right now. Sign in with your password.');
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function onCode(e: FormEvent) {
@@ -149,6 +171,11 @@ export function LoginForm({ providers }: { providers: { google: boolean; apple: 
           Sign in
         </Button>
       </form>
+      {canPasskey && (
+        <Button variant="secondary" className="w-full" onClick={onPasskey} disabled={loading} data-testid="passkey-signin">
+          Sign in with a passkey
+        </Button>
+      )}
       <div className="flex justify-end text-sm">
         <Link href="/forgot-password" className="text-brand-700 hover:underline">
           Forgot password?

@@ -113,13 +113,24 @@ const providers: NextAuthOptions['providers'] = [
       // second step when the account has two-step sign-in: the ticket from the first step and the code from the app
       mfaToken: { label: 'Ticket', type: 'text' },
       code: { label: 'Code', type: 'text' },
+      // passkey sign-in: the challenge and the browser's signed answer (JSON)
+      passkeyChallengeId: { label: 'Passkey challenge', type: 'text' },
+      passkeyResponse: { label: 'Passkey response', type: 'text' },
     },
     async authorize(credentials, req) {
       const ip = clientIpFrom(req?.headers as Record<string, unknown> | undefined);
       const fwd: Record<string, string> = ip ? { 'x-client-ip': ip } : {};
       try {
         let res: TokenPair | MfaChallenge;
-        if (credentials?.mfaToken && credentials.code) res = await post<TokenPair>('/auth/login/mfa', { mfaToken: credentials.mfaToken, code: credentials.code }, fwd);
+        if (credentials?.passkeyChallengeId && credentials.passkeyResponse) {
+          let response: unknown;
+          try {
+            response = JSON.parse(credentials.passkeyResponse);
+          } catch {
+            return null;
+          }
+          res = await post<TokenPair>('/auth/passkey', { challengeId: credentials.passkeyChallengeId, response }, fwd);
+        } else if (credentials?.mfaToken && credentials.code) res = await post<TokenPair>('/auth/login/mfa', { mfaToken: credentials.mfaToken, code: credentials.code }, fwd);
         else if (credentials?.email && credentials.password)
           res = await post<TokenPair | MfaChallenge>('/auth/login', { email: credentials.email, password: credentials.password }, fwd);
         else return null;
