@@ -30,7 +30,7 @@ Start with **cards, then statements, then loyalty**. That alone gives you most o
 
 ## Step 1: Sign in and set up your household
 
-1. Open the address the server owner gave you and **sign up** (a password of at least 10 characters, with a letter and a non-letter), or sign in if they already made your account.
+1. Open the address the server owner gave you and sign in with the account they made for you (change the password in **Settings**). If their server is open for sign-up, you can **sign up** instead, with a password of at least 10 characters, with a letter and a non-letter. Then confirm your email address: open the link in the email, or choose **Send confirmation email** in **Settings**.
 2. Open **Household**.
 
 **How a household works.** One person, the *account owner*, holds the household. Everyone else in the family is a **member inside that account**: a spouse, a partner, children, parents. Every member has a name and a role. By default the account owner enters and looks at everything, per person or combined. A member can also be given **their own sign-in** (below).

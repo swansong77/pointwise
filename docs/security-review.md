@@ -31,10 +31,22 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | ID | Sev | Finding | Recommendation |
 |---|---|---|---|
 | M-1 | Medium (partially mitigated) | `POST /auth/oauth` trusts the caller after checking a shared secret. If `INTERNAL_API_SECRET` leaks, anyone who can reach the API can mint tokens for any email. **Mitigated during review:** the Next.js rewrite now excludes `auth/oauth`, so browsers get 404 through the public origin (regex verified; E2E PW-SMK-04). Still open: in the dev compose file the API is also published directly on :4000. | In production, do not publish the API port (only the frontend/edge is public); additionally verify the provider `id_token` signature server-side instead of relying on a shared secret alone. |
-| M-2 | Medium | Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching). | Require email verification before OAuth-by-email linking; send a verification mail on register. |
+| M-2 | Medium | ~~Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching).~~ **Fixed 2026-11-28** (security phase 2, below). | — |
 | M-3 | Medium | CSP `script-src 'unsafe-inline'`. | Next.js middleware nonce + `strict-dynamic`. |
 | M-4 | Medium | No MFA or passkeys (the analyzed app defaults to passkeys). Per-account throttling: **fixed 2026-11-28**, see below. | Authenticator-app two-step sign-in and WebAuthn passkeys (security phases 4 and 5). |
 | L-1…L-6 | Low | See table above. | — |
+
+### Security hardening, phase 2: email confirmation and closed sign-up (2026-11-28) — closes M-2
+
+| Control | Detail | Evidence |
+|---|---|---|
+| No takeover by email matching | A Google/Apple sign-in is attached to an account found by email only when that account's address is confirmed; otherwise 409 and the sign-in page explains to sign in with the password and confirm first. Already-linked sign-ins are unaffected. | U `email-confirmation.spec` (`oauthLinkDecision`), `auth.service.spec`, INT `email-confirmation.int-spec` |
+| Confirmation links | Sent on password sign-up when mail is on; 32 random bytes, only the SHA-256 stored (`EmailVerificationToken`), 48 h, single use (atomic claim), a new link retires older ones, a link for an address the account no longer has does nothing; at most one email a minute (429 + Retry-After) plus 5/min per IP. The page asks for a click, so mail scanners cannot use the link up. A completed password reset also confirms the address. | U, INT |
+| Servers without mail | Sign-up still works (account unconfirmed); the administrator marks an address confirmed in Admin, Users (`POST /admin/users/:id/confirm-email`, audit `confirm_email`). | INT |
+| Closed sign-up | `PUBLIC_SIGNUP=false` (written by the installer for new installs; unset keeps the old open behaviour) closes `/auth/register` and stops Google/Apple sign-ins from creating accounts (403). `deploy/make-admin.sh` calls register with `x-internal-secret` (constant-time compared), which works when closed and creates a confirmed account. Household invitations still work. | U, INT, PW |
+| Data handling | `EmailVerificationToken` is EPHEMERAL in the data registry (never exported or restored); deleted with the account (cascade). | `data-registry` |
+
+**L-7 (Plaid production):** the CSP part was closed earlier (see the Plaid row below). The remaining data-handling review applies only to Plaid *production*, which is a paid plan and is not used (free-solutions rule; sandbox only). Marked **not applicable** while Plaid production stays off; it must be done before anyone enables it.
 
 ### Security hardening, phase 1: per-account sign-in throttling (2026-11-28)
 
@@ -66,7 +78,7 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | Queues | test jobs isolated on Redis DB 1 | docker-compose.yml |
 | Dependencies | `exceljs` 4.4.0 (uuid override → 11.1.1), `web-push` 3.6.7; `npm audit --omit=dev`: 0 | audit run |
 
-New residual risks: **L-7** Plaid production needs the Link widget (CSP exception for `cdn.plaid.com`) and a data-handling review; **L-8** credit-report tradelines are consumer-report-like data — keep them out of analytics/logs (GDPR export now includes household, benefits, imports, tradelines and connection metadata; delete cascades).
+New residual risks: **L-7** (not applicable while Plaid production is off; see security phase 2) Plaid production needs the Link widget (CSP exception for `cdn.plaid.com`) and a data-handling review; **L-8** credit-report tradelines are consumer-report-like data — keep them out of analytics/logs (GDPR export now includes household, benefits, imports, tradelines and connection metadata; delete cascades).
 
 ### AI platform & MCP (2026-11-23)
 

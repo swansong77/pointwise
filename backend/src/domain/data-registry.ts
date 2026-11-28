@@ -35,6 +35,7 @@ export const DATA_RULES: Record<string, ModelRule> = {
   User: { cls: 'USER', scope: 'id', drop: ['passwordHash', 'role', 'email', 'deletedAt'], importable: false },
   OAuthAccount: { cls: 'USER', importable: false },
   PasswordResetToken: { cls: 'EPHEMERAL' },
+  EmailVerificationToken: { cls: 'EPHEMERAL' },
   RefreshToken: { cls: 'EPHEMERAL' },
   PersonalAccessToken: { cls: 'USER', importable: false },
   Household: { cls: 'USER', scope: 'ownerId', natural: ['name'] },

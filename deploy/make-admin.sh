@@ -22,10 +22,11 @@ exists() {
 if ! exists; then
   [ -n "${PW_ADMIN_PASSWORD:-}" ] || die "$EMAIL has no account yet. Create one in the web app, or set PW_ADMIN_PASSWORD to create it here."
   say "Creating the account for $EMAIL"
+  # the trusted header lets this work when public sign-up is closed (PUBLIC_SIGNUP=false); the account counts as confirmed
   pw_compose exec -T -e PW_ADMIN_EMAIL="$EMAIL" -e PW_ADMIN_PASSWORD backend node -e '
     fetch("http://127.0.0.1:4000/api/v1/auth/register", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "x-internal-secret": process.env.INTERNAL_API_SECRET || "" },
       body: JSON.stringify({ email: process.env.PW_ADMIN_EMAIL, password: process.env.PW_ADMIN_PASSWORD, name: "Administrator" }),
     }).then(async (r) => { if (!r.ok) { console.error(await r.text()); process.exit(1); } }).catch((e) => { console.error(e.message); process.exit(1); });
   ' || die "The account could not be created (the message above says why; the password may be too weak)."

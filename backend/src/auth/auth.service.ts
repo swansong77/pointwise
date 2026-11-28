@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
@@ -12,6 +12,7 @@ import { AcceptInviteDto, OAuthExchangeDto, RegisterDto } from './dto/auth.dto';
 import { LoginThrottleService } from './login-throttle.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MEMBER_HOME } from '../domain/member-access';
+import { CONFIRM_LINK_TTL_MS, CONFIRM_RESEND_GAP_MS, mailEnabled, oauthLinkDecision, signupOpen } from '../domain/account-access';
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -50,12 +51,13 @@ export class AuthService {
   }
 
   /** Create user + wallet + free subscription + notification prefs atomically. */
-  private async createUser(data: { email: string; name?: string | null; passwordHash?: string | null }): Promise<User> {
+  private async createUser(data: { email: string; name?: string | null; passwordHash?: string | null; emailVerified?: Date | null }): Promise<User> {
     return this.prisma.user.create({
       data: {
         email: data.email,
         name: data.name ?? null,
         passwordHash: data.passwordHash ?? null,
+        emailVerified: data.emailVerified ?? null,
         wallet: { create: {} },
         subscription: { create: { plan: 'FREE', status: 'ACTIVE' } },
         notificationPrefs: { create: {} },
@@ -64,13 +66,75 @@ export class AuthService {
     });
   }
 
-  async register(dto: RegisterDto): Promise<TokenPair> {
+  /** What the sign-in and sign-up pages need to know about this server. */
+  options(): { signupOpen: boolean; mailEnabled: boolean } {
+    return { signupOpen: signupOpen(), mailEnabled: mailEnabled() };
+  }
+
+  /**
+   * Password sign-up. With PUBLIC_SIGNUP=false only a trusted call from the server itself (deploy/make-admin.sh, x-internal-secret) may
+   * create an account; such an account counts as confirmed. Anyone else gets a confirmation email when the server sends mail.
+   */
+  async register(dto: RegisterDto, internalSecret?: string): Promise<TokenPair> {
+    const trusted = isTrustedInternal(internalSecret, this.config.get<string>('INTERNAL_API_SECRET'));
+    if (!trusted && !signupOpen()) throw new ForbiddenException('Sign-up is closed on this server. Ask the administrator for an account or a household invitation.');
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
     if (existing) throw new ConflictException('An account with this email already exists');
     const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
-    const user = await this.createUser({ email: dto.email, name: dto.name, passwordHash });
+    const user = await this.createUser({ email: dto.email, name: dto.name, passwordHash, emailVerified: trusted ? new Date() : null });
+    if (!trusted) await this.sendConfirmation(user).catch((e) => this.logger.warn(`confirmation email not sent: ${(e as Error).message}`));
     await this.track(user.id, 'user_registered', { method: 'password' });
     return this.issueTokens(user);
+  }
+
+  /**
+   * Sends a fresh confirmation link (earlier unused links stop working). Without mail on this server nothing is sent and the
+   * administrator confirms the address instead.
+   */
+  async requestConfirmation(userId: string): Promise<{ status: 'SENT' | 'ALREADY_CONFIRMED' | 'MAIL_OFF' }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.deletedAt) throw new NotFoundException('User not found');
+    if (user.emailVerified) return { status: 'ALREADY_CONFIRMED' };
+    if (!mailEnabled()) return { status: 'MAIL_OFF' };
+    const last = await this.prisma.emailVerificationToken.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+    const waitMs = last ? last.createdAt.getTime() + CONFIRM_RESEND_GAP_MS - Date.now() : 0;
+    if (waitMs > 0) {
+      const retryAfter = Math.ceil(waitMs / 1000);
+      throw new HttpException({ message: `A confirmation email was just sent. You can ask for another in ${retryAfter} seconds.`, retryAfter }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    await this.sendConfirmation(user);
+    return { status: 'SENT' };
+  }
+
+  private async sendConfirmation(user: Pick<User, 'id' | 'email' | 'name'>): Promise<boolean> {
+    if (!mailEnabled()) return false;
+    const token = randomBytes(32).toString('base64url');
+    const now = new Date();
+    await this.prisma.$transaction([
+      this.prisma.emailVerificationToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } }),
+      this.prisma.emailVerificationToken.create({
+        data: { userId: user.id, email: user.email, tokenHash: sha256(token), expiresAt: new Date(now.getTime() + CONFIRM_LINK_TTL_MS) },
+      }),
+    ]);
+    const url = `${this.config.get('APP_URL') ?? 'http://localhost:3000'}/verify-email?token=${token}`;
+    return this.mail.send(
+      user.email,
+      'Confirm your PointWise email address',
+      `Confirm that this is your email address: ${url}\nThe link works for 48 hours. If you did not create a PointWise account, ignore this email.`,
+    );
+  }
+
+  /** Opens a confirmation link: single use, unexpired, and only for the address the account still has. */
+  async confirmEmail(token: string): Promise<{ email: string }> {
+    const invalid = () => new BadRequestException('This confirmation link is not valid or has expired. Send a new one from Settings.');
+    const rec = await this.prisma.emailVerificationToken.findUnique({ where: { tokenHash: sha256(token) }, include: { user: true } });
+    if (!rec || rec.usedAt || rec.expiresAt.getTime() < Date.now() || rec.user.deletedAt || rec.user.email !== rec.email) throw invalid();
+    const now = new Date();
+    const claimed = await this.prisma.emailVerificationToken.updateMany({ where: { id: rec.id, usedAt: null }, data: { usedAt: now } });
+    if (claimed.count !== 1) throw invalid();
+    await this.prisma.user.update({ where: { id: rec.userId }, data: { emailVerified: rec.user.emailVerified ?? now } });
+    await this.prisma.auditLog.create({ data: { actorId: rec.userId, action: 'auth.email.confirmed', entity: 'User', entityId: rec.userId } }).catch(() => undefined);
+    return { email: rec.email };
   }
 
   async login(email: string, password: string): Promise<TokenPair> {
@@ -102,14 +166,23 @@ export class AuthService {
     });
     let user = account?.user;
     if (!user) {
-      user = (await this.prisma.user.findUnique({ where: { email: dto.email } })) ?? undefined;
-      if (!user) user = await this.createUser({ email: dto.email, name: dto.name });
+      const existing = await this.prisma.user.findUnique({ where: { email: dto.email } });
+      switch (oauthLinkDecision({ linked: false, existing, signupOpen: signupOpen() })) {
+        case 'REFUSE_UNCONFIRMED':
+          // someone may have registered this address first: the owner must sign in with the password and confirm the address
+          throw new ConflictException('An account with this email exists but its address is not confirmed yet. Sign in with your password and confirm your email first.');
+        case 'REFUSE_SIGNUP_CLOSED':
+          throw new ForbiddenException('Sign-up is closed on this server. Ask the administrator for an account or a household invitation.');
+        case 'LINK_EXISTING':
+          user = existing!;
+          break;
+        default:
+          // a new account from the provider's (verified) address
+          user = await this.createUser({ email: dto.email, name: dto.name, emailVerified: new Date() });
+      }
       await this.prisma.oAuthAccount.create({
         data: { userId: user.id, provider: dto.provider, providerAccountId: dto.providerAccountId },
       });
-      if (!user.emailVerified) {
-        user = await this.prisma.user.update({ where: { id: user.id }, data: { emailVerified: new Date() } });
-      }
     }
     if (user.deletedAt) throw new UnauthorizedException('Account deleted');
     await this.track(user.id, 'user_logged_in', { method: dto.provider });
@@ -168,8 +241,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid or expired reset token');
     }
     const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
+    const owner = await this.prisma.user.findUnique({ where: { id: rec.userId }, select: { emailVerified: true } });
     await this.prisma.$transaction([
-      this.prisma.user.update({ where: { id: rec.userId }, data: { passwordHash } }),
+      // the reset link reached this address, which proves the member owns it
+      this.prisma.user.update({ where: { id: rec.userId }, data: { passwordHash, emailVerified: owner?.emailVerified ?? new Date() } }),
       this.prisma.passwordResetToken.update({ where: { id: rec.id }, data: { usedAt: new Date() } }),
       // Invalidate all sessions after a password change.
       this.prisma.refreshToken.updateMany({ where: { userId: rec.userId, revokedAt: null }, data: { revokedAt: new Date() } }),

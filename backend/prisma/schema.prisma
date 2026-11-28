@@ -86,6 +86,7 @@ model User {
   offerSyncRuns        OfferSyncRun[]
   auditLogs            AuditLog[]
   passwordResets       PasswordResetToken[]
+  emailConfirmations   EmailVerificationToken[]
   statementImports     StatementImport[]
   loyaltyAccounts      LoyaltyAccount[]
   loyaltyEvents        LoyaltyEvent[]
@@ -95,6 +96,21 @@ model User {
   awardTrips           AwardTrip[]
   loyaltyObservations  LoyaltyObservation[]
   loyaltySyncRuns      LoyaltySyncRun[]
+}
+
+/// One-time link that confirms a member owns their email address (security M-2). Only the SHA-256 of the token is stored.
+model EmailVerificationToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  /// the address the link was sent to; a link for an address the account no longer has does nothing
+  email     String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model PasswordResetToken {

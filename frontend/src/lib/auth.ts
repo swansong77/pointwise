@@ -10,7 +10,13 @@ interface TokenPair {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
-  user: { id: string; email: string; name: string | null; role: 'USER' | 'ADMIN'; member?: { profileId: string; nickname: string; visibility: 'OWN' | 'HOUSEHOLD'; household: string } };
+  user: {
+    id: string;
+    email: string;
+    name: string | null;
+    role: 'USER' | 'ADMIN';
+    member?: { profileId: string; nickname: string; visibility: 'OWN' | 'HOUSEHOLD'; household: string };
+  };
 }
 
 /** First IP from forwarding headers of the incoming browser request (set by the edge proxy). */
@@ -30,7 +36,10 @@ async function post<T>(path: string, body: unknown, headers: Record<string, stri
     body: JSON.stringify(body),
     cache: 'no-store',
   });
-  if (!res.ok) throw new ApiCallError(path, res.status, retryAfterOf(res));
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
+    throw new ApiCallError(path, res.status, retryAfterOf(res), typeof body?.message === 'string' ? body.message : undefined);
+  }
   return (await res.json()) as T;
 }
 
@@ -39,6 +48,7 @@ export class ApiCallError extends Error {
     path: string,
     readonly status: number,
     readonly retryAfter?: number,
+    readonly apiMessage?: string,
   ) {
     super(`${path} failed: ${status}`);
   }
@@ -48,6 +58,14 @@ export class ApiCallError extends Error {
 function retryAfterOf(res: Response): number | undefined {
   const n = Number(res.headers.get('retry-after'));
   return Number.isFinite(n) && n > 0 ? Math.ceil(n) : undefined;
+}
+
+/** Why the API refused a Google/Apple sign-in, as the error code the sign-in page understands. */
+export function oauthRefusal(e: unknown): 'EmailNotConfirmed' | 'SignupClosed' | 'OAuthSignin' {
+  if (e instanceof ApiCallError && e.status === 409) return 'EmailNotConfirmed';
+  // (a 403 for a wrong internal secret is a server misconfiguration, not a closed sign-up)
+  if (e instanceof ApiCallError && e.status === 403 && /sign-up is closed/i.test(e.apiMessage ?? '')) return 'SignupClosed';
+  return 'OAuthSignin';
 }
 
 /** What a sign-in error tells the browser: a wait (per-account or per-address limit) is passed on as "TOO_MANY:<seconds>". */
@@ -114,17 +132,36 @@ export const authOptions: NextAuthOptions = {
   session: { strategy: 'jwt', maxAge: 30 * 24 * 60 * 60 },
   pages: { signIn: '/login' },
   callbacks: {
+    // Google/Apple: ask the API first, so a refusal (unconfirmed address, sign-up closed) lands on the sign-in page with a reason
+    async signIn({ user, account }) {
+      if (!account || account.provider === 'credentials') return true;
+      try {
+        (user as unknown as { pair: TokenPair }).pair = await post<TokenPair>('/auth/oauth', {
+          provider: account.provider,
+          providerAccountId: account.providerAccountId,
+          email: user.email,
+          name: user.name ?? undefined,
+        });
+        return true;
+      } catch (e) {
+        return `/login?error=${oauthRefusal(e)}`;
+      }
+    },
     async jwt({ token, user, account }) {
       // Initial sign-in
       if (user && account) {
         if (account.provider === 'credentials') {
           return fromPair((user as unknown as { pair: TokenPair }).pair);
         }
-        // OAuth: exchange the verified provider identity for backend tokens (server-to-server).
-        const pair = await post<TokenPair>(
-          '/auth/oauth',
-          { provider: account.provider, providerAccountId: account.providerAccountId, email: user.email, name: user.name ?? undefined },
-        );
+        // OAuth: the pair from signIn() above; exchange again only if it is missing
+        const early = (user as unknown as { pair?: TokenPair }).pair;
+        if (early) return fromPair(early);
+        const pair = await post<TokenPair>('/auth/oauth', {
+          provider: account.provider,
+          providerAccountId: account.providerAccountId,
+          email: user.email,
+          name: user.name ?? undefined,
+        });
         return fromPair(pair);
       }
       if (token.accessTokenExpires && Date.now() < token.accessTokenExpires) return token;

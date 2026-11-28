@@ -150,23 +150,41 @@ describe('AuthService', () => {
       await expect(svc.oauthExchange(dto, 'internal-secret-for-tests')).resolves.toHaveProperty('accessToken');
       expect(prisma.oAuthAccount.create).not.toHaveBeenCalled();
     });
-    it('links to an existing user by email and verifies email', async () => {
+    it('links to an existing account found by email only when that address is confirmed', async () => {
+      prisma.oAuthAccount.findUnique.mockResolvedValue(null);
+      prisma.user.findUnique.mockResolvedValue({ ...user, emailVerified: new Date() });
+      prisma.oAuthAccount.create.mockResolvedValue({});
+      await svc.oauthExchange(dto, 'internal-secret-for-tests');
+      expect(prisma.oAuthAccount.create).toHaveBeenCalledWith({ data: { userId: 'u1', provider: 'google', providerAccountId: 'g-1' } });
+    });
+    it('refuses to attach a Google sign-in to an unconfirmed account with the same email (M-2)', async () => {
       prisma.oAuthAccount.findUnique.mockResolvedValue(null);
       prisma.user.findUnique.mockResolvedValue(user);
-      prisma.oAuthAccount.create.mockResolvedValue({});
-      prisma.user.update.mockResolvedValue({ ...user, emailVerified: new Date() });
-      await svc.oauthExchange(dto, 'internal-secret-for-tests');
-      expect(prisma.oAuthAccount.create).toHaveBeenCalled();
-      expect(prisma.user.update).toHaveBeenCalled();
+      await expect(svc.oauthExchange(dto, 'internal-secret-for-tests')).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.oAuthAccount.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
-    it('creates a new user when none exists', async () => {
+    it('creates a new, confirmed account when none exists and sign-up is open', async () => {
       prisma.oAuthAccount.findUnique.mockResolvedValue(null);
       prisma.user.findUnique.mockResolvedValue(null);
       prisma.user.create.mockResolvedValue({ ...user, emailVerified: new Date() });
       prisma.oAuthAccount.create.mockResolvedValue({});
       await svc.oauthExchange(dto, 'internal-secret-for-tests');
-      expect(prisma.user.create).toHaveBeenCalled();
-      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.user.create.mock.calls[0][0].data.emailVerified).toBeInstanceOf(Date);
+    });
+    it('does not create accounts when sign-up is closed', async () => {
+      process.env.PUBLIC_SIGNUP = 'false';
+      try {
+        prisma.oAuthAccount.findUnique.mockResolvedValue(null);
+        prisma.user.findUnique.mockResolvedValue(null);
+        await expect(svc.oauthExchange(dto, 'internal-secret-for-tests')).rejects.toBeInstanceOf(ForbiddenException);
+        expect(prisma.user.create).not.toHaveBeenCalled();
+        // an already-linked account still signs in
+        prisma.oAuthAccount.findUnique.mockResolvedValue({ user });
+        await expect(svc.oauthExchange(dto, 'internal-secret-for-tests')).resolves.toHaveProperty('accessToken');
+      } finally {
+        delete process.env.PUBLIC_SIGNUP;
+      }
     });
     it('rejects deleted accounts', async () => {
       prisma.oAuthAccount.findUnique.mockResolvedValue({ user: { ...user, deletedAt: new Date() } });

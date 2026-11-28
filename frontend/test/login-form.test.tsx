@@ -66,3 +66,14 @@ describe('LoginForm', () => {
     expect(signIn).toHaveBeenCalledWith('apple', { callbackUrl: '/dashboard' });
   });
 });
+
+describe('oauthRefusal', () => {
+  it('maps the API answers to the sign-in page codes', async () => {
+    const { ApiCallError, oauthRefusal } = await import('@/lib/auth');
+    expect(oauthRefusal(new ApiCallError('/auth/oauth', 409))).toBe('EmailNotConfirmed');
+    expect(oauthRefusal(new ApiCallError('/auth/oauth', 403, undefined, 'Sign-up is closed on this server. Ask the administrator'))).toBe('SignupClosed');
+    // a wrong internal secret is a server problem, not a closed sign-up
+    expect(oauthRefusal(new ApiCallError('/auth/oauth', 403, undefined, 'Invalid internal secret'))).toBe('OAuthSignin');
+    expect(oauthRefusal(new Error('network'))).toBe('OAuthSignin');
+  });
+});

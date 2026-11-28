@@ -32,7 +32,7 @@ Where it can live: a small cloud server, a spare computer or a mini PC at home, 
 | **B. A private address, home network only** | only people at home use it | the server's address on your network, such as `192.168.1.20`. No HTTPS, so sign-in details cross your home network unencrypted. Fine for a trusted home network, not for anything else. |
 | **C. Private access from anywhere, through Tailscale** | you want remote access without exposing the server, and the phone app with notifications | the free Tailscale on the server and on each device. Install with `--tailscale` (or switch later with `bash deploy/tailscale.sh`): PointWise gets a private `https://<name>.tailXXXX.ts.net` address. Guide 7 has the steps. |
 
-> **Who can create an account?** PointWise has open sign-up: anyone who can reach the address can register. With choice A the whole internet can. If this is for your household, prefer **B or C**, or keep A but only share the address with people you trust and check **Admin** for accounts you do not recognize. A public address is also what makes password reset and e-mail links work from outside, so A and C trade convenience against exposure.
+> **Who can create an account?** The installer sets up a **private server**: sign-up is closed (`PUBLIC_SIGNUP=false` in `.env`). You are the administrator; you add accounts with `deploy/make-admin.sh`, and household owners invite their members with a link. To let anyone who can reach the address sign up, set `PUBLIC_SIGNUP=true` and run the installer again; with choice A that means the whole internet, so prefer **B or C** if you open it. Servers installed before this setting keep open sign-up until you add `PUBLIC_SIGNUP=false`. A public address is also what makes password reset and e-mail links work from outside, so A and C trade convenience against exposure.
 
 ### 3. Things to have ready
 
@@ -176,11 +176,19 @@ Your administrator account is also an ordinary member account. Many people use i
 
 ## Part 4: Add the other people
 
-Give each person the address. They choose **Sign up**, then use a password of at least 10 characters with a letter and a non-letter. There is no invitation step. To make a second administrator:
+With sign-up closed (the default), create each person's account on the server. The password is read from the environment so it does not land in your shell history; give it to them and ask them to change it in Settings:
+
+```bash
+PW_ADMIN_PASSWORD='a long password' bash deploy/make-admin.sh other@example.com
+```
+
+This makes them an administrator too. To make it an ordinary account, open **Admin**, **Users** and set their role back to USER. If you opened sign-up (`PUBLIC_SIGNUP=true`), people can instead choose **Sign up** themselves, with a password of at least 10 characters with a letter and a non-letter. To make an existing account an administrator:
 
 ```bash
 bash deploy/make-admin.sh other@example.com
 ```
+
+**Confirming email addresses.** Someone who signs up gets an email with a confirmation link (if mail is set up), and can send a new one from **Settings**. A Google or Apple sign-in is attached to an existing account only after its address is confirmed, so nobody can register your address first and receive your Google sign-in later. Without mail on the server, open **Admin**, **Users** and choose **Mark confirmed** after checking with the person. Accounts made with `deploy/make-admin.sh` are confirmed already.
 
 For **a spouse, children and authorized users in one household**, one person (the account owner) holds the household and adds the others as members inside that account (Guide 6, Step 1). A member can be given their own sign-in by an invitation link (Household, Own sign-in); that is not a separate account, it is a restricted view of the household. A person who signs up separately gets a separate account, and accounts do not share data.
 

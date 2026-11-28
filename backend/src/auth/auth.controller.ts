@@ -1,9 +1,9 @@
 import { Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
-import { ApiHeader, ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiOkResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { Public } from '../common/decorators';
+import { AuthUser, CurrentUser, MemberSafe, Public } from '../common/decorators';
 import { AuthService } from './auth.service';
-import { AcceptInviteDto, ForgotPasswordDto, LoginDto, OAuthExchangeDto, RefreshDto, RegisterDto, ResetPasswordDto, TokenPairDto } from './dto/auth.dto';
+import { AcceptInviteDto, ConfirmEmailDto, ForgotPasswordDto, LoginDto, OAuthExchangeDto, RefreshDto, RegisterDto, ResetPasswordDto, TokenPairDto } from './dto/auth.dto';
 
 @ApiTags('auth')
 @Public()
@@ -12,10 +12,22 @@ import { AcceptInviteDto, ForgotPasswordDto, LoginDto, OAuthExchangeDto, Refresh
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  /** Whether this server takes sign-ups and sends email (the sign-in and sign-up pages adapt). */
+  @Get('options')
+  options() {
+    return this.auth.options();
+  }
+
   @Post('register')
   @ApiOkResponse({ type: TokenPairDto })
-  register(@Body() dto: RegisterDto) {
-    return this.auth.register(dto);
+  register(@Body() dto: RegisterDto, @Headers('x-internal-secret') secret?: string) {
+    return this.auth.register(dto, secret);
+  }
+
+  @Post('verify-email')
+  @HttpCode(200)
+  confirmEmail(@Body() dto: ConfirmEmailDto) {
+    return this.auth.confirmEmail(dto.token);
   }
 
   @Post('login')
@@ -69,5 +81,21 @@ export class AuthController {
   @HttpCode(204)
   async reset(@Body() dto: ResetPasswordDto) {
     await this.auth.resetPassword(dto.token, dto.password);
+  }
+}
+
+/** The signed-in person's own email confirmation. Household members may use it too: it touches only their own sign-in. */
+@ApiTags('me')
+@ApiBearerAuth()
+@Controller('me/email')
+export class EmailConfirmationController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Post('confirm')
+  @MemberSafe()
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  request(@CurrentUser() u: AuthUser) {
+    return this.auth.requestConfirmation(u.sub);
   }
 }
