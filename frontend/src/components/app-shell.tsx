@@ -12,6 +12,7 @@ import { ASK_EVENT, isOpenShortcut } from '@/lib/search';
 import { useUnreadCount } from '@/lib/queries';
 import { initials } from '@/lib/format';
 import { clearOfflineData } from '@/lib/offline';
+import { setIconBadge } from '@/lib/install';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -27,6 +28,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (session?.error === 'RefreshAccessTokenError') void clearOfflineData().then(() => signOut({ callbackUrl: '/login' }));
   }, [session?.error]);
+  // the installed app's icon shows the unread count (where the device supports it)
+  useEffect(() => {
+    if (unread.data) void setIconBadge(unread.data.count);
+  }, [unread.data]);
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => setSearchOpen(false), [pathname]);
   // Ctrl+K or Cmd+K opens the search bar from any page; the platform decides which key the hint shows
@@ -107,7 +112,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="grid h-8 w-8 place-items-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700" title={session?.user?.email}>
               {initials(session?.user?.name, session?.user?.email)}
             </span>
-            <button className="text-sm text-slate-600 hover:text-slate-900" onClick={() => void clearOfflineData().then(() => signOut({ callbackUrl: '/login' }))} data-testid="sign-out">
+            <button className="text-sm text-slate-600 hover:text-slate-900" onClick={() => void Promise.all([clearOfflineData(), setIconBadge(0)]).then(() => signOut({ callbackUrl: '/login' }))} data-testid="sign-out">
               Sign out
             </button>
           </div>

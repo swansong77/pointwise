@@ -8,6 +8,7 @@ import { CardSwatch, categoryEmoji, WalletCardArt } from '@/components/card-bits
 import { useDashboard, useWallet } from '@/lib/queries';
 import { useEffect } from 'react';
 import { buildOfflineSheet, saveOfflineSheet } from '@/lib/offline';
+import { InstallCard } from '@/components/install-card';
 import { centsPerDollar, daysLeftLabel, money, shortDate } from '@/lib/format';
 
 export default function DashboardPage() {
@@ -26,6 +27,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Dashboard" subtitle="Your best cards, expiring offers and upcoming deadlines." action={<Badge tone={data.plan === 'PRO' ? 'brand' : 'slate'}>{data.plan} plan</Badge>} />
+      <InstallCard />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="stats">
         {[

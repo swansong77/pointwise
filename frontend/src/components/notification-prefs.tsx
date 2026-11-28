@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ErrorText, Field, Input, Panel, Spinner } from '@/components/ui';
 import { json, useApi } from '@/lib/api';
 import { pushSupported, subscribeToPush, unsubscribeFromPush } from '@/lib/push';
+import { iosNeedsInstallForPush } from '@/lib/install';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 
 export interface Prefs {
@@ -80,6 +81,14 @@ function PushToggle({ enabled, onChange }: { enabled: boolean; onChange: (v: boo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!key.data) return null;
+  if (key.data.publicKey && iosNeedsInstallForPush()) {
+    return (
+      <p className="mt-3 text-xs text-slate-600" data-testid="push-ios-install">
+        On iPhone and iPad, notifications work in the app on your Home Screen: in Safari tap <strong>Share</strong>, then <strong>Add to Home Screen</strong>,
+        open PointWise from its icon and turn this on there (iOS 16.4 or later).
+      </p>
+    );
+  }
   if (!key.data.publicKey || !pushSupported()) {
     return <p className="mt-3 text-xs text-slate-500">Browser push notifications are not available{key.data.publicKey ? ' in this browser' : ' on this server'}.</p>;
   }
