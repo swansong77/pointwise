@@ -142,6 +142,11 @@ if [ -n "$ADMIN_EMAIL" ]; then
   echo "   Administrator:  $ADMIN_EMAIL"
   [ -n "$ADMIN_PASSWORD_SHOWN" ] && echo "   Password:       $ADMIN_PASSWORD_SHOWN   (shown once: change it after signing in, Settings, and store it in a password manager)"
 fi
+if [ "$(env_get PUBLIC_SIGNUP)" = "false" ]; then
+  echo "   Sign-up:        closed (private server). Invite household members from Household, or add accounts with deploy/make-admin.sh."
+  echo "                   To let anyone with the address sign up, set PUBLIC_SIGNUP=true in $PW_ENV_FILE and run this installer again."
+  [ -z "$ADMIN_EMAIL" ] && warn "No administrator yet: run  PW_ADMIN_PASSWORD='a long password' bash deploy/make-admin.sh you@example.com"
+fi
 if [ "$NEW_ENV" = "1" ]; then
   echo
   warn "Save these now. They cannot be recovered if lost:"

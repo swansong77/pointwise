@@ -83,3 +83,8 @@ export class AcceptInviteDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80)
   name?: string;
 }
+
+export class ConfirmEmailDto {
+  @ApiProperty() @IsString() @MinLength(20) @MaxLength(256)
+  token: string;
+}

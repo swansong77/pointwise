@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsHexColor, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
@@ -205,7 +205,7 @@ export class AdminService {
     const [items, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
         where,
-        select: { id: true, email: true, name: true, role: true, createdAt: true, subscription: { select: { plan: true, status: true } }, _count: { select: { transactions: true } } },
+        select: { id: true, email: true, name: true, role: true, createdAt: true, emailVerified: true, subscription: { select: { plan: true, status: true } }, _count: { select: { transactions: true } } },
         orderBy: { createdAt: 'desc' },
         ...paginate(q),
       }),
@@ -217,6 +217,15 @@ export class AdminService {
   async setRole(actor: string, id: string, role: Role) {
     const u = await this.prisma.user.update({ where: { id }, data: { role }, select: { id: true, email: true, role: true } });
     await this.audit(actor, 'set_role', 'User', id, { role });
+    return u;
+  }
+
+  /** For servers without email: the administrator vouches for an address (for example after checking with the person). */
+  async confirmEmail(actor: string, id: string) {
+    const before = await this.prisma.user.findUnique({ where: { id }, select: { emailVerified: true } });
+    if (!before) throw new NotFoundException('User not found');
+    const u = await this.prisma.user.update({ where: { id }, data: { emailVerified: before.emailVerified ?? new Date() }, select: { id: true, email: true, emailVerified: true } });
+    if (!before.emailVerified) await this.audit(actor, 'confirm_email', 'User', id, {});
     return u;
   }
 
@@ -242,6 +251,7 @@ export class AdminController {
   @Get('rotating-categories') rotatingStatus() { return this.admin.rotatingStatus(); }
   @Get('rotating-categories/settings') rotatingSettings() { return this.admin.rotatingSettings(); }
   @Get('users') users(@Query() q: PageQuery) { return this.admin.users(q); }
+  @Post('users/:id/confirm-email') @HttpCode(200) confirmEmail(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.admin.confirmEmail(u.sub, id); }
   @Patch('users/:id/role') role(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RoleInput) { return this.admin.setRole(u.sub, id, dto.role); }
   @Get('audit') audit(@Query() q: PageQuery) { return this.admin.auditLog(q); }
 
