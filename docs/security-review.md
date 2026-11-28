@@ -19,7 +19,7 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | A02 | Cryptographic Failures | argon2id passwords; refresh tokens 384-bit random, stored as SHA-256; reset tokens hashed, 1 h, single use; JWT HS256 with ≥ 32-char secrets; HTTPS required in prod (HSTS via helmet) | auth.service.spec | **L-1** HS256 shared secret → move to RS256/EdDSA with key rotation (KMS) |
 | A03 | Injection | Prisma parameterized queries (one `$queryRaw` tagged template: `SELECT 1`); class-validator whitelist; URL fields restricted to http(s) | INT: `javascript:` URL → 400 | — |
 | A04 | Insecure Design | Business rules centralized in pure domain code; plan limits server-enforced; no storage of PANs (only `lastFour`, regex-validated) or bank credentials; location never persisted | unit + INT + PW-WAL-02 | **M-2** no email verification for password sign-ups |
-| A05 | Security Misconfiguration | helmet (API); CSP, XFO DENY, nosniff, Referrer-Policy, Permissions-Policy (web); `poweredByHeader:false`; Swagger toggle; non-root containers; healthchecks | PW-SMK-03 | **M-3** CSP allows `'unsafe-inline'` scripts (Next.js inline bootstrap) → nonce-based CSP. **L-2** compose ships dev default secrets (must be overridden; `.env.example` says so) |
+| A05 | Security Misconfiguration | helmet (API); nonce CSP (phase 3), XFO DENY, nosniff, Referrer-Policy, Permissions-Policy (web); `poweredByHeader:false`; Swagger toggle; non-root containers; healthchecks | PW-SMK-03 | **M-3** CSP allows `'unsafe-inline'` scripts (Next.js inline bootstrap) → nonce-based CSP. **L-2** compose ships dev default secrets (must be overridden; `.env.example` says so) |
 | A06 | Vulnerable Components | `npm audit --omit=dev`: **0** after fixes (nodemailer 6→10; Prisma pinned 6.12.0; postcss override ^8.5.33 for Next 15) | audit output in docker-validation.md | **L-3** keep Renovate/Dependabot + CI audit gate |
 | A07 | Identification & Auth Failures | Generic login errors; dummy-hash verify for unknown users; rate limiting (10/min/IP on `/auth`); refresh rotation with **reuse detection → family revocation**; logout revokes family; password reset revokes all sessions; NextAuth cookie httpOnly + encrypted | INT refresh reuse; unit | **M-4** no per-account lockout or MFA/passkeys (IP-based limits only; credential stuffing from many IPs). **L-4** access token readable by browser JS via `useSession()` (needed for client fetches) |
 | A08 | Software & Data Integrity | Lockfiles + `npm ci`; pinned base images; migrations reviewed SQL; admin changes audit-logged | AuditLog INT | **L-5** no image signing / SBOM yet |
@@ -32,9 +32,19 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 |---|---|---|---|
 | M-1 | Medium (partially mitigated) | `POST /auth/oauth` trusts the caller after checking a shared secret. If `INTERNAL_API_SECRET` leaks, anyone who can reach the API can mint tokens for any email. **Mitigated during review:** the Next.js rewrite now excludes `auth/oauth`, so browsers get 404 through the public origin (regex verified; E2E PW-SMK-04). Still open: in the dev compose file the API is also published directly on :4000. | In production, do not publish the API port (only the frontend/edge is public); additionally verify the provider `id_token` signature server-side instead of relying on a shared secret alone. |
 | M-2 | Medium | ~~Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching).~~ **Fixed 2026-11-28** (security phase 2, below). | — |
-| M-3 | Medium | CSP `script-src 'unsafe-inline'`. | Next.js middleware nonce + `strict-dynamic`. |
+| M-3 | Medium | ~~CSP `script-src 'unsafe-inline'`.~~ **Fixed 2026-11-28** (security phase 3, below). | — |
 | M-4 | Medium | No MFA or passkeys (the analyzed app defaults to passkeys). Per-account throttling: **fixed 2026-11-28**, see below. | Authenticator-app two-step sign-in and WebAuthn passkeys (security phases 4 and 5). |
 | L-1…L-6 | Low | See table above. | — |
+
+### Security hardening, phase 3: per-request nonce CSP (2026-11-28) — closes M-3
+
+| Control | Detail | Evidence |
+|---|---|---|
+| Nonce + strict-dynamic | `src/middleware.ts` gives every page response a fresh 128-bit nonce: `script-src 'self' 'nonce-…' 'strict-dynamic' https://cdn.plaid.com` (the host entries are CSP2 fallbacks). No `'unsafe-inline'` or `'unsafe-eval'` for scripts in production; Next.js reads the nonce from the request's CSP header and puts it on its own scripts. Plaid Link, added by our own script, is allowed through `'strict-dynamic'`. Also `object-src 'none'`, `worker-src 'self'`, `frame-ancestors 'none'`, `base-uri 'self'`. | FE `csp.test`, PW-CSP-01/02 |
+| Rendering | The root layout reads request headers, so every page renders per request (a prerendered page could not carry the nonce). | PW-CSP-01 (every script carries the response's nonce) |
+| Files | Paths served as files (offline page, service worker, icons) get a fixed policy with `script-src 'self'`. The offline page's inline script moved to `/offline.js` (precached; service worker v3). | PW-CSP-03, PW-OFF-01 |
+| Route protection | The middleware no longer uses next-auth's `withAuth`; it does the same check with `getToken` (same pages, same `callbackUrl`, admin-only `/admin`, members kept on `/my`). The sign-in check runs before the file rule, so a protected address with a dot is still checked. | FE `csp.test` |
+| Residual | `style-src 'unsafe-inline'` stays (React style attributes; styles cannot run script). | — |
 
 ### Security hardening, phase 2: email confirmation and closed sign-up (2026-11-28) — closes M-2
 

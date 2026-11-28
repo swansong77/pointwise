@@ -2,20 +2,21 @@
  *
  * Privacy rules (see docs/guides/07-phone-app.md):
  *   - never caches /api/* (account data, tokens) or any page's HTML: pages always come from the server
- *   - caches only the app's versioned scripts and styles (/_next/static), its icons and the offline page
+ *   - caches only the app's versioned scripts and styles (/_next/static), its icons and the offline page (and its script)
  *   - the one piece of data kept on the device is the small "Which card to use" sheet the app saves itself in PRIVATE_CACHE;
  *     the app deletes it on sign-out and on the sign-in page
  *   - a statement shared to PointWise (Android share sheet) waits in SHARE_CACHE only until the Spending page takes it, at most
  *     15 minutes, and is deleted on sign-out
  */
-const VERSION = 'v2';
+const VERSION = 'v3';
 const STATIC_CACHE = 'pw-static-' + VERSION;
 const PRIVATE_CACHE = 'pw-private-v1';
 // a statement shared to PointWise from another app (Android) waits here until Spending picks it up (then it is deleted)
 const SHARE_CACHE = 'pw-share-v1';
 const SHARE_PATH = '/share-target';
 const OFFLINE_URL = '/offline.html';
-const PRECACHE = [OFFLINE_URL, '/icons/icon-192.png'];
+// the offline page's script is its own file (no inline scripts under the CSP), so it is kept with the page
+const PRECACHE = [OFFLINE_URL, '/offline.js', '/icons/icon-192.png'];
 
 /**
  * What to do with a request: 'static' (cache first), 'page' (network, offline page on failure), 'share' (a statement shared from
@@ -34,6 +35,8 @@ function routeFor(url, method, mode, origin) {
   const p = u.pathname;
   if (p.startsWith('/api/') || p.startsWith('/__pw/')) return 'pass';
   if (p.startsWith('/_next/static/') || p.startsWith('/icons/') || p.startsWith('/logo/')) return 'static';
+  // the offline page's script must load while offline (cache first: change VERSION when offline.js changes)
+  if (p === '/offline.js') return 'static';
   if (mode === 'navigate') return 'page';
   return 'pass';
 }
