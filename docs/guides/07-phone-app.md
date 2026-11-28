@@ -83,6 +83,8 @@ At the end it prints the address. Open it in a browser on the server, or on any 
 
 Open the `https://….ts.net` address in the phone's browser and sign in.
 
+PointWise offers this itself: the Dashboard (or a member's **My view**) shows a **Use PointWise as an app** card with an **Install PointWise** button where the browser can install it (Chrome on Android), or the steps below on iPhone and iPad. **Not now** hides it for 30 days; it disappears for good once PointWise runs from the Home Screen.
+
 **iPhone (Safari):**
 
 1. Tap the **Share** button.
@@ -102,6 +104,10 @@ In the app opened **from its Home Screen icon**: **Settings**, **Notifications**
 - **Android:** works in Chrome and in the installed app.
 
 Each phone and browser subscribes separately: turn it on on each device you want alerts on.
+
+On an iPhone where PointWise is still open in Safari, this switch is replaced by a note saying how to add it to the Home Screen first.
+
+The app's icon shows the number of unread notifications (iPhone with iOS 16.4 or later, and Android), and it clears as you read them.
 
 ## Without a connection
 

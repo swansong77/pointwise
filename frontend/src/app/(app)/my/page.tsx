@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { StatTiles } from '@/components/charts';
 import { Badge, EmptyState, ErrorText, PageHeader, Panel, Spinner } from '@/components/ui';
+import { InstallCard } from '@/components/install-card';
 import { daysLeftLabel, money, shortDate } from '@/lib/format';
 import type { MemberMe, MemberOverview } from '@/lib/member';
 import { MemberAccountActions, MemberAddAccount, MemberAddCard, MemberCardActions, MemberCashbackSites, MemberUseCredit } from '@/components/member-edit';
@@ -30,6 +31,7 @@ export default function MyViewPage() {
   return (
     <div className="space-y-6">
       <PageHeader title={`Hi, ${me.data.nickname}`} subtitle={`Your cards and points in ${me.data.household}. The household owner keeps the details up to date.`} />
+      <InstallCard />
       <StatTiles
         testId="my-totals"
         items={[

@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 // Service-worker network requests follow context.setOffline (offline.spec.ts proves the offline page); without this the worker's
-// own fetches ignore it. No other spec routes the network, so nothing else changes.
+// own fetches ignore it. Page-level page.route() (install.spec.ts) is unaffected.
 process.env.PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS = '1';
 
 export default defineConfig({
