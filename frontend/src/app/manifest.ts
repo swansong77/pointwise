@@ -8,6 +8,13 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Use the right card every time. Track offers, bonuses, renewals and loyalty assets.',
     start_url: '/dashboard',
     display: 'standalone',
+    // Android: PointWise appears in the share sheet for statement PDFs and CSV exports (public/sw.js receives them)
+    share_target: {
+      action: '/share-target',
+      method: 'POST',
+      enctype: 'multipart/form-data',
+      params: { files: [{ name: 'statement', accept: ['application/pdf', '.pdf', 'text/csv', '.csv'] }] },
+    },
     background_color: '#eef2ff',
     theme_color: '#4f46e5',
     icons: [

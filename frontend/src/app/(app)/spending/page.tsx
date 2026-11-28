@@ -1,7 +1,7 @@
 'use client';
 
 import { BrandLogo } from '@/components/brand-logo';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { StatTiles } from '@/components/charts';
 import { WalletCardArt } from '@/components/card-bits';
@@ -34,6 +34,7 @@ import {
 } from '@/lib/spend';
 import type { WalletCard } from '@/lib/types';
 import { cardLabel, cardOwners } from '@/lib/card-label';
+import { takeSharedFiles } from '@/lib/share';
 
 const AFTER_IMPORT = [['spending'], ['benefits'], ['portfolio'], ['wallet'], ['dashboard']] as const;
 
@@ -83,6 +84,28 @@ function BulkStatements() {
     setResult(null);
     setChoice({});
   };
+  // statements shared to PointWise from another app (Android) arrive as /spending?shared=N: offer them here, nothing is sent yet
+  const [shareNote, setShareNote] = useState<string | null>(null);
+  useEffect(() => {
+    const shared = new URLSearchParams(window.location.search).get('shared');
+    if (shared === null) return;
+    window.history.replaceState(null, '', '/spending');
+    if (shared === 'retry') {
+      setShareNote('PointWise was still starting when you shared. Share the statement again.');
+      return;
+    }
+    void takeSharedFiles().then(({ files: got, expired }) => {
+      if (got.length) {
+        take(got);
+        setShareNote(`${got.length} shared statement${got.length === 1 ? '' : 's'} ready. Check below, then choose Import.`);
+        document.getElementById('bulk-statements')?.scrollIntoView({ block: 'start' });
+      } else {
+        setShareNote(expired ? 'The shared statement waited too long and was removed. Share it again.' : 'Nothing was shared. Only PDF and CSV statements can be shared to PointWise.');
+      }
+    });
+    // runs once, on arrival
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const send = useMutation({
     mutationFn: async (batch: { files: File[]; assignments?: Record<string, string> }) => {
       // sent in size-limited batches: the web proxy refuses request bodies over 10 MB
@@ -121,6 +144,12 @@ function BulkStatements() {
 
   return (
     <Panel title="Import all your statements" data-testid="bulk-statements">
+      <span id="bulk-statements" />
+      {shareNote && (
+        <p className="mb-3 rounded-lg bg-brand-50 px-3 py-2 text-sm text-slate-800" role="status" data-testid="share-note">
+          {shareNote}
+        </p>
+      )}
       <p className="mb-3 text-sm text-slate-600">
         Drop every statement you downloaded — PDFs or CSV exports, for any of your cards, up to 24 at a time. Each file is matched to its card by the account number ending printed
         on the statement (or in the CSV file name), transactions already recorded from your bank or an earlier statement are skipped, and the same file is never imported twice.
