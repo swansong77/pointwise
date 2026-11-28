@@ -13,11 +13,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const req = ctx.getRequest();
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Internal server error';
+    let retryAfter: number | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
       message = typeof body === 'string' ? body : ((body as { message?: string | string[] }).message ?? exception.message);
+      // a per-account sign-in wait says how long (Retry-After, seconds)
+      const ra = typeof body === 'object' && body ? (body as { retryAfter?: unknown }).retryAfter : undefined;
+      if (typeof ra === 'number' && Number.isFinite(ra) && ra > 0) retryAfter = Math.ceil(ra);
     } else if (exception instanceof OfferRuleError || exception instanceof RangeError) {
       status = HttpStatus.UNPROCESSABLE_ENTITY;
       message = exception.message;
@@ -35,10 +39,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
     }
     if (status >= 500) this.logger.error(exception instanceof Error ? exception.stack : String(exception));
 
+    if (retryAfter) res.setHeader('Retry-After', String(retryAfter));
     res.status(status).json({
       statusCode: status,
       error: HttpStatus[status] ?? 'Error',
       message,
+      ...(retryAfter && { retryAfter }),
       path: req.url,
       timestamp: new Date().toISOString(),
     });

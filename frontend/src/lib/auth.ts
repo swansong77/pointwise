@@ -30,9 +30,28 @@ async function post<T>(path: string, body: unknown, headers: Record<string, stri
     body: JSON.stringify(body),
     cache: 'no-store',
   });
-  if (!res.ok) throw new Error(`${path} failed: ${res.status}`);
+  if (!res.ok) throw new ApiCallError(path, res.status, retryAfterOf(res));
   return (await res.json()) as T;
 }
+
+export class ApiCallError extends Error {
+  constructor(
+    path: string,
+    readonly status: number,
+    readonly retryAfter?: number,
+  ) {
+    super(`${path} failed: ${status}`);
+  }
+}
+
+/** Seconds from a Retry-After header (the API sends whole seconds). */
+function retryAfterOf(res: Response): number | undefined {
+  const n = Number(res.headers.get('retry-after'));
+  return Number.isFinite(n) && n > 0 ? Math.ceil(n) : undefined;
+}
+
+/** What a sign-in error tells the browser: a wait (per-account or per-address limit) is passed on as "TOO_MANY:<seconds>". */
+export const TOO_MANY = 'TOO_MANY';
 
 function fromPair(pair: TokenPair): JWT {
   return {
@@ -69,7 +88,9 @@ const providers: NextAuthOptions['providers'] = [
       try {
         const pair = await post<TokenPair>('/auth/login', { email: credentials.email, password: credentials.password }, ip ? { 'x-client-ip': ip } : {});
         return { id: pair.user.id, email: pair.user.email, name: pair.user.name, pair } as never;
-      } catch {
+      } catch (e) {
+        // too many attempts: say how long to wait instead of "wrong password" (NextAuth hands the message to signIn())
+        if (e instanceof ApiCallError && e.status === 429) throw new Error(`${TOO_MANY}:${e.retryAfter ?? 60}`);
         return null;
       }
     },

@@ -33,8 +33,18 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | M-1 | Medium (partially mitigated) | `POST /auth/oauth` trusts the caller after checking a shared secret. If `INTERNAL_API_SECRET` leaks, anyone who can reach the API can mint tokens for any email. **Mitigated during review:** the Next.js rewrite now excludes `auth/oauth`, so browsers get 404 through the public origin (regex verified; E2E PW-SMK-04). Still open: in the dev compose file the API is also published directly on :4000. | In production, do not publish the API port (only the frontend/edge is public); additionally verify the provider `id_token` signature server-side instead of relying on a shared secret alone. |
 | M-2 | Medium | Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching). | Require email verification before OAuth-by-email linking; send a verification mail on register. |
 | M-3 | Medium | CSP `script-src 'unsafe-inline'`. | Next.js middleware nonce + `strict-dynamic`. |
-| M-4 | Medium | No account-level throttling, MFA or passkeys (the analyzed app defaults to passkeys). | Exponential backoff per account (Redis), WebAuthn passkeys (roadmap Phase 3). |
+| M-4 | Medium | No MFA or passkeys (the analyzed app defaults to passkeys). Per-account throttling: **fixed 2026-11-28**, see below. | Authenticator-app two-step sign-in and WebAuthn passkeys (security phases 4 and 5). |
 | L-1…L-6 | Low | See table above. | — |
+
+### Security hardening, phase 1: per-account sign-in throttling (2026-11-28)
+
+| Control | Detail | Evidence |
+|---|---|---|
+| Wait after wrong passwords | 5 free tries per account, then 1 s, 2 s, 4 s … capped at 15 min (`LOGIN_FREE_TRIES`, `LOGIN_MAX_DELAY_SEC`). Never a hard lock, so nobody can keep an owner out by guessing. Checked before any password work; tries made while waiting are refused (429 + `Retry-After`) and not counted. | U `login-throttle.spec`, INT `login-throttle.int-spec`, PW-AUTH-04b |
+| No account enumeration | The same counter and wait apply to addresses with no account; the 401 text is unchanged. | INT "no account is treated exactly the same" |
+| Storage | Redis keys hold a SHA-256 of the normalised email (case/spacing variants share one count), never the address; the count expires after 24 h without attempts; a correct password clears it. If Redis is down the check is skipped with a warning and the per-IP limit still applies. | U, INT |
+| Owner notice | The 10th failure in a run leaves one SYSTEM notification (household members: their own `/my` view) and an audit entry `auth.login.repeated-failures`; the attempted passwords are never stored. | INT `login-notice.int-spec` |
+| Sign-in page | Says "Too many sign-in attempts. Try again in N minutes." instead of the generic error. | FE `login-form.test`, PW-AUTH-04b |
 
 ### Fixed during review
 0. **Shared rate-limit bucket (Medium, found during Docker validation):** NextAuth calls `/auth/login` and `/auth/refresh` from the frontend server, so every user shared that server's IP bucket — a global login/refresh denial of service at modest load. `ClientIpThrottlerGuard` now tracks trusted calls (`x-internal-secret`, constant-time compared) by the forwarded `x-client-ip`; `x-client-ip` from untrusted callers is ignored (no spoofing); only refresh/logout without a client IP are exempt (login never). Covered by `throttler.guard.spec.ts` and `rate-limit.int-spec.ts`. Requirement: the edge proxy must overwrite `X-Forwarded-For`.

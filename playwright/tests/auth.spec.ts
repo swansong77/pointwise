@@ -42,6 +42,26 @@ test.describe('Authentication', () => {
     await expect(page.getByRole('alert').filter({ hasText: 'Invalid email or password' })).toHaveText('Invalid email or password');
   });
 
+  test('PW-AUTH-04b repeated wrong passwords make the account wait, and the page says how long', async ({ page, request }) => {
+    const { email } = await apiRegister(request);
+    await page.goto('/login');
+    await page.getByLabel('Email').fill(email);
+    for (let i = 0; i < 5; i++) {
+      await page.getByLabel('Password').fill(`wrong-password-${i}`);
+      await page.getByTestId('login-submit').click();
+      await expect(page.getByRole('alert').filter({ hasText: 'Invalid email or password' })).toBeVisible();
+    }
+    // the sixth try is refused before the password is checked, even the right one
+    await page.getByLabel('Password').fill(PASSWORD);
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByRole('alert').filter({ hasText: 'Too many sign-in attempts' })).toHaveText(/Try again in \d+ seconds?\./);
+    await expect(page).toHaveURL(/\/login/);
+    // after the short wait the right password works
+    await page.waitForTimeout(1500);
+    await page.getByTestId('login-submit').click();
+    await expect(page).not.toHaveURL(/\/login/);
+  });
+
   test('PW-AUTH-05 login → dashboard → sign out → protected page redirects to login', async ({ page, request }) => {
     const { email } = await apiRegister(request);
     await uiLogin(page, email);

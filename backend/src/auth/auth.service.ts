@@ -9,6 +9,9 @@ import { MailService } from '../jobs/mail.service';
 import { isTrustedInternal } from '../common/throttler.guard';
 import { hashInviteToken, inviteState } from '../domain/member-access';
 import { AcceptInviteDto, OAuthExchangeDto, RegisterDto } from './dto/auth.dto';
+import { LoginThrottleService } from './login-throttle.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { MEMBER_HOME } from '../domain/member-access';
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -35,6 +38,8 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    private readonly throttle: LoginThrottleService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private get accessTtl(): number {
@@ -69,13 +74,18 @@ export class AuthService {
   }
 
   async login(email: string, password: string): Promise<TokenPair> {
+    // per-account wait after repeated wrong passwords (M-4); checked before any password work, for known and unknown addresses alike
+    await this.throttle.assertMayTry(email);
     const user = await this.prisma.user.findUnique({ where: { email } });
     // Constant-ish work even when the user doesn't exist, to reduce user enumeration via timing.
     const hash = user?.passwordHash ?? '$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$0000000000000000000000000000000000000000000';
     const ok = await argon2.verify(hash, password).catch(() => false);
     if (!user || !user.passwordHash || !ok || user.deletedAt) {
+      const { failures } = await this.throttle.recordFailure(email);
+      if (user && !user.deletedAt && failures === this.throttle.notifyAt) await this.warnOwner(user.id, failures);
       throw new UnauthorizedException('Invalid email or password');
     }
+    await this.throttle.clear(email);
     await this.track(user.id, 'user_logged_in', { method: 'password' });
     return this.issueTokens(user);
   }
@@ -234,6 +244,23 @@ export class AuthService {
     });
     await this.track(user.id, 'member_login_created', {});
     return this.issueTokens(user);
+  }
+
+  /** Tells the account owner (once per run of failures) that someone keeps trying wrong passwords. Never blocks the sign-in response. */
+  private async warnOwner(userId: string, failures: number): Promise<void> {
+    try {
+      const isMember = !!(await this.prisma.profile.findUnique({ where: { loginUserId: userId }, select: { id: true } }));
+      await this.notifications.notify(
+        userId,
+        'SYSTEM',
+        'Repeated failed sign-ins',
+        `Someone entered a wrong password for your account ${failures} times in a row. Each further try now has to wait. If this was not you, change your password.`,
+        isMember ? MEMBER_HOME : '/settings',
+      );
+      await this.prisma.auditLog.create({ data: { actorId: userId, action: 'auth.login.repeated-failures', entity: 'User', entityId: userId } });
+    } catch (e) {
+      this.logger.warn(`failed-sign-in notice not stored: ${(e as Error).message}`);
+    }
   }
 
   private async track(userId: string, name: string, properties: Record<string, unknown>): Promise<void> {
