@@ -1,5 +1,6 @@
 import { cardLabel } from './card-label';
 import { centsPerDollar } from './format';
+import { SHARE_CACHE } from './share';
 import type { RankedCard, WalletCard } from './types';
 
 /** Kept in step with public/sw.js and public/offline.html. */
@@ -53,11 +54,15 @@ export async function saveOfflineSheet(sheet: OfflineSheet): Promise<void> {
   }
 }
 
-/** Removes everything this account kept on the device. Called on sign-out and on the sign-in page. */
-export async function clearOfflineData(): Promise<void> {
+/**
+ * Removes what this account kept on the device: the card guide, and with `shares` also statements shared to PointWise and not
+ * imported yet. Sign-out removes both; the sign-in page keeps a share made moments ago (sharing while signed out leads there).
+ */
+export async function clearOfflineData({ shares = true }: { shares?: boolean } = {}): Promise<void> {
   if (!cachesAvailable()) return;
   try {
     await caches.delete(PRIVATE_CACHE);
+    if (shares) await caches.delete(SHARE_CACHE);
   } catch {
     /* nothing to remove */
   }

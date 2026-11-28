@@ -5,16 +5,23 @@
  *   - caches only the app's versioned scripts and styles (/_next/static), its icons and the offline page
  *   - the one piece of data kept on the device is the small "Which card to use" sheet the app saves itself in PRIVATE_CACHE;
  *     the app deletes it on sign-out and on the sign-in page
+ *   - a statement shared to PointWise (Android share sheet) waits in SHARE_CACHE only until the Spending page takes it, at most
+ *     15 minutes, and is deleted on sign-out
  */
 const VERSION = 'v2';
 const STATIC_CACHE = 'pw-static-' + VERSION;
 const PRIVATE_CACHE = 'pw-private-v1';
+// a statement shared to PointWise from another app (Android) waits here until Spending picks it up (then it is deleted)
+const SHARE_CACHE = 'pw-share-v1';
+const SHARE_PATH = '/share-target';
 const OFFLINE_URL = '/offline.html';
 const PRECACHE = [OFFLINE_URL, '/icons/icon-192.png'];
 
-/** What to do with a request: 'static' (cache first), 'page' (network, offline page on failure) or 'pass' (leave to the browser). */
+/**
+ * What to do with a request: 'static' (cache first), 'page' (network, offline page on failure), 'share' (a statement shared from
+ * another app) or 'pass' (leave to the browser).
+ */
 function routeFor(url, method, mode, origin) {
-  if (method !== 'GET') return 'pass';
   let u;
   try {
     u = new URL(url);
@@ -22,6 +29,8 @@ function routeFor(url, method, mode, origin) {
     return 'pass';
   }
   if (u.origin !== origin) return 'pass';
+  if (method === 'POST' && u.pathname === SHARE_PATH) return 'share';
+  if (method !== 'GET') return 'pass';
   const p = u.pathname;
   if (p.startsWith('/api/') || p.startsWith('/__pw/')) return 'pass';
   if (p.startsWith('/_next/static/') || p.startsWith('/icons/') || p.startsWith('/logo/')) return 'static';
@@ -64,10 +73,30 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') 
           ),
         ),
       );
+    } else if (route === 'share') {
+      event.respondWith(takeShare(req));
     } else if (route === 'page') {
       event.respondWith(fetch(req).catch(() => caches.match(OFFLINE_URL, { cacheName: STATIC_CACHE }).then((r) => r || Response.error())));
     }
   });
+
+  /** Keeps the shared PDF / CSV files briefly on the device and opens Spending, which offers them for import. */
+  async function takeShare(req) {
+    let count = 0;
+    try {
+      const form = await req.formData();
+      const cache = await caches.open(SHARE_CACHE);
+      const now = Date.now();
+      for (const f of form.getAll('statement')) {
+        if (!(f instanceof File) || !/\.(pdf|csv)$/i.test(f.name) || count >= 24) continue;
+        await cache.put(`/__pw/shared/${now}-${count}`, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), 'X-Shared-At': String(now) } }));
+        count++;
+      }
+    } catch (e) {
+      count = 0;
+    }
+    return Response.redirect(new URL(`/spending?shared=${count}`, self.location.origin).href, 303);
+  }
 
   self.addEventListener('push', (event) => {
     let data = { title: 'PointWise', body: '', link: '/notifications' };
@@ -88,4 +117,4 @@ if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') 
   });
 }
 
-if (typeof module !== 'undefined') module.exports = { routeFor, STATIC_CACHE, PRIVATE_CACHE, OFFLINE_URL };
+if (typeof module !== 'undefined') module.exports = { routeFor, STATIC_CACHE, PRIVATE_CACHE, SHARE_CACHE, OFFLINE_URL };

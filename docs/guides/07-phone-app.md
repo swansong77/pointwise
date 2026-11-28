@@ -109,6 +109,17 @@ On an iPhone where PointWise is still open in Safari, this switch is replaced by
 
 The app's icon shows the number of unread notifications (iPhone with iOS 16.4 or later, and Android), and it clears as you read them.
 
+## Share a statement to PointWise (Android)
+
+Once PointWise is installed on an Android phone, it appears in the **Share** menu for PDF statements and CSV exports. Open the statement in your bank's app, your files or an e-mail, tap **Share**, then **PointWise**.
+
+- PointWise opens **Spending** with the statement in **Import all your statements**, already matched to its card when the statement (or the CSV file name) shows the card's last digits. Nothing is sent until you choose **Import**.
+- Several statements can be shared at once (up to 24).
+- Until you open it, the shared file waits on the phone only: it is removed as soon as Spending takes it, after 15 minutes if it is never taken, and when you sign out. If you were signed out, sign in and it is still there.
+- Right after installing, the first share can arrive before PointWise is ready; Spending then says so: share it again.
+
+**iPhone:** web apps cannot receive shared files on iPhone (Apple does not support it). Use **choose files** in **Import all your statements** instead; it opens the Files app.
+
 ## Without a connection
 
 PointWise needs your server for almost everything, but one thing works without a connection (in a shop with no signal, or when Tailscale is off): **Which card to use**.
@@ -131,6 +142,7 @@ A household member with their own sign-in has no Dashboard, so their phone keeps
 | The browser warns about the certificate | You opened the server's plain IP address or another name. Use the `https://….ts.net` address exactly as printed. |
 | No **Install app** / the iPhone icon opens Safari | Make sure you used the `https://….ts.net` address; plain `http://` addresses cannot be installed. On iPhone, use Safari for Add to Home Screen. |
 | Push notifications cannot be turned on | iPhone: open PointWise from its Home Screen icon (iOS 16.4 or later). Otherwise the server has no push keys: run `bash deploy/deploy.sh` once, which creates them. |
+| PointWise is not in the Share menu (Android) | Install it first (Part 2, step 2), and share a PDF or CSV file: other kinds of files are not offered to it. |
 | The offline page says no card guide is saved | Open the Dashboard once while online. Signing out removes the guide, so after signing in again open the Dashboard once more. |
 | Others on your Wi-Fi can no longer open the old `http://` address | Expected: with Tailscale access PointWise is only reachable through Tailscale. Give them Tailscale too, or go back with `bash deploy/tailscale.sh --off`. |
 
