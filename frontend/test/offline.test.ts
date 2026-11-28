@@ -16,6 +16,7 @@ describe('service worker: what it may keep', () => {
     expect(sw.routeFor(`${O}/__pw/offline-sheet.json`, 'GET', 'cors', O)).toBe('pass');
     expect(sw.routeFor(`${O}/_next/static/chunks/app.js`, 'GET', 'no-cors', O)).toBe('static');
     expect(sw.routeFor(`${O}/icons/icon-192.png`, 'GET', 'no-cors', O)).toBe('static');
+    expect(sw.routeFor(`${O}/offline.js`, 'GET', 'no-cors', O)).toBe('static');
     // pages come from the server; the offline page only when the network fails
     expect(sw.routeFor(`${O}/wallet`, 'GET', 'navigate', O)).toBe('page');
     // a page's data request (React Server Components) is not a navigation: left alone
@@ -32,9 +33,16 @@ describe('service worker: what it may keep', () => {
   });
 });
 
-const ranked = (walletCardId: string, name: string, cpd: number) => ({ walletCardId, cardId: 'c', name, color: '#000', multiplier: 3, centsPerPoint: 1, centsPerDollar: cpd, matchLevel: 'CATEGORY', reason: '', pinned: false }) as RankedCard;
+const ranked = (walletCardId: string, name: string, cpd: number) =>
+  ({ walletCardId, cardId: 'c', name, color: '#000', multiplier: 3, centsPerPoint: 1, centsPerDollar: cpd, matchLevel: 'CATEGORY', reason: '', pinned: false }) as RankedCard;
 const wc = (id: string, name: string, owner: string | null, lastFour: string | null) =>
-  ({ id, nickname: null, lastFour, card: { name }, profile: owner ? { id: `p-${owner}`, nickname: owner, relationship: 'OTHER', isPrimary: false } : null }) as unknown as WalletCard;
+  ({
+    id,
+    nickname: null,
+    lastFour,
+    card: { name },
+    profile: owner ? { id: `p-${owner}`, nickname: owner, relationship: 'OTHER', isPrimary: false } : null,
+  }) as unknown as WalletCard;
 
 describe('the "Which card to use" sheet', () => {
   it('names the card, its holder and last digits, and the value per dollar; nothing else', () => {

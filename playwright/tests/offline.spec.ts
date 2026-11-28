@@ -18,16 +18,18 @@ test('PW-OFF-01 offline: the card guide is on the device, nothing from the API i
   // the service worker takes control and the sheet is saved on the device
   await page.evaluate(() => navigator.serviceWorker.ready);
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
-  await expect
-    .poll(() => page.evaluate(async () => !!(await (await caches.open('pw-private-v1')).match('/__pw/offline-sheet.json'))))
-    .toBe(true);
+  await expect.poll(() => page.evaluate(async () => !!(await (await caches.open('pw-private-v1')).match('/__pw/offline-sheet.json')))).toBe(true);
   await page.goto('/wallet');
 
   // nothing private in any cache: no API responses, no page HTML, only the offline page, assets and the one sheet
   const cached = await cachedUrls(page);
   const all = Object.values(cached).flat();
   expect(all.filter((p) => p.startsWith('/api/'))).toEqual([]);
-  expect(all.filter((p) => !p.startsWith('/_next/static/') && !p.startsWith('/icons/') && !p.startsWith('/logo/')).sort()).toEqual(['/__pw/offline-sheet.json', '/offline.html']);
+  expect(all.filter((p) => !p.startsWith('/_next/static/') && !p.startsWith('/icons/') && !p.startsWith('/logo/')).sort()).toEqual([
+    '/__pw/offline-sheet.json',
+    '/offline.html',
+    '/offline.js',
+  ]);
 
   // offline: any page opens the offline page with the guide
   await context.setOffline(true);
@@ -50,7 +52,7 @@ test('PW-OFF-01 offline: the card guide is on the device, nothing from the API i
   await context.setOffline(false);
 });
 
-test('PW-OFF-02 a new sign-in on the same device never sees the previous person\'s guide', async ({ page, request }) => {
+test("PW-OFF-02 a new sign-in on the same device never sees the previous person's guide", async ({ page, request }) => {
   const a = await apiRegister(request);
   await apiAddCard(request, a.token, 'contoso-gold', undefined, '1234');
   await uiLogin(page, a.email);
