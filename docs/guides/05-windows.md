@@ -87,7 +87,7 @@ What differs from Linux:
 |---|---|
 | **Only you, on this PC** | `http://localhost` |
 | **Your household, on your home Wi-Fi** | the PC's IP address, `http://192.168.1.20`. Set a **DHCP reservation** for the PC in your router so the address never changes. |
-| **You, from anywhere** | install the free [Tailscale](https://tailscale.com) on the PC and on your phone and laptop, and use the PC's Tailscale address as the private address. Nothing is exposed to the internet. |
+| **You, from anywhere, and on your phone as an app** | install the free [Tailscale](https://tailscale.com) on this computer and on your phone and laptop, then install with `--tailscale` (or run `bash deploy/tailscale.sh` later). PointWise gets a private `https://` address that phones can install with notifications. Nothing is exposed to the internet. [Guide 7](07-phone-app.md) has the steps. |
 | **Everyone, over the internet with HTTPS** | possible, but a Windows PC that restarts for updates is a weak server for it. Guide 2, choice A, describes it. |
 
 Find the PC's address in PowerShell: `ipconfig` and read the IPv4 Address of your Wi-Fi or Ethernet adapter.

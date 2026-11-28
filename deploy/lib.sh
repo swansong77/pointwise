@@ -56,6 +56,99 @@ wait_healthy() {
   return 1
 }
 
+# ── push notifications (VAPID keys) ─────────────────────────────────────────────
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+
+# A P-256 key pair in the base64url form web-push expects (public: 65-byte point, private: 32 bytes), made with openssl alone.
+gen_vapid() {
+  local pem
+  pem="$(mktemp)"
+  openssl ecparam -name prime256v1 -genkey -noout -out "$pem" 2>/dev/null
+  VAPID_PRIV="$(openssl ec -in "$pem" -outform DER 2>/dev/null | tail -c +8 | head -c 32 | b64url)"
+  VAPID_PUB="$(openssl ec -in "$pem" -pubout -outform DER 2>/dev/null | tail -c 65 | b64url)"
+  rm -f "$pem"
+}
+
+# Push notifications need a key pair. Creates one when the settings have none (an existing pair is never replaced: a new one would
+# cancel every phone's subscription). The subject is the https address when there is one, as Apple's push service expects.
+ensure_vapid() {
+  if [ -z "$(env_get VAPID_PUBLIC_KEY)" ] || [ -z "$(env_get VAPID_PRIVATE_KEY)" ]; then
+    gen_vapid
+    if [ "${#VAPID_PUB}" -ne 87 ] || [ "${#VAPID_PRIV}" -ne 43 ]; then
+      warn "Could not create push notification keys with this openssl; push stays off (everything else works)."
+      return 0
+    fi
+    env_set VAPID_PUBLIC_KEY "$VAPID_PUB"
+    env_set VAPID_PRIVATE_KEY "$VAPID_PRIV"
+    ok "Created keys for push notifications"
+  fi
+  if [ -z "$(env_get VAPID_SUBJECT)" ]; then
+    case "$(env_get PW_PUBLIC_URL)" in https://*) env_set VAPID_SUBJECT "$(env_get PW_PUBLIC_URL)" ;; esac
+  fi
+}
+
+# ── Tailscale (private HTTPS for phones) ────────────────────────────────────────
+
+# the Tailscale command on this machine: Linux, the Mac app, or Windows' tailscale.exe seen from WSL
+ts_cli() {
+  local c
+  for c in tailscale tailscale.exe /Applications/Tailscale.app/Contents/MacOS/Tailscale; do
+    if command -v "$c" >/dev/null 2>&1 || [ -x "$c" ]; then echo "$c"; return 0; fi
+  done
+  return 1
+}
+
+# This machine's name on the tailnet (name.tailXXXX.ts.net), after checking that Tailscale runs and HTTPS certificates are on.
+# PW_TS_NAME overrides the lookup (tests, or a machine where the CLI is elsewhere).
+ts_name() {
+  if [ -n "${PW_TS_NAME:-}" ]; then printf '%s' "${PW_TS_NAME%.}"; return 0; fi
+  local cli json name
+  cli="$(ts_cli)" || die "Tailscale was not found. Install it (https://tailscale.com/download), sign in, then run this again."
+  json="$("$cli" status --json 2>/dev/null | tr -d '\n')" || true
+  printf '%s' "$json" | grep -Eq '"BackendState": *"Running"' || die "Tailscale is installed but not connected. Open it, sign in, then run this again."
+  name="$(printf '%s' "$json" | sed -nE 's/.*"Self": *\{[^}]*"DNSName": *"([^"]+)".*/\1/p')"
+  name="${name%.}"
+  [ -n "$name" ] || die "Could not read this machine's Tailscale name. Turn on MagicDNS in the Tailscale admin console (DNS page)."
+  printf '%s' "$json" | grep -Eq '"CertDomains": *\[ *"' || die "HTTPS certificates are off for your tailnet. In the Tailscale admin console, DNS page: turn on MagicDNS, then under HTTPS Certificates choose Enable HTTPS. Then run this again."
+  printf '%s' "$name"
+}
+
+# Puts Tailscale's HTTPS (a real certificate for the ts.net name) in front of the web server's local port. The setting persists
+# across restarts. Linux needs root (or a Tailscale operator) for this; the command is shown when it cannot be run here.
+ts_serve() {
+  local port=$1 cli
+  cli="$(ts_cli)" || { warn "Tailscale was not found; run on this machine: tailscale serve --bg --https=443 http://127.0.0.1:$port"; return 0; }
+  if "$cli" serve --bg --https=443 "http://127.0.0.1:$port" >/dev/null 2>&1; then
+    ok "Tailscale serves https://$(ts_name) from this machine"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && sudo "$cli" serve --bg --https=443 "http://127.0.0.1:$port" >/dev/null 2>&1; then
+    ok "Tailscale serves https://$(ts_name) from this machine"
+  else
+    warn "Could not set up Tailscale's HTTPS from here. Run this once on this machine (with sudo on Linux):"
+    echo "   $cli serve --bg --https=443 http://127.0.0.1:$port"
+  fi
+}
+
+# Settings for reaching PointWise only through Tailscale: the https ts.net address, Caddy on plain HTTP bound to this machine alone
+# (Tailscale adds HTTPS in front), and free local ports.
+ts_configure() {
+  local name=$1 hp sp
+  env_set PW_ACCESS tailscale
+  env_set PW_PUBLIC_URL "https://$name"
+  env_set PW_SITE_ADDRESS ":80"
+  env_set PW_BIND_PREFIX "127.0.0.1:"
+  env_set PW_CADDYFILE Caddyfile.tailscale
+  env_set PW_TAILSCALE_HOST "$name"
+  hp="${PW_HTTP_PORT:-}"
+  [ -n "$hp" ] || hp="$(free_port_from 8080 8099)" || die "No free port between 8080 and 8099. Set PW_HTTP_PORT to a free port and run this again."
+  sp="${PW_HTTPS_PORT:-}"
+  [ -n "$sp" ] || sp="$(free_port_from 8443 8499)" || die "No free port between 8443 and 8499. Set PW_HTTPS_PORT to a free port and run this again."
+  env_set PW_HTTP_PORT "$hp"
+  env_set PW_HTTPS_PORT "$sp"
+  # the push subject follows the address
+  env_set VAPID_SUBJECT "https://$name"
+}
+
 check_docker() {
   need docker "Install Docker Engine: https://docs.docker.com/engine/install/"
   docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required (the 'docker compose' command). https://docs.docker.com/compose/install/"
@@ -97,8 +190,9 @@ prepare_ports() {
   local hp sp new who
   hp="$(env_get PW_HTTP_PORT)"; hp="${hp:-80}"
   sp="$(env_get PW_HTTPS_PORT)"; sp="${sp:-443}"
-  case "$(env_get PW_PUBLIC_URL)" in
-    http://*)
+  # Tailscale access: Caddy speaks plain HTTP on this machine only and Tailscale adds HTTPS, so it is the http case
+  case "$(env_get PW_ACCESS):$(env_get PW_PUBLIC_URL)" in
+    tailscale:*|*:http://*)
       if port_busy "$sp"; then
         new="$(free_port_from 8443 8499)" || die "Port $sp is in use and no free port was found between 8443 and 8499. Set PW_HTTPS_PORT in $PW_ENV_FILE to a free port."
         env_set PW_HTTPS_PORT "$new"

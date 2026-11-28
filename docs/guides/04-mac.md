@@ -40,7 +40,7 @@ Follow [Guide 1](01-local-development.md) exactly; every command works on macOS 
 |---|---|
 | **Only you, on this Mac** | `http://localhost` |
 | **Your household, on your home Wi-Fi** | the Mac's network name, `http://your-mac.local`, or its IP address, `http://192.168.1.20` |
-| **You, from anywhere** | install the free [Tailscale](https://tailscale.com) app on the Mac and on your phone and laptop, then use the Mac's Tailscale address (or name) as the private address. Nothing is exposed to the internet. |
+| **You, from anywhere, and on your phone as an app** | install the free [Tailscale](https://tailscale.com) on this computer and on your phone and laptop, then install with `--tailscale` (or run `bash deploy/tailscale.sh` later). PointWise gets a private `https://` address that phones can install with notifications. Nothing is exposed to the internet. [Guide 7](07-phone-app.md) has the steps. |
 | **Everyone, over the internet with HTTPS** | possible (a domain pointing at your home, ports 80 and 443 forwarded on your router) but not advised for a Mac that sleeps and moves. Guide 2, choice A, describes it. |
 
 Find the name and address:

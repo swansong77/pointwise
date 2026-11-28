@@ -1,0 +1,28 @@
+# Reverse proxy for PointWise when it is reached through Tailscale (bash deploy/tailscale.sh, or install.sh --tailscale).
+# Tailscale holds the certificate for https://<name>.tailXXXX.ts.net and hands each request to this machine as plain HTTP on a
+# local port (Docker publishes it on 127.0.0.1 only). The web app is told the address the browser really used, so sign-in
+# redirects and links stay on https whatever headers Tailscale forwards. PW_TAILSCALE_HOST comes from .env.
+:80 {
+	encode zstd gzip
+
+	# statement uploads can be large
+	request_body {
+		max_size 70MB
+	}
+
+	# the API reference is for developers; keep it off the address
+	@docs path /api/docs*
+	respond @docs "Not found" 404
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	reverse_proxy frontend:3000 {
+		header_up Host {$PW_TAILSCALE_HOST}
+		header_up X-Forwarded-Host {$PW_TAILSCALE_HOST}
+		header_up X-Forwarded-Proto https
+	}
+}

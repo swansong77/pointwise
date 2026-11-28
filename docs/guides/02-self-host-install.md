@@ -30,7 +30,7 @@ Where it can live: a small cloud server, a spare computer or a mini PC at home, 
 |---|---|---|
 | **A. A public name with HTTPS** | you want to reach it from anywhere, on any device | a domain name (or a free sub-domain from a dynamic-DNS service) that points at the server, and ports 80 and 443 open to the internet |
 | **B. A private address, home network only** | only people at home use it | the server's address on your network, such as `192.168.1.20`. No HTTPS, so sign-in details cross your home network unencrypted. Fine for a trusted home network, not for anything else. |
-| **C. Private access from anywhere, through a VPN** | you want remote access without exposing the server | a free VPN such as Tailscale or WireGuard on the server and on each device. Use choice B's address (the VPN address). |
+| **C. Private access from anywhere, through Tailscale** | you want remote access without exposing the server, and the phone app with notifications | the free Tailscale on the server and on each device. Install with `--tailscale` (or switch later with `bash deploy/tailscale.sh`): PointWise gets a private `https://<name>.tailXXXX.ts.net` address. Guide 7 has the steps. |
 
 > **Who can create an account?** PointWise has open sign-up: anyone who can reach the address can register. With choice A the whole internet can. If this is for your household, prefer **B or C**, or keep A but only share the address with people you trust and check **Admin** for accounts you do not recognize. A public address is also what makes password reset and e-mail links work from outside, so A and C trade convenience against exposure.
 

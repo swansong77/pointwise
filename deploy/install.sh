@@ -4,10 +4,13 @@
 #   bash deploy/install.sh                                   asks what it needs
 #   bash deploy/install.sh --domain pointwise.example.com --admin-email you@example.com --yes
 #   bash deploy/install.sh --private-address http://192.168.1.20 --admin-email you@example.com --yes
+#   bash deploy/install.sh --tailscale --admin-email you@example.com --yes      private HTTPS for phones, nothing on the internet
 #
 # Options
 #   --domain HOST            a public name that points at this server; HTTPS certificates are automatic
 #   --private-address URL    an address that is not on the internet, e.g. http://192.168.1.20 (no HTTPS)
+#   --tailscale              reach it only through Tailscale, at this machine's https://name.tailXXXX.ts.net address (needed for
+#                            the phone app and push); Tailscale must be installed and signed in, with HTTPS certificates on
 #   --admin-email EMAIL      the person who will administer this server (created if they have no account yet)
 #   --yes                    do not ask questions; use the options and defaults
 #   --no-start               write .env and check it, but do not start anything
@@ -21,15 +24,16 @@ set -euo pipefail
 # shellcheck source=deploy/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-DOMAIN="" PRIVATE="" ADMIN_EMAIL="" YES=0 START=1
+DOMAIN="" PRIVATE="" TAILSCALE=0 ADMIN_EMAIL="" YES=0 START=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:?--domain needs a value}"; shift 2 ;;
     --private-address) PRIVATE="${2:?--private-address needs a value}"; shift 2 ;;
+    --tailscale) TAILSCALE=1; shift ;;
     --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-start) START=0; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     *) die "Unknown option: $1 (try --help)" ;;
   esac
 done
@@ -56,7 +60,11 @@ else
   chmod 600 "$PW_ENV_FILE"
 
   # the address
-  if [ -n "${PW_PUBLIC_URL:-}" ]; then
+  if [ "$TAILSCALE" = "1" ]; then
+    TS_NAME="$(ts_name)"
+    ts_configure "$TS_NAME"
+    ok "PointWise will be reached at https://$TS_NAME, through Tailscale only"
+  elif [ -n "${PW_PUBLIC_URL:-}" ]; then
     env_set PW_PUBLIC_URL "$PW_PUBLIC_URL"
     env_set PW_SITE_ADDRESS "${PW_SITE_ADDRESS:-$(printf '%s' "$PW_PUBLIC_URL" | sed -E 's#^https?://##; s#/.*$##')}"
   else
@@ -79,8 +87,10 @@ else
       die "Say where PointWise will be reached: --domain pointwise.example.com, or --private-address http://192.168.1.20"
     fi
   fi
-  [ -n "${PW_HTTP_PORT:-}" ] && env_set PW_HTTP_PORT "$PW_HTTP_PORT"
-  [ -n "${PW_HTTPS_PORT:-}" ] && env_set PW_HTTPS_PORT "$PW_HTTPS_PORT"
+  if [ "$TAILSCALE" = "0" ]; then
+    [ -n "${PW_HTTP_PORT:-}" ] && env_set PW_HTTP_PORT "$PW_HTTP_PORT"
+    [ -n "${PW_HTTPS_PORT:-}" ] && env_set PW_HTTPS_PORT "$PW_HTTPS_PORT"
+  fi
 
   # e-mail (optional)
   if [ -n "${SMTP_HOST:-}" ]; then
@@ -91,6 +101,10 @@ else
 fi
 
 [ -n "$(env_get PW_PUBLIC_URL)" ] || die "PW_PUBLIC_URL is empty in $PW_ENV_FILE."
+if [ "$TAILSCALE" = "1" ] && [ "$NEW_ENV" = "0" ] && [ "$(env_get PW_ACCESS)" != "tailscale" ]; then
+  die "This server already has its settings. To switch it to Tailscale, run: bash deploy/tailscale.sh"
+fi
+ensure_vapid
 case "$(env_get PW_PUBLIC_URL)" in https://pointwise.example.com) die "$PW_ENV_FILE still has the example address. Set PW_PUBLIC_URL and PW_SITE_ADDRESS to your own." ;; esac
 grep -v '^#' "$PW_ENV_FILE" | grep -q CHANGE_ME && die "$PW_ENV_FILE still has CHANGE_ME values. Replace them (or delete the file and run the installer again)."
 pw_compose config -q || die "The settings are not valid (see the message above)."
@@ -110,6 +124,7 @@ wait_healthy postgres 120 || die "The database did not become healthy. See: dock
 wait_healthy backend 300 || die "The API did not become healthy. See: docker compose -f docker-compose.prod.yml logs backend"
 wait_healthy frontend 180 || die "The web app did not become healthy. See: docker compose -f docker-compose.prod.yml logs frontend"
 wait_healthy caddy 60 || die "The web server did not start. See: docker compose -f docker-compose.prod.yml logs caddy"
+if [ "$(env_get PW_ACCESS)" = "tailscale" ]; then ts_serve "$(env_get PW_HTTP_PORT)"; fi
 
 # ── administrator ───────────────────────────────────────────────────────────────
 ADMIN_PASSWORD_SHOWN=""
@@ -135,3 +150,6 @@ if [ "$NEW_ENV" = "1" ]; then
 fi
 echo
 echo "Next: open the address above and follow docs/guides/02-self-host-install.md, part 5 (first sign-in)."
+if [ "$(env_get PW_ACCESS)" = "tailscale" ]; then
+  echo "Phones: install Tailscale on each phone, sign in to the same tailnet, open the address, then follow docs/guides/07-phone-app.md."
+fi
