@@ -2,18 +2,23 @@ import { ConflictException, ForbiddenException, UnauthorizedException } from '@n
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import { AuthService, sha256 } from '../../src/auth/auth.service';
+import { TooManySignInAttempts } from '../../src/auth/login-throttle.service';
 import { configMock, createPrismaMock, PrismaMock } from './prisma-mock';
 
 describe('AuthService', () => {
   let prisma: PrismaMock;
   let mail: { send: jest.Mock };
+  let throttle: { assertMayTry: jest.Mock; recordFailure: jest.Mock; clear: jest.Mock; notifyAt: number };
+  let notifications: { notify: jest.Mock };
   let svc: AuthService;
   const user = { id: 'u1', email: 'a@b.co', name: 'A', role: 'USER', passwordHash: '', deletedAt: null, emailVerified: null };
 
   beforeEach(async () => {
     prisma = createPrismaMock();
     mail = { send: jest.fn().mockResolvedValue(true) };
-    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never);
+    throttle = { assertMayTry: jest.fn().mockResolvedValue(undefined), recordFailure: jest.fn().mockResolvedValue({ failures: 1, waitSec: 0 }), clear: jest.fn(), notifyAt: 10 };
+    notifications = { notify: jest.fn().mockResolvedValue({}) };
+    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, notifications as never);
     prisma.refreshToken.create.mockResolvedValue({});
     prisma.analyticsEvent.create.mockResolvedValue({});
     user.passwordHash = await argon2.hash('correct-horse-1', { type: argon2.argon2id });
@@ -54,6 +59,47 @@ describe('AuthService', () => {
       await expect(svc.login('a@b.co', 'correct-horse-1')).rejects.toThrow('Invalid email or password');
       prisma.user.findUnique.mockResolvedValueOnce({ ...user, passwordHash: null });
       await expect(svc.login('a@b.co', 'correct-horse-1')).rejects.toThrow('Invalid email or password');
+      // every failure counts, known address or not
+      expect(throttle.recordFailure).toHaveBeenCalledTimes(4);
+    });
+    it('a correct password ends the run of failures', async () => {
+      prisma.user.findUnique.mockResolvedValue(user);
+      await svc.login('a@b.co', 'correct-horse-1');
+      expect(throttle.clear).toHaveBeenCalledWith('a@b.co');
+      expect(throttle.recordFailure).not.toHaveBeenCalled();
+    });
+    it('while the account must wait, even the right password is refused without checking it', async () => {
+      throttle.assertMayTry.mockRejectedValue(new TooManySignInAttempts(30));
+      prisma.user.findUnique.mockResolvedValue(user);
+      await expect(svc.login('a@b.co', 'correct-horse-1')).rejects.toBeInstanceOf(TooManySignInAttempts);
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+      expect(throttle.clear).not.toHaveBeenCalled();
+    });
+    it('tells the owner once, when the run reaches the notice threshold, and not for unknown addresses', async () => {
+      prisma.profile.findUnique.mockResolvedValue(null);
+      prisma.auditLog.create.mockResolvedValue({});
+      prisma.user.findUnique.mockResolvedValue(user);
+      throttle.recordFailure.mockResolvedValueOnce({ failures: 9, waitSec: 16 });
+      await expect(svc.login('a@b.co', 'nope')).rejects.toThrow('Invalid email or password');
+      expect(notifications.notify).not.toHaveBeenCalled();
+      throttle.recordFailure.mockResolvedValueOnce({ failures: 10, waitSec: 32 });
+      await expect(svc.login('a@b.co', 'nope')).rejects.toThrow('Invalid email or password');
+      expect(notifications.notify).toHaveBeenCalledWith('u1', 'SYSTEM', 'Repeated failed sign-ins', expect.stringContaining('10 times'), '/settings');
+      throttle.recordFailure.mockResolvedValueOnce({ failures: 11, waitSec: 64 });
+      await expect(svc.login('a@b.co', 'nope')).rejects.toThrow('Invalid email or password');
+      expect(notifications.notify).toHaveBeenCalledTimes(1);
+      prisma.user.findUnique.mockResolvedValueOnce(null);
+      throttle.recordFailure.mockResolvedValueOnce({ failures: 10, waitSec: 32 });
+      await expect(svc.login('nobody@b.co', 'nope')).rejects.toThrow('Invalid email or password');
+      expect(notifications.notify).toHaveBeenCalledTimes(1);
+    });
+    it("a household member's notice points at their own view", async () => {
+      prisma.profile.findUnique.mockResolvedValue({ id: 'p1' });
+      prisma.auditLog.create.mockResolvedValue({});
+      prisma.user.findUnique.mockResolvedValue(user);
+      throttle.recordFailure.mockResolvedValueOnce({ failures: 10, waitSec: 32 });
+      await expect(svc.login('a@b.co', 'nope')).rejects.toThrow('Invalid email or password');
+      expect(notifications.notify.mock.calls[0][4]).toBe('/my');
     });
   });
 

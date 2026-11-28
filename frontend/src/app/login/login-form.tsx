@@ -21,6 +21,15 @@ export function safeCallback(raw: string | null): string {
   }
 }
 
+/** The message for a failed sign-in: a wait ("TOO_MANY:<seconds>", see lib/auth.ts) says how long; anything else stays generic. */
+export function signInErrorText(error: string): string {
+  const m = /^TOO_MANY:(\d+)$/.exec(error);
+  if (!m) return 'Invalid email or password';
+  const s = Math.max(1, Number(m[1]));
+  const wait = s < 60 ? `${s} second${s === 1 ? '' : 's'}` : `${Math.ceil(s / 60)} minute${Math.ceil(s / 60) === 1 ? '' : 's'}`;
+  return `Too many sign-in attempts. Try again in ${wait}.`;
+}
+
 export function LoginForm({ providers }: { providers: { google: boolean; apple: boolean } }) {
   const router = useRouter();
   const params = useSearchParams();
@@ -43,7 +52,7 @@ export function LoginForm({ providers }: { providers: { google: boolean; apple: 
     const res = await signIn('credentials', { email, password, redirect: false });
     setLoading(false);
     if (!res || res.error) {
-      setError('Invalid email or password');
+      setError(signInErrorText(res?.error ?? ''));
       return;
     }
     router.push(callbackUrl);

@@ -11,7 +11,7 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('next-auth/react', () => ({ signIn: (...args: unknown[]) => signIn(...args) }));
 
-import { LoginForm } from '@/app/login/login-form';
+import { LoginForm, signInErrorText } from '@/app/login/login-form';
 
 describe('LoginForm', () => {
   beforeEach(() => {
@@ -37,6 +37,23 @@ describe('LoginForm', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Invalid email or password');
     expect(push).not.toHaveBeenCalled();
+  });
+
+  it('says how long to wait when the account is throttled, instead of "wrong password"', async () => {
+    signIn.mockResolvedValue({ ok: false, error: 'TOO_MANY:120' });
+    render(<LoginForm providers={{ google: false, apple: false }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many sign-in attempts. Try again in 2 minutes.');
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('words every wait, and anything unexpected stays generic', () => {
+    expect(signInErrorText('TOO_MANY:1')).toBe('Too many sign-in attempts. Try again in 1 second.');
+    expect(signInErrorText('TOO_MANY:45')).toBe('Too many sign-in attempts. Try again in 45 seconds.');
+    expect(signInErrorText('TOO_MANY:61')).toBe('Too many sign-in attempts. Try again in 2 minutes.');
+    expect(signInErrorText('TOO_MANY:900')).toBe('Too many sign-in attempts. Try again in 15 minutes.');
+    expect(signInErrorText('TOO_MANY:abc')).toBe('Invalid email or password');
+    expect(signInErrorText('<b>x</b>')).toBe('Invalid email or password');
   });
 
   it('shows OAuth buttons only when providers are configured', () => {
