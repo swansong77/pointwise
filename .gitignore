@@ -48,3 +48,6 @@ extension/dist/
 /backup-launchd.log
 /deploy-task.log
 /backup-task.log
+
+# transfer settings (host and path of the other server)
+docker/transfer.env
