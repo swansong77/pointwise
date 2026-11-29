@@ -86,6 +86,10 @@ model User {
   offerSyncRuns        OfferSyncRun[]
   auditLogs            AuditLog[]
   passwordResets       PasswordResetToken[]
+  emailConfirmations   EmailVerificationToken[]
+  twoFactor            TwoFactor?
+  recoveryCodes        RecoveryCode[]
+  passkeys             Passkey[]
   statementImports     StatementImport[]
   loyaltyAccounts      LoyaltyAccount[]
   loyaltyEvents        LoyaltyEvent[]
@@ -95,6 +99,78 @@ model User {
   awardTrips           AwardTrip[]
   loyaltyObservations  LoyaltyObservation[]
   loyaltySyncRuns      LoyaltySyncRun[]
+}
+
+/// Two-step sign-in with an authenticator app (security M-4). The secret is encrypted with TOKEN_ENC_KEY; enabledAt is null while
+/// the person is still setting it up (scanned, not yet confirmed with a code).
+model TwoFactor {
+  userId    String    @id
+  secretEnc String
+  enabledAt DateTime?
+  /// the last time step that signed in, so one code cannot be used twice
+  lastStep  Int       @default(0)
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// A passkey (WebAuthn credential) that signs this person in without a password (security M-4). Only the public key is stored.
+model Passkey {
+  id           String    @id @default(uuid())
+  userId       String
+  /// the authenticator's credential id, base64url
+  credentialId String    @unique
+  publicKey    Bytes
+  counter      Int       @default(0)
+  transports   String[]
+  /// singleDevice or multiDevice (synced, for example iCloud Keychain or Google Password Manager)
+  deviceType   String
+  backedUp     Boolean   @default(false)
+  name         String
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// A WebAuthn challenge: single use, 5 minutes. userId is set for adding a passkey, empty for signing in.
+model AuthChallenge {
+  id        String    @id @default(uuid())
+  challenge String
+  purpose   String
+  userId    String?
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+/// Single-use codes for a lost phone. Only SHA-256(userId:code) is stored.
+model RecoveryCode {
+  id        String    @id @default(uuid())
+  userId    String
+  codeHash  String    @unique
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// One-time link that confirms a member owns their email address (security M-2). Only the SHA-256 of the token is stored.
+model EmailVerificationToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  /// the address the link was sent to; a link for an address the account no longer has does nothing
+  email     String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model PasswordResetToken {

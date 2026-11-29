@@ -30,12 +30,22 @@ export class MemberViewService {
     private readonly benefits: BenefitsService,
   ) {}
 
-  async me(ctx: MemberContext, email: string) {
-    const [p, hh] = await Promise.all([
+  async me(ctx: MemberContext, email: string, userId?: string) {
+    const [p, hh, self] = await Promise.all([
       this.prisma.profile.findUniqueOrThrow({ where: { id: ctx.profileId }, select: { nickname: true, relationship: true, loginSince: true } }),
       this.prisma.household.findUnique({ where: { ownerId: ctx.ownerId }, select: { name: true } }),
+      userId ? this.prisma.user.findUnique({ where: { id: userId }, select: { emailVerified: true } }) : null,
     ]);
-    return { email, nickname: p.nickname, relationship: p.relationship, since: p.loginSince, household: hh?.name ?? 'Household', visibility: ctx.visibility, canEdit: ctx.canEdit };
+    return {
+      email,
+      emailConfirmed: !!self?.emailVerified,
+      nickname: p.nickname,
+      relationship: p.relationship,
+      since: p.loginSince,
+      household: hh?.name ?? 'Household',
+      visibility: ctx.visibility,
+      canEdit: ctx.canEdit,
+    };
   }
 
   async overview(ctx: MemberContext, now = new Date()) {
@@ -123,7 +133,7 @@ export class MemberController {
   ) {}
 
   @Get('me') me(@CurrentUser() u: AuthUser) {
-    return this.view.me(needMember(u), u.email);
+    return this.view.me(needMember(u), u.email, u.sub);
   }
   @Get('overview') overview(@CurrentUser() u: AuthUser) {
     return this.view.overview(needMember(u));

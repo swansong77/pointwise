@@ -92,7 +92,7 @@ What differs from Linux:
 
 Find the PC's address in PowerShell: `ipconfig` and read the IPv4 Address of your Wi-Fi or Ethernet adapter.
 
-> **Who can create an account?** Anyone who can reach the address can sign up. On a home network that means anyone on your Wi-Fi. See Guide 2.
+> **Who can create an account?** Sign-up is closed on a new install: you add accounts and household owners invite members. If you open it (`PUBLIC_SIGNUP=true` in `.env`), anyone who can reach the address can sign up; on a home network that means anyone on your Wi-Fi. See Guide 2.
 
 ### B2. Install
 

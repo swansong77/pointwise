@@ -19,7 +19,7 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | A02 | Cryptographic Failures | argon2id passwords; refresh tokens 384-bit random, stored as SHA-256; reset tokens hashed, 1 h, single use; JWT HS256 with ≥ 32-char secrets; HTTPS required in prod (HSTS via helmet) | auth.service.spec | **L-1** HS256 shared secret → move to RS256/EdDSA with key rotation (KMS) |
 | A03 | Injection | Prisma parameterized queries (one `$queryRaw` tagged template: `SELECT 1`); class-validator whitelist; URL fields restricted to http(s) | INT: `javascript:` URL → 400 | — |
 | A04 | Insecure Design | Business rules centralized in pure domain code; plan limits server-enforced; no storage of PANs (only `lastFour`, regex-validated) or bank credentials; location never persisted | unit + INT + PW-WAL-02 | **M-2** no email verification for password sign-ups |
-| A05 | Security Misconfiguration | helmet (API); CSP, XFO DENY, nosniff, Referrer-Policy, Permissions-Policy (web); `poweredByHeader:false`; Swagger toggle; non-root containers; healthchecks | PW-SMK-03 | **M-3** CSP allows `'unsafe-inline'` scripts (Next.js inline bootstrap) → nonce-based CSP. **L-2** compose ships dev default secrets (must be overridden; `.env.example` says so) |
+| A05 | Security Misconfiguration | helmet (API); nonce CSP (phase 3), XFO DENY, nosniff, Referrer-Policy, Permissions-Policy (web); `poweredByHeader:false`; Swagger toggle; non-root containers; healthchecks | PW-SMK-03 | **M-3** CSP allows `'unsafe-inline'` scripts (Next.js inline bootstrap) → nonce-based CSP. **L-2** compose ships dev default secrets (must be overridden; `.env.example` says so) |
 | A06 | Vulnerable Components | `npm audit --omit=dev`: **0** after fixes (nodemailer 6→10; Prisma pinned 6.12.0; postcss override ^8.5.33 for Next 15) | audit output in docker-validation.md | **L-3** keep Renovate/Dependabot + CI audit gate |
 | A07 | Identification & Auth Failures | Generic login errors; dummy-hash verify for unknown users; rate limiting (10/min/IP on `/auth`); refresh rotation with **reuse detection → family revocation**; logout revokes family; password reset revokes all sessions; NextAuth cookie httpOnly + encrypted | INT refresh reuse; unit | **M-4** no per-account lockout or MFA/passkeys (IP-based limits only; credential stuffing from many IPs). **L-4** access token readable by browser JS via `useSession()` (needed for client fetches) |
 | A08 | Software & Data Integrity | Lockfiles + `npm ci`; pinned base images; migrations reviewed SQL; admin changes audit-logged | AuditLog INT | **L-5** no image signing / SBOM yet |
@@ -31,10 +31,53 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | ID | Sev | Finding | Recommendation |
 |---|---|---|---|
 | M-1 | Medium (partially mitigated) | `POST /auth/oauth` trusts the caller after checking a shared secret. If `INTERNAL_API_SECRET` leaks, anyone who can reach the API can mint tokens for any email. **Mitigated during review:** the Next.js rewrite now excludes `auth/oauth`, so browsers get 404 through the public origin (regex verified; E2E PW-SMK-04). Still open: in the dev compose file the API is also published directly on :4000. | In production, do not publish the API port (only the frontend/edge is public); additionally verify the provider `id_token` signature server-side instead of relying on a shared secret alone. |
-| M-2 | Medium | Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching). | Require email verification before OAuth-by-email linking; send a verification mail on register. |
-| M-3 | Medium | CSP `script-src 'unsafe-inline'`. | Next.js middleware nonce + `strict-dynamic`. |
-| M-4 | Medium | No MFA or passkeys (the analyzed app defaults to passkeys). Per-account throttling: **fixed 2026-11-28**, see below. | Authenticator-app two-step sign-in and WebAuthn passkeys (security phases 4 and 5). |
+| M-2 | Medium | ~~Password sign-ups are not email-verified, so a user can register someone else's email (that address is later linked by OAuth email matching).~~ **Fixed 2026-11-28** (security phase 2, below). | — |
+| M-3 | Medium | ~~CSP `script-src 'unsafe-inline'`.~~ **Fixed 2026-11-28** (security phase 3, below). | — |
+| M-4 | Medium | ~~No account-level throttling, MFA or passkeys.~~ **Fixed 2026-11-28**: per-account throttling (phase 1), authenticator-app two-step sign-in (phase 4), passkeys (phase 5). | — |
 | L-1…L-6 | Low | See table above. | — |
+
+### Security hardening, phase 5: passkeys (2026-11-28) — closes M-4
+
+| Control | Detail | Evidence |
+|---|---|---|
+| WebAuthn | SimpleWebAuthn 13.3 (MIT): `residentKey: required`, `userVerification: required` (fingerprint, face or device PIN), `attestation: none`. RP ID and expected origins come from `APP_URL` (override: `WEBAUTHN_RP_ID`, `WEBAUTHN_ORIGINS`); https only, except localhost. | INT `passkeys.int-spec` (software authenticator), PW-PASSKEY-01/02 (Chromium virtual authenticator) |
+| Challenges | Stored server-side (`AuthChallenge`), single use (atomic claim), 5 minutes, bound to their purpose and, when adding a passkey, to the account; expired ones are cleared as new ones are made. | INT (replay, expiry, purpose, other account) |
+| Sign-in | Usernameless: the browser offers this server's passkeys. The returned `userHandle` must match the passkey's account; every failure gets the same answer; the signature counter is updated. A passkey sign-in skips the authenticator-app step (it already verified the person). | INT (wrong origin, no user verification, other account's handle, unknown or removed passkey) |
+| Storage | Only the public key, credential id, counter, transports and a name (`Passkey`); not in a member's own export (tied to this server's address); `Bytes` column backed up as base64. Adding a passkey notifies the person; adding and removing are audited. Up to 20 per account. | INT |
+| UI | Settings and a member's My settings list, rename, add and remove passkeys; the sign-in page offers *Sign in with a passkey* only where the browser can use one; a plain-http address explains why not. | FE `passkeys.test` |
+
+### Security hardening, phase 4: two-step sign-in with an authenticator app (2026-11-28)
+
+| Control | Detail | Evidence |
+|---|---|---|
+| Codes | RFC 6238 TOTP (HMAC-SHA1, 30 s, 6 digits, ±1 step), built on Node crypto (checked against the RFC's test values); constant-time compare. Each accepted step is stored with an atomic `lastStep < step` claim, so a code works once even when two requests race. | U `totp.spec` (RFC vectors, window, replay), `two-factor.spec`, INT `two-factor.int-spec` |
+| Secret | 160-bit secret, encrypted at rest with `TOKEN_ENC_KEY` (`TwoFactor.secretEnc`, AES-256-GCM); listed in `SECRET_COLUMNS` so backups re-encrypt it under a new key; never in a member's own export. Shown once, to the signed-in person, during setup; the QR code is drawn in the browser (`qrcode`, MIT), not by any outside service. Two-step is not on until a code confirms the setup. | U, INT |
+| Sign-in | A correct password returns only a 5-minute ticket (`typ: mfa`, rejected by the API guard as a bearer token); `/auth/login/mfa` with the ticket and a code returns the session. Wrong codes count in the same per-account wait as wrong passwords, and the run of failures is cleared only after the second step. | U, INT, PW-2FA-01 |
+| Recovery codes | Ten single-use codes (≈59 bits each) shown once; only SHA-256(userId:code) is stored; using one is audited; renewing needs a current code. | U, INT, PW-2FA-01 |
+| Changes | Turning off or renewing needs a current app or recovery code (a stolen session alone cannot do it); turning off notifies the person. The administrator can reset it for someone who lost phone and codes (`POST /admin/users/:id/two-factor/reset`, audited, the person is told). Household members manage their own (`MemberSafe`). | INT, PW-2FA-02 |
+| Scope | Google/Apple sign-ins do not ask for the code (the provider's own protection applies); stated in Settings and the guide. | — |
+
+### Security hardening, phase 3: per-request nonce CSP (2026-11-28) — closes M-3
+
+| Control | Detail | Evidence |
+|---|---|---|
+| Nonce + strict-dynamic | `src/middleware.ts` gives every page response a fresh 128-bit nonce: `script-src 'self' 'nonce-…' 'strict-dynamic' https://cdn.plaid.com` (the host entries are CSP2 fallbacks). No `'unsafe-inline'` or `'unsafe-eval'` for scripts in production; Next.js reads the nonce from the request's CSP header and puts it on its own scripts. Plaid Link, added by our own script, is allowed through `'strict-dynamic'`. Also `object-src 'none'`, `worker-src 'self'`, `frame-ancestors 'none'`, `base-uri 'self'`. | FE `csp.test`, PW-CSP-01/02 |
+| Rendering | The root layout reads request headers, so every page renders per request (a prerendered page could not carry the nonce). | PW-CSP-01 (every script carries the response's nonce) |
+| Files | Paths served as files (offline page, service worker, icons) get a fixed policy with `script-src 'self'`. The offline page's inline script moved to `/offline.js` (precached; service worker v3). | PW-CSP-03, PW-OFF-01 |
+| Route protection | The middleware no longer uses next-auth's `withAuth`; it does the same check with `getToken` (same pages, same `callbackUrl`, admin-only `/admin`, members kept on `/my`). The sign-in check runs before the file rule, so a protected address with a dot is still checked. | FE `csp.test` |
+| Residual | `style-src 'unsafe-inline'` stays (React style attributes; styles cannot run script). | — |
+
+### Security hardening, phase 2: email confirmation and closed sign-up (2026-11-28) — closes M-2
+
+| Control | Detail | Evidence |
+|---|---|---|
+| No takeover by email matching | A Google/Apple sign-in is attached to an account found by email only when that account's address is confirmed; otherwise 409 and the sign-in page explains to sign in with the password and confirm first. Already-linked sign-ins are unaffected. | U `email-confirmation.spec` (`oauthLinkDecision`), `auth.service.spec`, INT `email-confirmation.int-spec` |
+| Confirmation links | Sent on password sign-up when mail is on; 32 random bytes, only the SHA-256 stored (`EmailVerificationToken`), 48 h, single use (atomic claim), a new link retires older ones, a link for an address the account no longer has does nothing; at most one email a minute (429 + Retry-After) plus 5/min per IP. The page asks for a click, so mail scanners cannot use the link up. A completed password reset also confirms the address. | U, INT |
+| Servers without mail | Sign-up still works (account unconfirmed); the administrator marks an address confirmed in Admin, Users (`POST /admin/users/:id/confirm-email`, audit `confirm_email`). | INT |
+| Closed sign-up | `PUBLIC_SIGNUP=false` (written by the installer for new installs; unset keeps the old open behaviour) closes `/auth/register` and stops Google/Apple sign-ins from creating accounts (403). `deploy/make-admin.sh` calls register with `x-internal-secret` (constant-time compared), which works when closed and creates a confirmed account. Household invitations still work. | U, INT, PW |
+| Data handling | `EmailVerificationToken` is EPHEMERAL in the data registry (never exported or restored); deleted with the account (cascade). | `data-registry` |
+
+**L-7 (Plaid production):** the CSP part was closed earlier (see the Plaid row below). The remaining data-handling review applies only to Plaid *production*, which is a paid plan and is not used (free-solutions rule; sandbox only). Marked **not applicable** while Plaid production stays off; it must be done before anyone enables it.
 
 ### Security hardening, phase 1: per-account sign-in throttling (2026-11-28)
 
@@ -66,7 +109,7 @@ Review date: 2026-11-21. Method: code review, automated tests (unit, integration
 | Queues | test jobs isolated on Redis DB 1 | docker-compose.yml |
 | Dependencies | `exceljs` 4.4.0 (uuid override → 11.1.1), `web-push` 3.6.7; `npm audit --omit=dev`: 0 | audit run |
 
-New residual risks: **L-7** Plaid production needs the Link widget (CSP exception for `cdn.plaid.com`) and a data-handling review; **L-8** credit-report tradelines are consumer-report-like data — keep them out of analytics/logs (GDPR export now includes household, benefits, imports, tradelines and connection metadata; delete cascades).
+New residual risks: **L-7** (not applicable while Plaid production is off; see security phase 2) Plaid production needs the Link widget (CSP exception for `cdn.plaid.com`) and a data-handling review; **L-8** credit-report tradelines are consumer-report-like data — keep them out of analytics/logs (GDPR export now includes household, benefits, imports, tradelines and connection metadata; delete cascades).
 
 ### AI platform & MCP (2026-11-23)
 

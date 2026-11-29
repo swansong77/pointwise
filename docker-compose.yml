@@ -27,6 +27,11 @@ x-backend-env: &backend-env
   # per-account sign-in waits: free wrong passwords before waiting starts, and the longest wait (seconds)
   LOGIN_FREE_TRIES: ${LOGIN_FREE_TRIES:-5}
   LOGIN_MAX_DELAY_SEC: ${LOGIN_MAX_DELAY_SEC:-900}
+  # false closes public sign-up (new installs write false; unset keeps sign-up open as before)
+  PUBLIC_SIGNUP: ${PUBLIC_SIGNUP:-true}
+  # passkeys belong to the app's address (APP_URL); set these only to serve them on another one
+  WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+  WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
   RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-100}
   # Bank connections (optional): BANK_PROVIDER=plaid + PLAID_CLIENT_ID/PLAID_SECRET (sandbox keys are free)
   BANK_PROVIDER: ${BANK_PROVIDER:-none}

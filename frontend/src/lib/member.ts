@@ -2,6 +2,8 @@ export type Visibility = 'OWN' | 'HOUSEHOLD';
 
 export interface MemberMe {
   email: string;
+  /** whether this sign-in's email address has been confirmed */
+  emailConfirmed?: boolean;
   nickname: string;
   relationship: string;
   since: string | null;

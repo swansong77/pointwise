@@ -19,6 +19,8 @@ interface AdminUser {
   name: string | null;
   role: 'USER' | 'ADMIN';
   createdAt: string;
+  emailVerified: string | null;
+  twoFactor: { enabledAt: string | null } | null;
   subscription: { plan: string; status: string } | null;
 }
 interface Audit {
@@ -30,7 +32,20 @@ interface Audit {
   actor: { email: string };
 }
 
-const JOBS = ['scan-expiring-offers', 'scan-renewals', 'scan-bonus-deadlines', 'match-offer-alerts', 'expire-offers', 'email-digest', 'scan-benefit-expirations', 'snapshot-524', 'sync-bank-connections', 'check-mcp-servers', 'refresh-card-sources', 'scan-transfer-bonuses'];
+const JOBS = [
+  'scan-expiring-offers',
+  'scan-renewals',
+  'scan-bonus-deadlines',
+  'match-offer-alerts',
+  'expire-offers',
+  'email-digest',
+  'scan-benefit-expirations',
+  'snapshot-524',
+  'sync-bank-connections',
+  'check-mcp-servers',
+  'refresh-card-sources',
+  'scan-transfer-bonuses',
+];
 
 function OfferForm() {
   const merchants = useMerchantSearch('');
@@ -109,6 +124,10 @@ export default function AdminPage() {
   const audit = useAuthedQuery<Audit[]>(['admin', 'audit'], '/admin/audit?pageSize=15');
   const runJob = useApiMutation<string, { job: string; created: number }>((name) => ({ path: `/admin/jobs/${name}/run`, method: 'POST' }), [['admin']]);
   const setRole = useApiMutation<{ id: string; role: 'USER' | 'ADMIN' }>(({ id, role }) => ({ path: `/admin/users/${id}/role`, method: 'PATCH', body: { role } }), [['admin']]);
+  // for servers without email: the administrator vouches for an address after checking with the person
+  const confirmEmail = useApiMutation<string>((id) => ({ path: `/admin/users/${id}/confirm-email`, method: 'POST' }), [['admin']]);
+  // for someone who lost both their phone and their recovery codes (after checking with them in person)
+  const resetTwoFactor = useApiMutation<string>((id) => ({ path: `/admin/users/${id}/two-factor/reset`, method: 'POST' }), [['admin']]);
 
   return (
     <div className="space-y-6">
@@ -153,6 +172,8 @@ export default function AdminPage() {
           <thead>
             <tr className="border-b text-left text-xs uppercase text-slate-500">
               <th className="py-2">Email</th>
+              <th>Address</th>
+              <th>Two-step</th>
               <th>Plan</th>
               <th>Joined</th>
               <th>Role</th>
@@ -163,11 +184,49 @@ export default function AdminPage() {
               <tr key={u.id} className="border-b border-slate-100">
                 <td className="py-2">{u.email}</td>
                 <td>
+                  {u.emailVerified ? (
+                    <Badge tone="green">Confirmed</Badge>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      className="px-2 py-1 text-xs"
+                      aria-label={`Mark ${u.email} confirmed`}
+                      loading={confirmEmail.isPending && confirmEmail.variables === u.id}
+                      onClick={() => confirmEmail.mutate(u.id)}
+                    >
+                      Mark confirmed
+                    </Button>
+                  )}
+                </td>
+                <td>
+                  {u.twoFactor?.enabledAt ? (
+                    <Button
+                      variant="secondary"
+                      className="px-2 py-1 text-xs"
+                      aria-label={`Reset two-step sign-in for ${u.email}`}
+                      loading={resetTwoFactor.isPending && resetTwoFactor.variables === u.id}
+                      onClick={() => {
+                        if (window.confirm(`Turn off two-step sign-in for ${u.email}? Do this only after checking with them that they lost their phone and recovery codes.`))
+                          resetTwoFactor.mutate(u.id);
+                      }}
+                    >
+                      Reset
+                    </Button>
+                  ) : (
+                    <span className="text-xs text-slate-500">Off</span>
+                  )}
+                </td>
+                <td>
                   <Badge tone={u.subscription?.plan === 'PRO' ? 'brand' : 'slate'}>{u.subscription?.plan ?? 'FREE'}</Badge>
                 </td>
                 <td>{shortDate(u.createdAt)}</td>
                 <td>
-                  <Select aria-label={`Role for ${u.email}`} value={u.role} className="w-28" onChange={(e) => setRole.mutate({ id: u.id, role: e.target.value as 'USER' | 'ADMIN' })}>
+                  <Select
+                    aria-label={`Role for ${u.email}`}
+                    value={u.role}
+                    className="w-28"
+                    onChange={(e) => setRole.mutate({ id: u.id, role: e.target.value as 'USER' | 'ADMIN' })}
+                  >
                     <option value="USER">USER</option>
                     <option value="ADMIN">ADMIN</option>
                   </Select>
@@ -176,7 +235,7 @@ export default function AdminPage() {
             ))}
           </tbody>
         </table>
-        <ErrorText error={users.error || setRole.error} />
+        <ErrorText error={users.error || setRole.error || confirmEmail.error || resetTwoFactor.error} />
       </Panel>
       <Panel title="Audit log">
         <ul className="divide-y divide-slate-100 text-sm">

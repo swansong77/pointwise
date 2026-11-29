@@ -10,7 +10,13 @@ interface TokenPair {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
-  user: { id: string; email: string; name: string | null; role: 'USER' | 'ADMIN'; member?: { profileId: string; nickname: string; visibility: 'OWN' | 'HOUSEHOLD'; household: string } };
+  user: {
+    id: string;
+    email: string;
+    name: string | null;
+    role: 'USER' | 'ADMIN';
+    member?: { profileId: string; nickname: string; visibility: 'OWN' | 'HOUSEHOLD'; household: string };
+  };
 }
 
 /** First IP from forwarding headers of the incoming browser request (set by the edge proxy). */
@@ -30,7 +36,10 @@ async function post<T>(path: string, body: unknown, headers: Record<string, stri
     body: JSON.stringify(body),
     cache: 'no-store',
   });
-  if (!res.ok) throw new ApiCallError(path, res.status, retryAfterOf(res));
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
+    throw new ApiCallError(path, res.status, retryAfterOf(res), typeof body?.message === 'string' ? body.message : undefined);
+  }
   return (await res.json()) as T;
 }
 
@@ -39,6 +48,7 @@ export class ApiCallError extends Error {
     path: string,
     readonly status: number,
     readonly retryAfter?: number,
+    readonly apiMessage?: string,
   ) {
     super(`${path} failed: ${status}`);
   }
@@ -49,6 +59,22 @@ function retryAfterOf(res: Response): number | undefined {
   const n = Number(res.headers.get('retry-after'));
   return Number.isFinite(n) && n > 0 ? Math.ceil(n) : undefined;
 }
+
+/** Why the API refused a Google/Apple sign-in, as the error code the sign-in page understands. */
+export function oauthRefusal(e: unknown): 'EmailNotConfirmed' | 'SignupClosed' | 'OAuthSignin' {
+  if (e instanceof ApiCallError && e.status === 409) return 'EmailNotConfirmed';
+  // (a 403 for a wrong internal secret is a server misconfiguration, not a closed sign-up)
+  if (e instanceof ApiCallError && e.status === 403 && /sign-up is closed/i.test(e.apiMessage ?? '')) return 'SignupClosed';
+  return 'OAuthSignin';
+}
+
+interface MfaChallenge {
+  mfaRequired: true;
+  mfaToken: string;
+}
+/** Sign-in errors for the two-step page: "MFA_REQUIRED:<ticket>" (ask for the code) and "MFA_EXPIRED" (start again). */
+export const MFA_REQUIRED = 'MFA_REQUIRED';
+export const MFA_EXPIRED = 'MFA_EXPIRED';
 
 /** What a sign-in error tells the browser: a wait (per-account or per-address limit) is passed on as "TOO_MANY:<seconds>". */
 export const TOO_MANY = 'TOO_MANY';
@@ -81,14 +107,41 @@ const providers: NextAuthOptions['providers'] = [
   CredentialsProvider({
     id: 'credentials',
     name: 'Email',
-    credentials: { email: { label: 'Email', type: 'email' }, password: { label: 'Password', type: 'password' } },
+    credentials: {
+      email: { label: 'Email', type: 'email' },
+      password: { label: 'Password', type: 'password' },
+      // second step when the account has two-step sign-in: the ticket from the first step and the code from the app
+      mfaToken: { label: 'Ticket', type: 'text' },
+      code: { label: 'Code', type: 'text' },
+      // passkey sign-in: the challenge and the browser's signed answer (JSON)
+      passkeyChallengeId: { label: 'Passkey challenge', type: 'text' },
+      passkeyResponse: { label: 'Passkey response', type: 'text' },
+    },
     async authorize(credentials, req) {
-      if (!credentials?.email || !credentials.password) return null;
       const ip = clientIpFrom(req?.headers as Record<string, unknown> | undefined);
+      const fwd: Record<string, string> = ip ? { 'x-client-ip': ip } : {};
       try {
-        const pair = await post<TokenPair>('/auth/login', { email: credentials.email, password: credentials.password }, ip ? { 'x-client-ip': ip } : {});
+        let res: TokenPair | MfaChallenge;
+        if (credentials?.passkeyChallengeId && credentials.passkeyResponse) {
+          let response: unknown;
+          try {
+            response = JSON.parse(credentials.passkeyResponse);
+          } catch {
+            return null;
+          }
+          res = await post<TokenPair>('/auth/passkey', { challengeId: credentials.passkeyChallengeId, response }, fwd);
+        } else if (credentials?.mfaToken && credentials.code) res = await post<TokenPair>('/auth/login/mfa', { mfaToken: credentials.mfaToken, code: credentials.code }, fwd);
+        else if (credentials?.email && credentials.password)
+          res = await post<TokenPair | MfaChallenge>('/auth/login', { email: credentials.email, password: credentials.password }, fwd);
+        else return null;
+        // password right, code next: the sign-in page asks for it and comes back with the ticket
+        if ('mfaRequired' in res) throw new Error(`${MFA_REQUIRED}:${res.mfaToken}`);
+        const pair = res;
         return { id: pair.user.id, email: pair.user.email, name: pair.user.name, pair } as never;
       } catch (e) {
+        if (e instanceof Error && e.message.startsWith(`${MFA_REQUIRED}:`)) throw e;
+        // the ticket ran out (5 minutes): start again from the password
+        if (e instanceof ApiCallError && e.status === 401 && /took too long/i.test(e.apiMessage ?? '')) throw new Error(MFA_EXPIRED);
         // too many attempts: say how long to wait instead of "wrong password" (NextAuth hands the message to signIn())
         if (e instanceof ApiCallError && e.status === 429) throw new Error(`${TOO_MANY}:${e.retryAfter ?? 60}`);
         return null;
@@ -114,17 +167,36 @@ export const authOptions: NextAuthOptions = {
   session: { strategy: 'jwt', maxAge: 30 * 24 * 60 * 60 },
   pages: { signIn: '/login' },
   callbacks: {
+    // Google/Apple: ask the API first, so a refusal (unconfirmed address, sign-up closed) lands on the sign-in page with a reason
+    async signIn({ user, account }) {
+      if (!account || account.provider === 'credentials') return true;
+      try {
+        (user as unknown as { pair: TokenPair }).pair = await post<TokenPair>('/auth/oauth', {
+          provider: account.provider,
+          providerAccountId: account.providerAccountId,
+          email: user.email,
+          name: user.name ?? undefined,
+        });
+        return true;
+      } catch (e) {
+        return `/login?error=${oauthRefusal(e)}`;
+      }
+    },
     async jwt({ token, user, account }) {
       // Initial sign-in
       if (user && account) {
         if (account.provider === 'credentials') {
           return fromPair((user as unknown as { pair: TokenPair }).pair);
         }
-        // OAuth: exchange the verified provider identity for backend tokens (server-to-server).
-        const pair = await post<TokenPair>(
-          '/auth/oauth',
-          { provider: account.provider, providerAccountId: account.providerAccountId, email: user.email, name: user.name ?? undefined },
-        );
+        // OAuth: the pair from signIn() above; exchange again only if it is missing
+        const early = (user as unknown as { pair?: TokenPair }).pair;
+        if (early) return fromPair(early);
+        const pair = await post<TokenPair>('/auth/oauth', {
+          provider: account.provider,
+          providerAccountId: account.providerAccountId,
+          email: user.email,
+          name: user.name ?? undefined,
+        });
         return fromPair(pair);
       }
       if (token.accessTokenExpires && Date.now() < token.accessTokenExpires) return token;

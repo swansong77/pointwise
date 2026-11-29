@@ -52,7 +52,7 @@ ipconfig getifaddr en0                                 # the Wi-Fi IP address (e
 
 `.local` names work on Apple devices and most Windows 10/11 PCs, but some Android phones do not resolve them. For a household, set a **DHCP reservation** in your router so the Mac keeps the same IP address, and use the IP address.
 
-> **Who can create an account?** Anyone who can reach the address can sign up. On a home network that means anyone on your Wi-Fi. See Guide 2 for what that means and how to limit it.
+> **Who can create an account?** Sign-up is closed on a new install: you add accounts and household owners invite members. If you open it (`PUBLIC_SIGNUP=true` in `.env`), anyone who can reach the address can sign up; on a home network that means anyone on your Wi-Fi. See Guide 2 for what that means and how to limit it.
 
 ### B2. Install
 

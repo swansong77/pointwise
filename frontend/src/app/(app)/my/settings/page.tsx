@@ -1,5 +1,8 @@
 'use client';
 
+import { EmailConfirmation } from '@/components/email-confirmation';
+import { TwoFactorSettings } from '@/components/two-factor-settings';
+import { PasskeySettings } from '@/components/passkey-settings';
 import { NotificationPrefs } from '@/components/notification-prefs';
 import { PageHeader, Panel, Spinner } from '@/components/ui';
 import type { MemberMe } from '@/lib/member';
@@ -17,8 +20,13 @@ export default function MySettingsPage() {
           <p className="text-sm text-slate-700">
             You sign in as <strong>{me.data.email}</strong> in {me.data.household}. To change your password, use <em>Forgot password</em> on the sign-in page.
           </p>
+          <div className="mt-3">
+            <EmailConfirmation email={me.data.email} confirmed={!!me.data.emailConfirmed} invalidate={[['member', 'me']]} />
+          </div>
         </Panel>
       )}
+      {me.data && <PasskeySettings />}
+      {me.data && <TwoFactorSettings account={me.data.email} />}
       <NotificationPrefs member />
     </div>
   );

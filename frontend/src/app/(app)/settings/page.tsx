@@ -12,6 +12,9 @@ import { AiSettingsSection, TokensSection } from './ai-section';
 import { CopilotSettingsSection } from '@/components/copilot-settings';
 import { NotificationPrefs } from '@/components/notification-prefs';
 import { clearOfflineData } from '@/lib/offline';
+import { EmailConfirmation } from '@/components/email-confirmation';
+import { TwoFactorSettings } from '@/components/two-factor-settings';
+import { PasskeySettings } from '@/components/passkey-settings';
 
 interface Me {
   id: string;
@@ -19,7 +22,18 @@ interface Me {
   name: string | null;
   countryCode: string;
   hasPassword: boolean;
+  emailVerified: string | null;
   accounts: Array<{ provider: string }>;
+}
+
+function SecuritySection() {
+  const me = useAuthedQuery<Me>(['me'], '/me');
+  return me.data ? (
+    <>
+      <PasskeySettings />
+      <TwoFactorSettings account={me.data.email} />
+    </>
+  ) : null;
 }
 
 function ProfileSection() {
@@ -39,6 +53,11 @@ function ProfileSection() {
           <Input id="name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
         </Field>
       </div>
+      {me.data && (
+        <div className="mt-3">
+          <EmailConfirmation email={me.data.email} confirmed={!!me.data.emailVerified} invalidate={[['me']]} />
+        </div>
+      )}
       <p className="mt-2 text-xs text-slate-500">
         Sign-in methods: {me.data?.hasPassword && 'password'} {me.data?.accounts.map((a) => a.provider).join(', ')}
       </p>
@@ -158,6 +177,7 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <PageHeader title="Settings" />
       <ProfileSection />
+      <SecuritySection />
       <SubscriptionSection />
       <NotificationPrefs />
       <AiSettingsSection />
