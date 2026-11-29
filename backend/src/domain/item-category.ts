@@ -32,6 +32,7 @@ const RULES: Array<[RegExp, ItemHint]> = [
   [/\b(prescription|pharmacy|medicine|vitamins)\b/i, { categorySlug: 'drugstores', merchantHint: null, label: 'Drugstore', confidence: 0.8 }],
   [/\b(streaming|netflix|spotify|subscription)\b/i, { categorySlug: 'streaming', merchantHint: null, label: 'Streaming', confidence: 0.7 }],
   [/\b(phone bill|wireless|internet bill|cable bill)\b/i, { categorySlug: 'phone-internet', merchantHint: null, label: 'Phone or internet', confidence: 0.8 }],
+  [/\b(office supplies|printer (?:ink|paper)|toner|stationery|copy paper)\b/i, { categorySlug: 'office-supplies', merchantHint: null, label: 'Office supplies', confidence: 0.8 }],
   [/\b(tickets?|concert|movie|show|theater|theatre|sports game)\b/i, { categorySlug: 'entertainment', merchantHint: null, label: 'Entertainment', confidence: 0.65 }],
   [/\b(wholesale|bulk)\b/i, { categorySlug: 'wholesale-clubs', merchantHint: null, label: 'Wholesale club', confidence: 0.6 }],
 ];

@@ -25,5 +25,6 @@ export const CATEGORIES: Array<
   ["home-improvement", "Home Improvement", "hammer"],
   ["wholesale-clubs", "Wholesale Clubs", "warehouse"],
   ["phone-internet", "Phone & Internet", "phone"],
+  ["office-supplies", "Office Supplies", "paperclip"],
   ["everything-else", "Everything Else", "star", true],
 ];

@@ -112,6 +112,7 @@ export const RATE_VERIFICATIONS: VerifiedCard[] = [
     feeDollars: 0,
     rates: [
       { cat: 'phone-internet', mult: 5, desc: '5% on internet, cable and phone services and office supply stores (combined $25,000 a year)', cap: 25000, capPeriod: 'YEAR' },
+      { cat: 'office-supplies', mult: 5, desc: '5% at office supply stores (combined $25,000 a year with internet, cable and phone)', cap: 25000, capPeriod: 'YEAR' },
       { cat: 'gas', mult: 2, desc: '2% at gas stations (combined $25,000 a year with restaurants)', cap: 25000, capPeriod: 'YEAR' },
       { cat: 'dining', mult: 2, desc: '2% at restaurants (combined $25,000 a year with gas stations)', cap: 25000, capPeriod: 'YEAR' },
       { cat: 'everything-else', mult: 1, desc: '1% on all other purchases' },

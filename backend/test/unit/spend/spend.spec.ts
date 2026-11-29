@@ -35,6 +35,7 @@ describe("descriptors and classification", () => {
   it("maps bank and Plaid categories", () => {
     expect(mapBankCategory("Food & Drink")).toBe("dining");
     expect(mapBankCategory("Restaurant-Restaurant")).toBe("dining");
+    expect(mapBankCategory("Shopping-Office Supplies")).toBe("office-supplies");
     expect(mapBankCategory("FOOD_AND_DRINK_GROCERIES")).toBe("groceries");
     expect(mapBankCategory("TRANSPORTATION_TAXIS_AND_RIDE_SHARES")).toBe(
       "transit",

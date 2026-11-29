@@ -32,6 +32,8 @@ export const MERCHANT_IDENTITIES: MerchantIdentitySeed[] = [
   m("whole-foods-market", "Whole Foods Market", "groceries", "Grocery", ["wholefoodsmarket.com"], ["WFM", "WHOLEFDS", "WHOLE FOODS"], ["5411"], "Amazon.com, Inc."),
   m("uber", "Uber", "transit", "Rideshare", ["uber.com"], ["UBER TRIP", "UBER*TRIP", "UBR TECHNOLOGIES", "UBER TECHNOLOGIES", "UBER ONE", "UBER* ONE"], ["4121"], "Uber Technologies, Inc."),
   m("uber-eats", "Uber Eats", "dining", "Food delivery", ["ubereats.com"], ["UBER EATS", "UBER*EATS", "UBEREATS"], ["5812", "5814"], "Uber Technologies, Inc."),
+  m("staples", "Staples", "office-supplies", "Office supplies", ["staples.com"], ["STAPLES", "STAPLES DIRECT", "STAPLES.COM"], ["5111", "5943"], "Staples, Inc."),
+  m("office-depot", "Office Depot", "office-supplies", "Office supplies", ["officedepot.com", "officemax.com"], ["OFFICE DEPOT", "OFFICEDEPOT", "OFFICEMAX", "OFFICE MAX"], ["5111", "5943"], "ODP Corporation"),
   m("lyft", "Lyft", "transit", "Rideshare", ["lyft.com"], ["LYFT RIDE", "LYFT*"], ["4121"], "Lyft, Inc."),
   m("doordash", "DoorDash", "dining", "Food delivery", ["doordash.com"], ["DOORDASH*", "DD *DOORDASH", "DASHPASS"], ["5812", "5814"], "DoorDash, Inc."),
   m("grubhub", "Grubhub", "dining", "Food delivery", ["grubhub.com"], ["GRUBHUB*", "SEAMLESS", "SEAMLESS.COM"], ["5812", "5814"], "Just Eat Takeaway"),
