@@ -26,6 +26,15 @@ const PROTECTED = [
   '/next-card',
   '/travel',
   '/loyalty',
+  // added with the section navigation (docs/navigation-review.md); the first three were reachable signed-out before
+  '/chief-of-staff',
+  '/copilot',
+  '/search',
+  '/action-center',
+  '/cards',
+  '/certificates',
+  '/planning',
+  '/analytics',
 ];
 export const isProtected = (path: string) => path === '/brands' || PROTECTED.some((p) => path === p || path.startsWith(`${p}/`));
 

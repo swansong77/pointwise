@@ -11,7 +11,7 @@ import { CallButton } from '@/components/call-button';
 import { PlanView } from '@/components/plan-view';
 import { json, useApi } from '@/lib/api';
 import type { CopilotResponse, CopilotSettings } from '@/lib/copilot';
-import { ADMIN_NAV, NAV } from '@/lib/nav';
+import { allPages, sectionLabel } from '@/lib/nav';
 import {
   AnswerRelated,
   AskResponse,
@@ -26,6 +26,9 @@ import {
   Suggestion,
   SuggestResponse,
 } from '@/lib/search';
+
+/** Things worth trying when the bar opens empty. */
+const STARTERS: Suggestion[] = ['Costco', 'Hilton', 'Chase Offers', 'Upcoming expirations', 'CSR', 'IHG certificate'].map((x) => ({ type: 'EXAMPLE', id: `starter:${x}`, label: x, query: x }));
 
 const RELATED_ICON: Record<AnswerRelated['type'], string> = { CARD: '💳', OFFER: '🏷️', BENEFIT: '🎁', CERTIFICATE: '🎟️', PROGRAM: '✈️', MERCHANT: '🏪', MEMBER: '👤' };
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -218,7 +221,7 @@ export function CommandBar({ open, onClose, isAdmin, seed }: { open: boolean; on
   const [asked, setAsked] = useState('');
   const slots = useRef<Slots | null>(null);
   const session = useRef<string | null>(null);
-  const pages = useMemo(() => (isAdmin ? [...NAV, ...ADMIN_NAV] : NAV), [isAdmin]);
+  const pages = useMemo(() => allPages(isAdmin), [isAdmin]);
 
   // debounce what is sent to the server while typing
   useEffect(() => {
@@ -304,7 +307,12 @@ export function CommandBar({ open, onClose, isAdmin, seed }: { open: boolean; on
 
   const items: Suggestion[] = useMemo(() => {
     if (hasResult) return [];
-    return mergeSuggestions(suggest.data?.suggestions ?? [], matchPages(q, pages));
+    // each page result says which section it lives in, so search also teaches the navigation
+    const found = matchPages(q, pages).map((p) => ({ ...p, sublabel: p.href ? sectionLabel(p.href) : undefined }));
+    const server = suggest.data?.suggestions ?? [];
+    // with nothing typed and nothing from the server yet, show what search is for
+    if (!q.trim() && server.length === 0) return STARTERS;
+    return mergeSuggestions(server, found);
   }, [hasResult, suggest.data, q, pages]);
 
   // open: remember where focus was, lock scroll, focus the input. Close: reset the conversation and give focus back.

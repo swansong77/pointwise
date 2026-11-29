@@ -114,7 +114,8 @@ test.describe('Universal search', () => {
     await box.fill('purple monkey');
     await box.press('Enter');
     await expect(page.getByTestId('search-summary')).toContainText('could not tell');
-    await expect(page.getByText(/Confidence/)).toHaveCount(0);
+    // the answer claims no confidence (the page behind the dialog may show the briefing's own confidence)
+    await expect(page.getByRole('dialog').getByText(/Confidence/)).toHaveCount(0);
     await page.getByRole('link', { name: 'Ask the assistant' }).click();
     await expect(page).toHaveURL(/\/assistant\?q=purple%20monkey/);
   });

@@ -63,7 +63,7 @@ test.describe('AI Mode', () => {
   test('PW-COP-02 the Copilot page: quick plans, a specific question and a mode', async ({ page, request }) => {
     const u = await household(request);
     await uiLogin(page, u.email);
-    await page.getByRole('link', { name: 'Copilot', exact: true }).click();
+    await page.getByTestId('section-copilot').click();
     await expect(page.getByTestId('copilot-page')).toBeVisible();
     await page.getByTestId('copilot-quick').getByRole('button', { name: 'This month' }).click();
     await expect(page.getByTestId('plan-view')).toContainText('Hilton');

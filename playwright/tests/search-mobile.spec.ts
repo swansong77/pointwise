@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { apiAddCard, apiRegister, uiLogin } from './helpers';
 
-/** The search bar on a phone: floating button, full-screen dialog, a question answered (synthetic data). */
+/** The search bar on a phone: the bottom bar's Search button, full-screen dialog, a question answered (synthetic data). */
 test.describe('Universal search on mobile', () => {
-  test('PW-SRCH-M1 the floating button opens a full-screen bar and a question is answered', async ({ page, request }) => {
+  test('PW-SRCH-M1 the bottom bar Search button opens a full-screen bar and a question is answered', async ({ page, request }) => {
     const u = await apiRegister(request);
     await apiAddCard(request, u.token, 'contoso-gold');
     await uiLogin(page, u.email);
-    const fab = page.getByTestId('search-fab');
+    const fab = page.getByTestId('bottom-search');
     await expect(fab).toBeVisible();
     await expect(page.getByTestId('search-trigger')).toBeHidden(); // the desktop pill is not shown on a phone
     await fab.click();

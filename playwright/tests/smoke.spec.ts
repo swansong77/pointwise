@@ -17,7 +17,7 @@ test.describe('Smoke & accessibility', () => {
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await freshUserWithCards(page, request);
-    for (const path of ['/dashboard', '/wallet', '/offers', '/nearby', '/merchants', '/merchants/freshcart', '/categories/dining', '/calculator', '/notifications', '/settings', '/portfolio', '/benefits', '/five24', '/household', '/import', '/next-card', '/travel', '/spending']) {
+    for (const path of ['/dashboard', '/wallet', '/offers', '/nearby', '/merchants', '/merchants/freshcart', '/categories/dining', '/calculator', '/notifications', '/settings', '/portfolio', '/benefits', '/five24', '/household', '/import', '/next-card', '/travel', '/spending', '/action-center', '/cards', '/certificates', '/planning', '/analytics', '/chief-of-staff', '/copilot', '/cards/credits', '/analytics/forecasting', '/copilot/agents']) {
       await page.goto(path);
       await expect(page.locator('main h1')).toBeVisible();
       const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze();

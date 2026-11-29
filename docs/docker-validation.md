@@ -1,6 +1,23 @@
 # Phase 24 — Docker Validation
 
-Status: **PASSED** (latest run 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+Status: **PASSED** (latest run 2026-11-29 — §G, backend coverage gate open, see there; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+
+## G. Navigation refactor run (2026-11-29): section navigation, hubs, mobile bottom bar
+
+See `docs/navigation-review.md`. Script: `docker/validate-portfolio.sh`.
+
+| Step | Result |
+|---|---|
+| Build / `up -d` | ✅ |
+| Frontend unit (host) | ✅ **328/328** (adds `nav.test.ts`, `section-nav.test.tsx`); `tsc --noEmit` and `next build` clean |
+| Playwright (chromium + Pixel 7) | ✅ **207 passed, 2 skipped** in 2 consecutive runs. The 2 skips are PW-NAV-01 (desktop only) and PW-NAV-07 (phone only), each skipped by design on the other device. |
+| Cypress | ✅ **70/70**, 2 consecutive runs |
+| Backend (container) | ⚠️ 1497/1497 tests pass, but the job exits 1 because the `src/domain/` branch-coverage threshold (90%) is not met (86.42%). The backend was not changed in this work; the shortfall comes from backend changes made separately the same day. |
+
+Found and fixed during the run:
+- A quote character broke a test title in `search-mobile.spec.ts`.
+- The tabs' "soon" marker (`text-slate-400`) failed axe colour contrast on every page.
+- PW-SRCH-05 counted "Confidence" on the whole page; the new home briefing shows it too, so the check is now limited to the search dialog.
 
 ## F. Phase F run (2026-11-26) — credit band, fine print, transfer-bonus alerts
 

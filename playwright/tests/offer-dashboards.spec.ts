@@ -81,9 +81,14 @@ test.describe('Savings and planning dashboards', () => {
   test('PW-DASH-05 the new pages are in the menu', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    for (const [name, path] of [['Expirations', '/offers/expirations'], ['Savings', '/offers/savings'], ['Household Offers', '/offers/household']] as const) {
-      await page.getByRole('link', { name, exact: false }).first().click();
+    await page.getByTestId('section-cards').click();
+    await page.getByTestId('section-tabs').getByRole('link', { name: 'Offers' }).click();
+    for (const [name, path] of [['Expirations', '/offers/expirations'], ['Savings', '/offers/savings']] as const) {
+      await page.getByTestId('section-subtabs').getByRole('link', { name }).click();
       await expect(page).toHaveURL(new RegExp(path));
     }
+    await page.getByTestId('section-household').click();
+    await page.getByTestId('section-tabs').getByRole('link', { name: 'Shared Offers' }).click();
+    await expect(page).toHaveURL(/\/offers\/household/);
   });
 });
