@@ -1,11 +1,25 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { Prisma } from "@prisma/client";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BenefitPeriod, Prisma } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { effectiveRules, suggestRules } from "../domain/spend";
 import { benefitActiveAt, originalName, productLabel, retiredName, utcDay } from "../domain/product-change";
 import { RESCAN_DAYS, SpendService } from "./spend.service";
 
 export type ProductChangeMode = "EARLIER" | "CHANGE";
+
+/** How often an earlier benefit renewed, entered by hand (the catalog may not have the earlier card's benefits). */
+export const EARLIER_PERIODS: Array<{ period: BenefitPeriod; months: number }> = [
+  { period: "MONTHLY", months: 1 },
+  { period: "QUARTERLY", months: 3 },
+  { period: "SEMIANNUAL", months: 6 },
+  { period: "ANNUAL", months: 12 },
+];
+
+export interface EarlierBenefitInput {
+  name: string;
+  amountCents: number;
+  period: "MONTHLY" | "QUARTERLY" | "SEMIANNUAL" | "ANNUAL";
+}
 
 /**
  * Product changes on a card account (upgrade / downgrade, same account). Two ways to record one:
@@ -64,6 +78,8 @@ export class ProductChangeService {
     const to = dto.mode === "EARLIER" ? { id: wc.cardId, name: wc.card.name } : other;
     const since = latest?.changedOn ?? null;
 
+    // EARLIER: how many benefits the catalog knows for the earlier card (none means the person adds them by hand)
+    const catalogBenefits = dto.mode === "EARLIER" ? await this.prisma.benefit.count({ where: { cardId: from.id, isActive: true } }) : null;
     await this.prisma.$transaction(async (tx) => {
       const current = await tx.userBenefit.findMany({
         where: { walletCardId, enabled: true, activeUntil: null },
@@ -132,7 +148,56 @@ export class ProductChangeService {
     });
     const released = await this.releaseOutOfRange(walletCardId);
     const rescan = await this.spend.rescan(userId, { walletCardId, days: RESCAN_DAYS }, now);
-    return { ...(await this.history(userId, walletCardId)), rescan, released, summary: `${productLabel(from.name)} until ${changedOn.toISOString().slice(0, 10)}, ${productLabel(to.name)} since.` };
+    return { ...(await this.history(userId, walletCardId)), rescan, released, catalogBenefits, summary: `${productLabel(from.name)} until ${changedOn.toISOString().slice(0, 10)}, ${productLabel(to.name)} since.` };
+  }
+
+  /**
+   * Adds a benefit the account had under an earlier product, by hand: for cards the catalog has no benefits for, or one it left out.
+   * It belongs to the dates of that change (from the change before it, or the account's start, until the change date), is kept out of
+   * current lists and totals, and the last 400 days are matched again.
+   */
+  async addEarlierBenefit(userId: string, walletCardId: string, changeId: string, dto: EarlierBenefitInput, now = new Date()) {
+    await this.account(userId, walletCardId);
+    const change = await this.prisma.productChange.findFirst({ where: { id: changeId, walletCardId }, include: { fromCard: { select: { name: true } } } });
+    if (!change) throw new NotFoundException("Product change not found");
+    const p = EARLIER_PERIODS.find((x) => x.period === dto.period);
+    const name = dto.name.trim().replace(/\s+/g, " ");
+    if (!p) throw new BadRequestException("Choose how often the benefit renewed.");
+    if (!name) throw new BadRequestException("A name is needed.");
+    const before = await this.prisma.productChange.findFirst({ where: { walletCardId, changedOn: { lt: change.changedOn } }, orderBy: { changedOn: "desc" } });
+    const stored = retiredName(name, change.fromCard.name, change.changedOn);
+    if (await this.prisma.userBenefit.findUnique({ where: { walletCardId_name: { walletCardId, name: stored } }, select: { id: true } }))
+      throw new ConflictException("This account already has that earlier benefit.");
+    await this.prisma.userBenefit.create({
+      data: {
+        walletCardId,
+        name: stored,
+        kind: "CREDIT",
+        period: p.period,
+        periodMonths: p.months,
+        basis: "CALENDAR",
+        amountPerPeriodCents: dto.amountCents,
+        // the rules come from the benefit's own name ("Annual hotel credit" → hotel), not from the label added to it
+        autoRules: suggestRules({ name }) as unknown as Prisma.InputJsonValue,
+        enabled: false,
+        activeFrom: before?.changedOn ?? null,
+        activeUntil: change.changedOn,
+      },
+    });
+    await this.prisma.auditLog.create({ data: { actorId: userId, action: "wallet.product-change.benefit-added", entity: "WalletCard", entityId: walletCardId, diff: { name: stored, amountCents: dto.amountCents, period: dto.period } } });
+    const rescan = await this.spend.rescan(userId, { walletCardId, days: RESCAN_DAYS }, now);
+    return { ...(await this.history(userId, walletCardId)), rescan };
+  }
+
+  /** Removes an earlier benefit (one added by hand or from the catalog) that is not wanted; its matches go with it and credits are matched again. */
+  async removeEarlierBenefit(userId: string, walletCardId: string, benefitId: string, now = new Date()) {
+    await this.account(userId, walletCardId);
+    const b = await this.prisma.userBenefit.findFirst({ where: { id: benefitId, walletCardId, enabled: false, activeUntil: { not: null } }, select: { id: true, name: true } });
+    if (!b) throw new NotFoundException("Earlier benefit not found");
+    await this.prisma.userBenefit.delete({ where: { id: b.id } });
+    await this.prisma.auditLog.create({ data: { actorId: userId, action: "wallet.product-change.benefit-removed", entity: "WalletCard", entityId: walletCardId, diff: { name: b.name } } });
+    const rescan = await this.spend.rescan(userId, { walletCardId, days: RESCAN_DAYS }, now);
+    return { ...(await this.history(userId, walletCardId)), rescan };
   }
 
   /** Undoes the most recent change on this account (a wrong date or product), then matches again. */

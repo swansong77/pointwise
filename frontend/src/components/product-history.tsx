@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { Badge, Button, ErrorText, Field, Input, Panel, Select, Spinner } from '@/components/ui';
-import { money, shortDate } from '@/lib/format';
+import { dollarsToCents, money, shortDate } from '@/lib/format';
 import { useApiMutation, useAuthedQuery, useCardSearch } from '@/lib/queries';
 
 interface ProductRef {
@@ -16,6 +16,8 @@ export interface ProductHistory {
 interface Result extends ProductHistory {
   summary?: string;
   released?: number;
+  /** how many benefits the catalog has for the earlier card (0: the person adds them by hand) */
+  catalogBenefits?: number | null;
   rescan?: { scanned: number; benefitUpdates: unknown[] };
 }
 
@@ -23,6 +25,7 @@ interface Result extends ProductHistory {
 export function changeResult(r: Result): string {
   const found = r.rescan?.benefitUpdates.length ?? 0;
   const parts = [r.summary, `Checked ${r.rescan?.scanned ?? 0} transactions from the last 400 days: ${found} credit${found === 1 ? '' : 's'} matched.`];
+  if (r.catalogBenefits === 0) parts.push('PointWise has no benefits on file for the earlier card: add the ones it had below, and their credits are matched.');
   if (r.released) parts.push(`${r.released} match${r.released === 1 ? '' : 'es'} that no longer fit the product dates ${r.released === 1 ? 'was' : 'were'} released first.`);
   return parts.filter(Boolean).join(' ');
 }
@@ -45,6 +48,35 @@ export function ProductHistoryPanel({ walletCardId, currentName }: { walletCardI
   const record = useApiMutation<void, Result>(() => ({ path: `/wallet/cards/${walletCardId}/product-history`, method: 'POST', body: { mode, cardId, changedOn } }), refresh);
   const undo = useApiMutation<void, Result>(() => ({ path: `/wallet/cards/${walletCardId}/product-history/latest`, method: 'DELETE' }), refresh);
   const choices = (cards.data?.items ?? []).filter((c) => c.name !== currentName);
+
+  // an earlier benefit entered by hand (the catalog may not have the earlier card's benefits)
+  const [adding, setAdding] = useState(false);
+  const [bName, setBName] = useState('');
+  const [bAmount, setBAmount] = useState('');
+  const [bPeriod, setBPeriod] = useState('ANNUAL');
+  const [bChange, setBChange] = useState('');
+  const changeId = bChange || history.data?.changes.at(-1)?.id || '';
+  const addBenefit = useApiMutation<void, Result>(
+    () => ({
+      path: `/wallet/cards/${walletCardId}/product-history/${changeId}/benefits`,
+      method: 'POST',
+      body: { name: bName, amountCents: dollarsToCents(bAmount) ?? 0, period: bPeriod },
+    }),
+    refresh,
+  );
+  const removeBenefit = useApiMutation<string, Result>((id) => ({ path: `/wallet/cards/${walletCardId}/product-history/benefits/${id}`, method: 'DELETE' }), refresh);
+  function submitBenefit(e: FormEvent) {
+    e.preventDefault();
+    setMessage(null);
+    addBenefit.mutate(undefined, {
+      onSuccess: (r) => {
+        setMessage(changeResult(r));
+        setAdding(false);
+        setBName('');
+        setBAmount('');
+      },
+    });
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -85,14 +117,85 @@ export function ProductHistoryPanel({ walletCardId, currentName }: { walletCardI
               <p className="text-xs font-medium uppercase text-slate-500">Earlier product&apos;s benefits (kept for matching credits, not in today&apos;s lists)</p>
               <ul className="mt-1 divide-y divide-slate-100" data-testid="earlier-benefits">
                 {data.earlierBenefits.map((b) => (
-                  <li key={b.id} className="flex justify-between gap-3 py-1">
+                  <li key={b.id} className="flex items-center justify-between gap-3 py-1">
                     <span>{b.name}</span>
-                    <span className="text-slate-600">{b.usedCents ? `${money(b.usedCents)} matched` : <Badge tone="slate">none matched</Badge>}</span>
+                    <span className="flex items-center gap-2 text-slate-600">
+                      {b.usedCents ? `${money(b.usedCents)} matched` : <Badge tone="slate">none matched</Badge>}
+                      <Button
+                        variant="ghost"
+                        className="px-2 py-1 text-xs"
+                        aria-label={`Remove earlier benefit ${b.name}`}
+                        loading={removeBenefit.isPending && removeBenefit.variables === b.id}
+                        onClick={() => {
+                          if (window.confirm(`Remove "${b.name}"? Credits matched to it will be matched again.`))
+                            removeBenefit.mutate(b.id, { onSuccess: (r) => setMessage(changeResult(r)) });
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </span>
                   </li>
                 ))}
               </ul>
             </div>
           )}
+          {!!data?.changes.length &&
+            (adding ? (
+              <form onSubmit={submitBenefit} className="space-y-3 rounded-lg border border-slate-200 p-3" data-testid="earlier-benefit-form">
+                <p className="text-xs text-slate-500">
+                  A benefit the account had under its earlier card, for example a hotel credit. It is kept out of today&apos;s lists and totals.
+                </p>
+                {data.changes.length > 1 && (
+                  <Field label="Under which earlier card" htmlFor="eb-change">
+                    <Select id="eb-change" value={changeId} onChange={(e) => setBChange(e.target.value)}>
+                      {data.changes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.from.name} until {shortDate(c.changedOn)}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                <Field label="Benefit name" htmlFor="eb-name">
+                  <Input
+                    id="eb-name"
+                    placeholder="For example: Annual hotel credit"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={bName}
+                    onChange={(e) => setBName(e.target.value)}
+                  />
+                </Field>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Amount each time ($)" htmlFor="eb-amount">
+                    <Input id="eb-amount" inputMode="decimal" required placeholder="50" value={bAmount} onChange={(e) => setBAmount(e.target.value)} />
+                  </Field>
+                  <Field label="How often" htmlFor="eb-period">
+                    <Select id="eb-period" value={bPeriod} onChange={(e) => setBPeriod(e.target.value)}>
+                      <option value="MONTHLY">Every month</option>
+                      <option value="QUARTERLY">Every quarter</option>
+                      <option value="SEMIANNUAL">Twice a year</option>
+                      <option value="ANNUAL">Once a year</option>
+                    </Select>
+                  </Field>
+                </div>
+                <div className="flex gap-2">
+                  <Button type="submit" loading={addBenefit.isPending} disabled={bName.trim().length < 2 || !((dollarsToCents(bAmount) ?? 0) > 0)}>
+                    Add and match credits
+                  </Button>
+                  <Button type="button" variant="ghost" onClick={() => setAdding(false)}>
+                    Cancel
+                  </Button>
+                </div>
+                <ErrorText error={addBenefit.error} />
+              </form>
+            ) : (
+              <Button variant="secondary" onClick={() => setAdding(true)} data-testid="earlier-benefit-open">
+                Add an earlier benefit
+              </Button>
+            ))}
+          <ErrorText error={removeBenefit.error} />
           {message && (
             <p role="status" className="text-emerald-700" data-testid="product-change-result">
               {message}

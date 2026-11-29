@@ -40,6 +40,7 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
   ValidateNested,
   Matches,
 } from "class-validator";
@@ -331,6 +332,18 @@ export class ProductChangeDto {
   changedOn: string;
 }
 
+export class EarlierBenefitDto {
+  @ApiProperty({ example: "Annual hotel credit" }) @IsString() @MinLength(2) @MaxLength(80)
+  name: string;
+
+  @ApiProperty({ description: "What one period gave, in cents", example: 5000 }) @IsInt() @Min(1) @Max(10_000_000)
+  amountCents: number;
+
+  @ApiProperty({ enum: ["MONTHLY", "QUARTERLY", "SEMIANNUAL", "ANNUAL"] })
+  @IsIn(["MONTHLY", "QUARTERLY", "SEMIANNUAL", "ANNUAL"])
+  period: "MONTHLY" | "QUARTERLY" | "SEMIANNUAL" | "ANNUAL";
+}
+
 /** Product changes on a card account (upgrade / downgrade, same account), and the earlier product's benefits. */
 @ApiTags("spending")
 @ApiBearerAuth()
@@ -343,6 +356,17 @@ export class ProductChangeController {
   }
   @Post() @HttpCode(200) record(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string, @Body() dto: ProductChangeDto) {
     return this.changes.record(u.sub, id, dto);
+  }
+  @Post(":changeId/benefits") @HttpCode(200) addBenefit(
+    @CurrentUser() u: AuthUser,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("changeId", ParseUUIDPipe) changeId: string,
+    @Body() dto: EarlierBenefitDto,
+  ) {
+    return this.changes.addEarlierBenefit(u.sub, id, changeId, dto);
+  }
+  @Delete("benefits/:benefitId") @HttpCode(200) removeBenefit(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string, @Param("benefitId", ParseUUIDPipe) benefitId: string) {
+    return this.changes.removeEarlierBenefit(u.sub, id, benefitId);
   }
   @Delete("latest") @HttpCode(200) undo(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string) {
     return this.changes.undoLatest(u.sub, id);

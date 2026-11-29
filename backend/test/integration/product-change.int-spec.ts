@@ -119,3 +119,49 @@ it("refuses a future date, the same product, someone else's card and out-of-orde
   await post({ mode: "EARLIER", cardId: platinum, changedOn: iso(changedOn) }).expect(200);
   await post({ mode: "CHANGE", cardId: platinum, changedOn: iso(new Date(changedOn.getTime() - 30 * DAY)) }).expect(400);
 });
+
+it("a card the catalog has no benefits for: add its earlier benefit by hand, and the credit that matched nothing now matches", async () => {
+  const t = await prisma.creditCard.findUniqueOrThrow({ where: { slug: "contoso-gold" } });
+  const mk = (name: string) => prisma.creditCard.create({ data: { slug: `pc-${name.replace(/\W+/g, "-").toLowerCase()}-${Date.now()}`, name, issuerId: t.issuerId, network: t.network, currencyId: t.currencyId, ownerId: userId } });
+  const preferred = await mk("Chase Sapphire Preferred Card"); // no catalog benefits
+  const freedom = await mk("Chase Freedom");
+  const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId } });
+  const card = (await prisma.walletCard.create({ data: { walletId: wallet.id, cardId: freedom.id, lastFour: "41234" } })).id;
+  const hotel = await credit(card, "ANNUAL HOTEL CREDIT", 5000, new Date(changedOn.getTime() - 30 * DAY));
+  const url = `${V}/wallet/cards/${card}/product-history`;
+
+  const rec = await api(app).post(url).set(bearer(token)).send({ mode: "EARLIER", cardId: preferred.id, changedOn: iso(changedOn) }).expect(200);
+  expect(rec.body.catalogBenefits).toBe(0);
+  expect(rec.body.earlierBenefits).toEqual([]);
+  expect(await prisma.benefitUsage.count({ where: { creditTransactionId: hotel.id } })).toBe(0);
+  const changeId = rec.body.changes[0].id as string;
+
+  const add = (body: object, t = token, id = changeId) => api(app).post(`${url}/${id}/benefits`).set(bearer(t)).send(body);
+  const added = await add({ name: "Annual hotel credit", amountCents: 5000, period: "ANNUAL" }).expect(200);
+  expect(added.body.earlierBenefits.map((b: { name: string }) => b.name)).toEqual([`Annual hotel credit (Chase Sapphire Preferred, until ${iso(changedOn)})`]);
+  expect(added.body.earlierBenefits[0].usedCents).toBe(5000);
+  expect(added.body.rescan.benefitUpdates.length).toBeGreaterThanOrEqual(1);
+  expect((await prisma.benefitUsage.findFirstOrThrow({ where: { creditTransactionId: hotel.id } })).status).toBe("CONFIRMED");
+  // not among the card's current benefits
+  const list = (await api(app).get(`${V}/benefits`).set(bearer(token)).expect(200)).body;
+  const mine = (Array.isArray(list) ? list : list.items).filter((b: { walletCardId?: string; walletCard?: { id: string } }) => (b.walletCardId ?? b.walletCard?.id) === card);
+  expect(mine).toEqual([]);
+
+  // the same benefit twice, bad input, another person's card or change
+  await add({ name: "Annual hotel credit", amountCents: 5000, period: "ANNUAL" }).expect(409);
+  await add({ name: "x", amountCents: 5000, period: "ANNUAL" }).expect(400);
+  await add({ name: "Hotel", amountCents: 0, period: "ANNUAL" }).expect(400);
+  await add({ name: "Hotel", amountCents: 5000, period: "WEEKLY" }).expect(400);
+  const other = await register(app);
+  await add({ name: "Dining credit", amountCents: 1000, period: "MONTHLY" }, other.token).expect(404);
+  await add({ name: "Dining credit", amountCents: 1000, period: "MONTHLY" }, token, "00000000-0000-4000-8000-000000000000").expect(404);
+
+  // removing it leaves the credit unmatched again; only an earlier benefit can be removed this way
+  const id = added.body.earlierBenefits[0].id as string;
+  const current = await prisma.userBenefit.create({ data: { walletCardId: card, name: "Current thing", period: "ANNUAL", periodMonths: 12, amountPerPeriodCents: 100 } });
+  await api(app).delete(`${url}/benefits/${current.id}`).set(bearer(token)).expect(404);
+  await api(app).delete(`${url}/benefits/${id}`).set(bearer(other.token)).expect(404);
+  const removed = await api(app).delete(`${url}/benefits/${id}`).set(bearer(token)).expect(200);
+  expect(removed.body.earlierBenefits).toEqual([]);
+  expect(await prisma.benefitUsage.count({ where: { creditTransactionId: hotel.id } })).toBe(0);
+});
