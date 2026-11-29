@@ -344,6 +344,12 @@ export class EarlierBenefitDto {
   period: "MONTHLY" | "QUARTERLY" | "SEMIANNUAL" | "ANNUAL";
 }
 
+class CopyBenefitsDto {
+  @ApiProperty()
+  @IsUUID()
+  sourceWalletCardId: string;
+}
+
 /** Product changes on a card account (upgrade / downgrade, same account), and the earlier product's benefits. */
 @ApiTags("spending")
 @ApiBearerAuth()
@@ -364,6 +370,14 @@ export class ProductChangeController {
     @Body() dto: EarlierBenefitDto,
   ) {
     return this.changes.addEarlierBenefit(u.sub, id, changeId, dto);
+  }
+  @Post(":changeId/copy-benefits") @HttpCode(200) copyBenefits(
+    @CurrentUser() u: AuthUser,
+    @Param("id", ParseUUIDPipe) id: string,
+    @Param("changeId", ParseUUIDPipe) changeId: string,
+    @Body() dto: CopyBenefitsDto,
+  ) {
+    return this.changes.copyEarlierBenefits(u.sub, id, changeId, dto.sourceWalletCardId);
   }
   @Delete("benefits/:benefitId") @HttpCode(200) removeBenefit(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string, @Param("benefitId", ParseUUIDPipe) benefitId: string) {
     return this.changes.removeEarlierBenefit(u.sub, id, benefitId);

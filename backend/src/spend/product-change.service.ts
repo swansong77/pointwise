@@ -56,8 +56,17 @@ export class ProductChangeService {
       orderBy: { name: "asc" },
       select: { id: true, name: true, activeFrom: true, activeUntil: true, usages: { where: { status: { not: "DISMISSED" } }, select: { amountCents: true } } },
     });
+    // the user's other accounts of an earlier product: their benefits can be copied instead of typed in
+    const sources = await this.prisma.walletCard.findMany({
+      where: { wallet: { userId }, id: { not: walletCardId }, cardId: { in: changes.map((c) => c.fromCard.id) } },
+      select: { id: true, cardId: true, lastFour: true, card: { select: { name: true } }, benefits: { where: { enabled: true, activeUntil: null }, select: { id: true } } },
+    });
+    const copySources = changes.flatMap((c) =>
+      sources.filter((w) => w.cardId === c.fromCard.id && w.benefits.length).map((w) => ({ changeId: c.id, walletCardId: w.id, label: `${w.card.name} ··${w.lastFour}`, benefits: w.benefits.length })),
+    );
     return {
       changes: changes.map((c) => ({ id: c.id, from: c.fromCard, to: c.toCard, changedOn: c.changedOn, recordedAs: c.recordedAs })),
+      copySources,
       earlierBenefits: retired.map((b) => ({ id: b.id, name: b.name, activeFrom: b.activeFrom, activeUntil: b.activeUntil, usedCents: b.usages.reduce((a, u) => a + u.amountCents, 0) })),
     };
   }
@@ -187,6 +196,49 @@ export class ProductChangeService {
     await this.prisma.auditLog.create({ data: { actorId: userId, action: "wallet.product-change.benefit-added", entity: "WalletCard", entityId: walletCardId, diff: { name: stored, amountCents: dto.amountCents, period: dto.period } } });
     const rescan = await this.spend.rescan(userId, { walletCardId, days: RESCAN_DAYS }, now);
     return { ...(await this.history(userId, walletCardId)), rescan };
+  }
+
+  /** Copies the benefits another of the user's accounts of the earlier product has, as that product's benefits on this account. */
+  async copyEarlierBenefits(userId: string, walletCardId: string, changeId: string, sourceWalletCardId: string, now = new Date()) {
+    await this.account(userId, walletCardId);
+    const change = await this.prisma.productChange.findFirst({ where: { id: changeId, walletCardId }, include: { fromCard: { select: { name: true } } } });
+    if (!change) throw new NotFoundException("Product change not found");
+    const source = await this.prisma.walletCard.findFirst({ where: { id: sourceWalletCardId, wallet: { userId } }, select: { id: true, cardId: true } });
+    if (!source || source.id === walletCardId || source.cardId !== change.fromCardId) throw new BadRequestException("Choose one of your accounts of the earlier card.");
+    const before = await this.prisma.productChange.findFirst({ where: { walletCardId, changedOn: { lt: change.changedOn } }, orderBy: { changedOn: "desc" } });
+    const benefits = await this.prisma.userBenefit.findMany({
+      where: { walletCardId: source.id, enabled: true, activeUntil: null },
+      include: { category: { select: { slug: true } } },
+    });
+    if (!benefits.length) throw new BadRequestException("That account has no benefits to copy.");
+    const created = await this.prisma.userBenefit.createMany({
+      data: benefits.map((b) => {
+        const rules = b.autoRules ?? (effectiveRules(null, { name: b.name, howIssued: b.howIssued, categorySlug: b.category?.slug }) as unknown);
+        const { suggested: _s, ...plain } = rules as Record<string, unknown>;
+        return {
+          walletCardId,
+          benefitId: b.benefitId,
+          name: retiredName(b.name, change.fromCard.name, change.changedOn),
+          kind: b.kind,
+          autoRules: plain as Prisma.InputJsonValue,
+          period: b.period,
+          periodMonths: b.periodMonths,
+          basis: b.basis,
+          amountPerPeriodCents: b.amountPerPeriodCents,
+          categoryId: b.categoryId,
+          howIssued: b.howIssued,
+          actionNeeded: b.actionNeeded,
+          notes: b.notes,
+          enabled: false,
+          activeFrom: before?.changedOn ?? null,
+          activeUntil: change.changedOn,
+        };
+      }),
+      skipDuplicates: true,
+    });
+    await this.prisma.auditLog.create({ data: { actorId: userId, action: "wallet.product-change.benefits-copied", entity: "WalletCard", entityId: walletCardId, diff: { from: source.id, copied: created.count } } });
+    const rescan = await this.spend.rescan(userId, { walletCardId, days: RESCAN_DAYS }, now);
+    return { ...(await this.history(userId, walletCardId)), rescan, copied: created.count };
   }
 
   /** Removes an earlier benefit (one added by hand or from the catalog) that is not wanted; its matches go with it and credits are matched again. */
