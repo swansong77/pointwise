@@ -82,6 +82,7 @@ export const DATA_RULES: Record<string, ModelRule> = {
   StatementValidation: { cls: 'USER', scope: 'statementImport.userId' },
   BenefitDetection: { cls: 'USER', scope: 'userBenefit.walletCard.wallet.userId', refs: { transactionId: 'Transaction', usageId: 'BenefitUsage' } },
   UserBenefit: { cls: 'USER', scope: 'walletCard.wallet.userId', natural: ['walletCardId', 'name'] },
+  ProductChange: { cls: 'USER', scope: 'walletCard.wallet.userId', natural: ['walletCardId', 'changedOn'] },
   BenefitUsage: { cls: 'USER', scope: 'userBenefit.walletCard.wallet.userId' },
   BenefitNotification: { cls: 'USER', scope: 'userBenefit.walletCard.wallet.userId' },
   CardImportJob: { cls: 'USER', scope: U },

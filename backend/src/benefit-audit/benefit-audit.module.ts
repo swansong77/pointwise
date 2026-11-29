@@ -156,7 +156,7 @@ export class BenefitAuditService {
     const txById = new Map(txs.map((t) => [t.id, t]));
     const impById = new Map(imports.map((i) => [i.id, i]));
     // credits that look like issuer credits but matched nothing on their card: missed transactions
-    const unmatched = await this.prisma.transaction.findMany({
+    const unmatchedRows = await this.prisma.transaction.findMany({
       where: {
         userId,
         kind: "CREDIT",
@@ -166,8 +166,17 @@ export class BenefitAuditService {
       },
       orderBy: { occurredAt: "desc" },
       take: 200,
-      select: { id: true, walletCardId: true, description: true, occurredAt: true, amountCents: true },
+      select: {
+        id: true,
+        walletCardId: true,
+        description: true,
+        occurredAt: true,
+        amountCents: true,
+        walletCard: { select: { nickname: true, lastFour: true, card: { select: { name: true } } } },
+      },
     });
+    // which card account each one is on, so a credit filed under the wrong card is easy to spot
+    const unmatched = unmatchedRows.map(({ walletCard: w, ...t }) => ({ ...t, card: `${w.nickname || w.card.name}${w.lastFour ? ` ··${w.lastFour}` : ""}` }));
     const items = records.map((r) => {
       const mine = detections.filter((d) => d.userBenefitId === r.benefitId);
       return {

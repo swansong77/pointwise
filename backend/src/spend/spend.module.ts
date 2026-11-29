@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Delete,
   Query,
   UploadedFile,
   UploadedFiles,
@@ -15,6 +16,7 @@ import {
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor, FilesInterceptor } from "@nestjs/platform-express";
+import { ProductChangeMode, ProductChangeService } from "./product-change.service";
 import {
   ApiBearerAuth,
   ApiBody,
@@ -29,6 +31,7 @@ import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
+  IsDateString,
   IsIn,
   IsInt,
   IsOptional,
@@ -124,7 +127,7 @@ export class DaysQuery {
 
 export class RescanDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() walletCardId?: string;
-  @ApiPropertyOptional({ default: 180 })
+  @ApiPropertyOptional({ default: 400 })
   @IsOptional()
   @IsInt()
   @Min(1)
@@ -316,9 +319,39 @@ export class SpendController {
   }
 }
 
+export class ProductChangeDto {
+  @ApiProperty({ enum: ["EARLIER", "CHANGE"], description: "EARLIER: the account was this product until the date. CHANGE: it becomes this product on the date." })
+  @IsIn(["EARLIER", "CHANGE"])
+  mode: ProductChangeMode;
+
+  @ApiProperty({ description: "The other product (catalog card id)" }) @IsUUID()
+  cardId: string;
+
+  @ApiProperty({ example: "2026-03-01" }) @IsDateString()
+  changedOn: string;
+}
+
+/** Product changes on a card account (upgrade / downgrade, same account), and the earlier product's benefits. */
+@ApiTags("spending")
+@ApiBearerAuth()
+@Controller("wallet/cards/:id/product-history")
+export class ProductChangeController {
+  constructor(private readonly changes: ProductChangeService) {}
+
+  @Get() history(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.changes.history(u.sub, id);
+  }
+  @Post() @HttpCode(200) record(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string, @Body() dto: ProductChangeDto) {
+    return this.changes.record(u.sub, id, dto);
+  }
+  @Delete("latest") @HttpCode(200) undo(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string) {
+    return this.changes.undoLatest(u.sub, id);
+  }
+}
+
 /** Shared with transactions and bank connections. */
 @Module({ providers: [SpendService], exports: [SpendService] })
 export class SpendCoreModule {}
 
-@Module({ imports: [SpendCoreModule], controllers: [SpendController] })
+@Module({ imports: [SpendCoreModule], controllers: [SpendController, ProductChangeController], providers: [ProductChangeService] })
 export class SpendModule {}

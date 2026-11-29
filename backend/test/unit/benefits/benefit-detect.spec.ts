@@ -1,6 +1,8 @@
 import {
   aiDetection,
   AI_CONFIDENCE_CAP,
+  CARD_TERM_CONFIDENCE,
+  cardNameTerms,
   detectBenefits,
   DetectBenefit,
   editDistance,
@@ -172,5 +174,53 @@ describe("TC-CLS: issuer credits without the word credit", () => {
     expect(classify("AIRLINE FEE REIMB", -1500)).toBe("CREDIT");
     expect(classify("SAKS FIFTH AVENUE CR", -5000)).toBe("CREDIT");
     expect(classify("SAKS FIFTH AVENUE", -5000)).toBe("REFUND");
+  });
+});
+
+describe("statement credits as issuers print them (from a real 'matched no benefit' list)", () => {
+  const credit = (description: string) => ({ kind: "CREDIT" as const, description, categorySlug: null });
+  const pick = (description: string, bs: DetectBenefit[], cardName: string) =>
+    pickDetection(detectBenefits(credit(description), bs, { cardTerms: cardNameTerms(cardName) }))?.benefitId ?? null;
+
+  it("Aspire: the flight credit wins over a benefit matched only by the card's own name (Hilton)", () => {
+    const aspire = [benefit("flight", "Flight credit", "$50 per quarter"), benefit("resort", "Hilton Resort credit", "$200 Jan–Jun + $200 Jul–Dec"), benefit("clear", "CLEAR+ credit")];
+    expect(pick("AMEX Hilton Honors Aspire Flight Credit", aspire, "Hilton Honors American Express Aspire Card")).toBe("flight");
+    expect(pick("AMEX Hilton Honors Aspire Resort Credit", aspire, "Hilton Honors American Express Aspire Card")).toBe("resort");
+  });
+
+  it("a benefit named only after the card's brand still matches, a little less surely", () => {
+    const surpass = [benefit("hilton", "Hilton credit", "$50 per quarter")];
+    const [d] = detectBenefits(credit("AMEX HILTON HONORS SURPASS HILTON CREDIT"), surpass, { cardTerms: cardNameTerms("Hilton Honors American Express Surpass Card") });
+    expect(d).toMatchObject({ benefitId: "hilton", confidence: CARD_TERM_CONFIDENCE, tier: "ASSIGN" });
+  });
+
+  it("Sapphire Reserve: 'TRAVEL CREDIT $300/YEAR' goes to the travel credit, not the more specific Chase Travel hotel credit", () => {
+    const csr = [benefit("hotel26", "Chase Travel select-hotel credit (2026 only)", "One-time"), benefit("travel", "Travel credit", "Annual"), benefit("edit", "The Edit hotel credit")];
+    expect(pick("TRAVEL CREDIT $300/YEAR", csr, "Chase Sapphire Reserve")).toBe("travel");
+  });
+
+  it("Platinum: Uber One beats Uber Cash on an Uber One line; weak words never match alone", () => {
+    const plat = [benefit("cash", "Uber Cash", "$15/month + extra $20 in December"), benefit("one", "Uber One credit", "Annual"), benefit("walmart", "Walmart+ membership credit", "Up to $12.95 + tax per month")];
+    expect(pick("AMEX UBER ONE CREDIT", plat, "The Platinum Card from American Express")).toBe("one");
+    expect(pick("Uber Cash credit", plat, "The Platinum Card from American Express")).toBe("cash");
+    expect(pick("one", plat, "The Platinum Card from American Express")).toBeNull();
+    expect(pick("CAPITAL ONE TRAVEL CREDIT", plat, "The Platinum Card from American Express")).toBeNull();
+    expect(pick("Platinum Walmart+ Credit", plat, "The Platinum Card from American Express")).toBe("walmart");
+  });
+
+  it("a reimbursed membership matches its credit but never a purchase", () => {
+    const walmart: DetectBenefit = { ...benefit("walmart", "Walmart+ membership credit"), creditOnly: true };
+    expect(detectBenefits(credit("Platinum Walmart+ Credit"), [walmart])).toHaveLength(1);
+    expect(detectBenefits({ kind: "PURCHASE", description: "WALMART.COM 123456", categorySlug: null }, [walmart])).toEqual([]);
+  });
+
+  it("benefit names no longer suggest filler words as keywords", () => {
+    expect(suggestRules({ name: "Chase Travel select-hotel credit (2026 only)" }).creditKeywords).toEqual(["chase", "travel", "hotel"]);
+    expect(suggestRules({ name: "DoorDash promos" }).creditKeywords).toEqual(["doordash"]);
+  });
+
+  it("card name words leave out the network and generic words", () => {
+    expect(cardNameTerms("Hilton Honors American Express Aspire Card")).toEqual(["hilton", "honors", "aspire"]);
+    expect(cardNameTerms("The Platinum Card from American Express")).toEqual(["platinum"]);
   });
 });

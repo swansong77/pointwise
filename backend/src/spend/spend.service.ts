@@ -4,7 +4,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
-import { Prisma, TransactionKind, TransactionSource } from "@prisma/client";
+import { BenefitKind, Prisma, TransactionKind, TransactionSource } from "@prisma/client";
 import { PrismaService } from "../common/prisma.service";
 import { addMonths } from "../domain/dates";
 import { periodContaining } from "../domain/benefits";
@@ -21,8 +21,10 @@ import {
 } from "../domain/spend";
 import { looksLikeNotice, parseStatementPdf, printedTotals, scanStatementPdf, showsNoActivity } from "../domain/spend-pdf";
 import { ALIAS_GROUPS } from "../domain/benefit-aliases";
+import { benefitActiveAt, originalName } from "../domain/product-change";
 import {
   aiDetection,
+  cardNameTerms,
   Detection,
   detectBenefits,
   initialVerification,
@@ -36,6 +38,10 @@ import { extractPdfLines } from "./pdf-extract";
 
 const DAY = 86_400_000;
 const CREDIT_LOOKBACK_DAYS = 60;
+/** Benefits matched automatically. A membership with a value is one the issuer reimburses with a statement credit (Walmart+). */
+const TRACKED_KINDS: BenefitKind[] = ["CREDIT", "MEMBERSHIP"];
+/** How far a re-check reaches back: a whole cardmember year plus statement delay (the audit page shows 365 days). */
+export const RESCAN_DAYS = 400;
 export const MAX_STATEMENT_BYTES = 2 * 1024 * 1024;
 export const MAX_PDF_BYTES = 10 * 1024 * 1024;
 /** an alert and the posted transaction are the same purchase when the amount matches within this window */
@@ -98,6 +104,9 @@ export interface BenefitUpdate {
 const benefitSelect = {
   id: true,
   name: true,
+  kind: true,
+  activeFrom: true,
+  activeUntil: true,
   howIssued: true,
   period: true,
   periodMonths: true,
@@ -330,9 +339,24 @@ export class SpendService {
 
   // ───────── automatic benefit tracking ─────────
 
+  /** A benefit as detection sees it. A reimbursed membership (Walmart+) is matched by the issuer's credit only, never by purchases. */
+  private candidate(b: TrackedBenefit) {
+    return { id: b.id, name: originalName(b.name), rules: this.rulesOf(b), creditOnly: b.kind === "MEMBERSHIP" };
+  }
+
+  /** Words of every product name this account has had (credit lines name the product the account had then). */
+  private async cardTerms(walletCardId: string, currentName: string): Promise<string[]> {
+    const changes = await this.prisma.productChange.findMany({
+      where: { walletCardId },
+      select: { fromCard: { select: { name: true } }, toCard: { select: { name: true } } },
+    });
+    const names = [currentName, ...changes.flatMap((c) => [c.fromCard.name, c.toCard.name])];
+    return [...new Set(names.flatMap((n) => cardNameTerms(n)))];
+  }
+
   private rulesOf(b: TrackedBenefit): BenefitRules {
     return effectiveRules(b.autoRules, {
-      name: b.name,
+      name: originalName(b.name),
       howIssued: b.howIssued,
       categorySlug: b.category?.slug,
     });
@@ -388,21 +412,20 @@ export class SpendService {
       const benefits = await this.prisma.userBenefit.findMany({
         where: {
           walletCardId,
-          enabled: true,
+          // current benefits, and an earlier product's benefits (kept for the dates the account had that product)
+          OR: [{ enabled: true }, { activeUntil: { not: null } }],
           autoTrack: true,
-          kind: "CREDIT",
+          kind: { in: TRACKED_KINDS },
           amountPerPeriodCents: { gt: 0 },
         },
         select: benefitSelect,
         orderBy: { createdAt: "asc" },
       });
       if (!benefits.length) continue;
+      const cands = benefits.map((x) => this.candidate(x));
+      const cardTerms = await this.cardTerms(walletCardId, wc.card.name);
       for (const tx of list) {
-        const cands = benefits.map((x) => ({
-          id: x.id,
-          name: x.name,
-          rules: this.rulesOf(x),
-        }));
+        const active = new Set(benefits.filter((x) => benefitActiveAt(x, tx.occurredAt, tx.kind)).map((x) => x.id));
         const dets = detectBenefits(
           {
             kind: tx.kind,
@@ -410,7 +433,8 @@ export class SpendService {
             categorySlug: tx.category?.slug ?? null,
             merchantName: tx.merchant?.name,
           },
-          cands,
+          cands.filter((c) => active.has(c.id)),
+          { cardTerms },
         );
         let det: Detection | null = pickDetection(dets);
         let aiReasoning: string | null = null;
@@ -420,7 +444,7 @@ export class SpendService {
             ? await this.classifier.classify(userId, merchant)
             : null;
           const g = r && ALIAS_GROUPS.find((a) => a.key === r.group);
-          const hit = g && benefits.find((x) => g.benefit.test(x.name));
+          const hit = g && benefits.find((x) => active.has(x.id) && g.benefit.test(originalName(x.name)));
           if (r && hit) {
             det = aiDetection(hit.id, r.confidence, merchant);
             aiReasoning = r.reasoning.slice(0, 500);
@@ -525,7 +549,13 @@ export class SpendService {
             credit,
             b.amountPerPeriodCents - this.used(b, w.start),
           );
-          if (amount <= 0) continue;
+          if (amount <= 0) {
+            // the credit is this benefit's, but its period is already full: keep the match (shown under the benefit, flagged)
+            // instead of leaving it among "credits that matched no benefit"; nothing is added to the totals
+            if (credit === tx.amountCents)
+              await this.recordDetection(b.id, tx.id, null, { ...det, rule: `${det.rule} · over this period's limit` }, risk, aiReasoning);
+            continue;
+          }
           const u = await this.prisma.benefitUsage.create({
             data: {
               userBenefitId: b.id,
@@ -561,7 +591,7 @@ export class SpendService {
   private async recordDetection(
     userBenefitId: string,
     transactionId: string,
-    usageId: string,
+    usageId: string | null,
     det: Detection,
     duplicateRisk: boolean,
     aiReasoning: string | null,
@@ -595,7 +625,7 @@ export class SpendService {
       where: {
         userId,
         ...(opts.walletCardId && { walletCardId: opts.walletCardId }),
-        occurredAt: { gte: new Date(now.getTime() - (opts.days ?? 180) * DAY) },
+        occurredAt: { gte: new Date(now.getTime() - (opts.days ?? RESCAN_DAYS) * DAY) },
         kind: { in: ["PURCHASE", "CREDIT"] },
       },
       select: { id: true },
@@ -792,20 +822,18 @@ export class SpendService {
       this.prisma.userBenefit.findMany({
         where: {
           walletCardId,
-          enabled: true,
+          // current benefits, and an earlier product's benefits (kept for the dates the account had that product)
+          OR: [{ enabled: true }, { activeUntil: { not: null } }],
           autoTrack: true,
-          kind: "CREDIT",
+          kind: { in: TRACKED_KINDS },
           amountPerPeriodCents: { gt: 0 },
         },
         select: benefitSelect,
       }),
     ]);
     const dup = new Set(existing.map((e) => e.externalId));
-    const cands = benefits.map((b) => ({
-      id: b.id,
-      name: b.name,
-      rules: this.rulesOf(b),
-    }));
+    const cands = benefits.map((b) => this.candidate(b));
+    const cardTerms = await this.cardTerms(walletCardId, wc.card.name);
     return {
       card: wc.nickname || wc.card.name,
       validation: this.validation(p),
@@ -829,7 +857,11 @@ export class SpendService {
         const m = pickDetection(
           detectBenefits(
             { kind: r.kind, description: r.description, categorySlug },
-            cands,
+            cands.filter((c) => {
+              const b = benefits.find((x) => x.id === c.id)!;
+              return benefitActiveAt(b, r.occurredAt, r.kind);
+            }),
+            { cardTerms },
           ),
         );
         return {

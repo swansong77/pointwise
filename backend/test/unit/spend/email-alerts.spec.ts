@@ -221,3 +221,17 @@ describe("senders and authentication", () => {
     expect(statementDigits(["nothing"])).toBeNull();
   });
 });
+
+describe("credits that name no merchant", () => {
+  it("'a credit from one of your merchants' is a merchant refund, not a merchant called 'one'", () => {
+    const a = ok("We've received a credit", "A credit of $120.00 from one of your merchants was posted to your Card ending in 12345 on Nov 8, 2026.");
+    expect(a).toMatchObject({ merchant: "Merchant refund", credit: true, amountCents: 12000 });
+    const b = ok("Refund posted", "A refund of $40.00 by a merchant has been credited to your account ending in 1234.");
+    expect(b.merchant).toBe("Merchant refund");
+  });
+
+  it("a named merchant is still read, and a purchase footer about 'the merchant' changes nothing", () => {
+    expect(ok("Credit posted", "A credit of $15.00 from UBER ONE was posted to your account ending in 1234.").merchant).toBe("UBER ONE");
+    expect(ok("Purchase", "You made a $9.50 transaction with STARBUCKS on November 2, 2026. Questions? Contact the merchant. Account ending in 1234").merchant).toBe("STARBUCKS");
+  });
+});

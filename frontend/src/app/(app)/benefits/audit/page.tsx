@@ -19,6 +19,11 @@ export default function BenefitAuditPage() {
     ({ id, decision }) => ({ path: `/benefit-audit/detections/${id}`, method: 'PATCH', body: { decision } }),
     [KEY, ['benefits'], ['spending']],
   );
+  // runs matching again over the last 400 days: after adding benefits, fixing a benefit's rules, or an update to the matching rules
+  const recheck = useApiMutation<void, { scanned: number; benefitUpdates: unknown[] }>(
+    () => ({ path: '/spending/rescan', method: 'POST', body: { days: 400 } }),
+    [KEY, ['benefits'], ['spending']],
+  );
   const [open, setOpen] = useState<string | null>(null);
   const s = audit.data?.summary;
 
@@ -28,11 +33,23 @@ export default function BenefitAuditPage() {
         title="Benefit audit"
         subtitle="Every credit detected on every card account, how it was matched, and the statement it came from."
         action={
-          <Link href="/benefits/reconciliation" className="text-sm text-brand-700 hover:underline">
-            Reconciliation →
-          </Link>
+          <div className="flex items-center gap-3">
+            <Button variant="secondary" onClick={() => recheck.mutate(undefined)} loading={recheck.isPending} data-testid="recheck-matches">
+              Re-check matches
+            </Button>
+            <Link href="/benefits/reconciliation" className="text-sm text-brand-700 hover:underline">
+              Reconciliation →
+            </Link>
+          </div>
         }
       />
+      {recheck.data && (
+        <p role="status" className="text-sm text-slate-600" data-testid="recheck-result">
+          Checked {recheck.data.scanned} transaction{recheck.data.scanned === 1 ? '' : 's'} from the last 400 days;{' '}
+          {recheck.data.benefitUpdates.length ? `${recheck.data.benefitUpdates.length} new match${recheck.data.benefitUpdates.length === 1 ? '' : 'es'}.` : 'nothing new to match.'}
+        </p>
+      )}
+      <ErrorText error={recheck.error} />
       {audit.isLoading && <Spinner />}
       <ErrorText error={audit.error} />
 
@@ -114,7 +131,11 @@ export default function BenefitAuditPage() {
                     <li key={d.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm" data-testid="detection">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium">{d.transaction?.description ?? 'Transaction'}</span>
-                        {d.transaction && <span className="text-slate-600">{money(d.transaction.amountCents)} · {shortDate(d.transaction.occurredAt)}</span>}
+                        {d.transaction && (
+                          <span className="text-slate-600">
+                            {money(d.transaction.amountCents)} · {shortDate(d.transaction.occurredAt)}
+                          </span>
+                        )}
                         <Badge tone={d.tier === 'ASSIGN' ? 'green' : 'amber'}>
                           {METHOD_LABEL[d.method] ?? d.method} · {d.confidence}%
                         </Badge>
@@ -122,8 +143,7 @@ export default function BenefitAuditPage() {
                         {d.status !== 'DETECTED' && <Badge tone={d.status === 'ACCEPTED' ? 'green' : 'red'}>{d.status === 'ACCEPTED' ? 'You accepted' : 'You rejected'}</Badge>}
                       </div>
                       <p className="mt-1 text-xs text-slate-500">
-                        Matched on “{d.rule}”
-                        {d.statement && ` · from a ${d.statement.format.toUpperCase()} statement imported ${shortDate(d.statement.createdAt)}`}
+                        Matched on “{d.rule}”{d.statement && ` · from a ${d.statement.format.toUpperCase()} statement imported ${shortDate(d.statement.createdAt)}`}
                         {d.aiReasoning && ` · AI reasoning: ${d.aiReasoning}`}
                       </p>
                       {d.status === 'DETECTED' && (
@@ -150,8 +170,11 @@ export default function BenefitAuditPage() {
         <Panel title="Credits that matched no benefit">
           <ul className="divide-y divide-slate-100 text-sm" data-testid="missed-list">
             {audit.data.missedTransactions.slice(0, 20).map((t) => (
-              <li key={t.id} className="flex justify-between py-2">
-                <span>{t.description}</span>
+              <li key={t.id} className="flex justify-between gap-3 py-2">
+                <span>
+                  {t.description}
+                  {t.card && <span className="ml-2 text-xs text-slate-500">{t.card}</span>}
+                </span>
                 <span className="text-slate-600">
                   {money(t.amountCents)} · {shortDate(t.occurredAt)}
                 </span>

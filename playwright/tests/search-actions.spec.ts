@@ -17,7 +17,9 @@ test.describe('Search actions', () => {
     await uiLogin(page, u.email);
     await page.keyboard.press('Control+k');
     const box = page.getByRole('combobox');
-    await box.fill('What offers expire this month?');
+    // a rolling window, not "this month": a reminder is offered only for items with 2+ days left, so a calendar-month question
+    // cannot pass in the last two days of a month
+    await box.fill('What offers expire in the next 30 days?');
     await box.press('Enter');
     await expect(page.getByTestId('search-answer')).toBeVisible();
     const remind = page.getByTestId('search-calls').getByRole('button', { name: /^Remind me/ }).first();
