@@ -198,3 +198,30 @@ it("copies another account's benefits as the earlier card's, so credits from bef
   const other = await register(app);
   await copy({ sourceWalletCardId: sibling.id }, other.token).expect(404);
 });
+
+it("a benefit the card used to have (with the day it ended) matches credits from then, stays out of current lists, and can be removed", async () => {
+  const t = await prisma.creditCard.findUniqueOrThrow({ where: { slug: "contoso-gold" } });
+  const product = await prisma.creditCard.create({ data: { slug: `pc-ended-${Date.now()}`, name: "Contoso Reserve Card", issuerId: t.issuerId, network: t.network, currencyId: t.currencyId, ownerId: userId } });
+  const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId } });
+  const card = (await prisma.walletCard.create({ data: { walletId: wallet.id, cardId: product.id, lastFour: "61111", approvedAt: new Date(Date.now() - 900 * DAY) } })).id;
+  const endedOn = new Date(Date.now() - 40 * DAY);
+  const shop = await credit(card, "RESERVE SHOPPING CREDIT", 5000, new Date(endedOn.getTime() - 20 * DAY));
+  const url = `${V}/wallet/cards/${card}/product-history/ended-benefits`;
+  const body = { name: "Shopping credit", amountCents: 5000, period: "SEMIANNUAL", endedOn: iso(endedOn) };
+  const post = (b: object, tk = token) => api(app).post(url).set(bearer(tk)).send(b);
+
+  const done = await post(body).expect(200);
+  expect(done.body.earlierBenefits.map((b: { name: string }) => b.name)).toEqual([`Shopping credit (Contoso Reserve, until ${iso(endedOn)})`]);
+  expect((await prisma.benefitUsage.findFirstOrThrow({ where: { creditTransactionId: shop.id } })).status).toBe("CONFIRMED");
+  const list = (await api(app).get(`${V}/benefits`).set(bearer(token)).expect(200)).body;
+  expect((Array.isArray(list) ? list : list.items).filter((b: { walletCardId?: string; walletCard?: { id: string } }) => (b.walletCardId ?? b.walletCard?.id) === card)).toEqual([]);
+
+  await post(body).expect(409);
+  await post({ ...body, name: "x" }).expect(400);
+  await post({ ...body, endedOn: "not a date" }).expect(400);
+  await post({ ...body, name: "Other", endedOn: iso(new Date(Date.now() + 5 * DAY)) }).expect(400);
+  await post(body, (await register(app)).token).expect(404);
+
+  const removed = await api(app).delete(`${V}/wallet/cards/${card}/product-history/benefits/${done.body.earlierBenefits[0].id}`).set(bearer(token)).expect(200);
+  expect(removed.body.earlierBenefits).toEqual([]);
+});
