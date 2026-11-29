@@ -32,7 +32,9 @@ test.describe('Offer automation', () => {
   test('PW-OA-01 Sync Now finds the offers, shows progress, scores each one and explains why', async ({ page, request }) => {
     const u = await setup(request);
     await uiLogin(page, u.email);
-    await page.getByRole('link', { name: 'Offer Automation' }).first().click();
+    await page.getByTestId('section-cards').click();
+    await page.getByTestId('section-tabs').getByRole('link', { name: 'Offers' }).click();
+    await page.getByTestId('section-subtabs').getByRole('link', { name: 'Automation' }).click();
     await expect(page.getByRole('heading', { name: 'Offer Automation', level: 1 })).toBeVisible();
     await page.getByRole('button', { name: 'Sync Dashboard' }).click();
     await page.getByTestId('sync-now').click();

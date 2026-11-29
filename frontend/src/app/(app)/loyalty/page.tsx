@@ -1,7 +1,8 @@
 'use client';
 
 import { titleCase } from '@/lib/title-case';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useTabParam } from '@/lib/use-tab-param';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { money, shortDate } from '@/lib/format';
 import { BrandLogo } from '@/components/brand-logo';
@@ -793,7 +794,15 @@ function AwardTravel() {
 }
 
 export default function LoyaltyPage() {
-  const [tab, setTab] = useState<Tab>('overview');
+  return (
+    <Suspense fallback={null}>
+      <LoyaltyTabs />
+    </Suspense>
+  );
+}
+
+function LoyaltyTabs() {
+  const [tab, setTab] = useTabParam<Tab>(TABS.map((t) => t.id), 'overview');
   return (
     <div className="space-y-6" data-testid="loyalty">
       <PageHeader title="Loyalty assets" subtitle="Points, miles, certificates, status and memberships for your whole household — with every expiration watched." />

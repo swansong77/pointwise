@@ -1,7 +1,8 @@
 'use client';
 
 import { useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useTabParam } from '@/lib/use-tab-param';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { BrandLogo } from '@/components/brand-logo';
 import { WalletCardArt } from '@/components/card-bits';
@@ -571,7 +572,15 @@ function Rules() {
 // ─────────────────────────── page ───────────────────────────
 
 export default function OfferAutomationPage() {
-  const [section, setSection] = useState<Section>('inbox');
+  return (
+    <Suspense fallback={null}>
+      <OfferAutomation />
+    </Suspense>
+  );
+}
+
+function OfferAutomation() {
+  const [section, setSection] = useTabParam<Section>(SECTIONS.map(([s]) => s), 'inbox');
   return (
     <>
       <PageHeader title="Offer Automation" subtitle="Find every merchant offer on every card in your household, add the valuable ones by your rules, and keep a record of all of it." />

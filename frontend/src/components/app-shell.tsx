@@ -5,9 +5,10 @@ import clsx from 'clsx';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { signOut, useSession } from 'next-auth/react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { CommandBar } from '@/components/command-bar';
-import { ADMIN_NAV, MEMBER_HOUSEHOLD_NAV, MEMBER_NAV, NAV } from '@/lib/nav';
+import { MEMBER_HOUSEHOLD_NAV, MEMBER_NAV, visibleSections } from '@/lib/nav';
+import { BottomBar, MoreSheet, SectionSidebar, SectionTabs } from '@/components/section-nav';
 import { ASK_EVENT, isOpenShortcut } from '@/lib/search';
 import { useUnreadCount } from '@/lib/queries';
 import { initials } from '@/lib/format';
@@ -33,6 +34,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (unread.data) void setIconBadge(unread.data.count);
   }, [unread.data]);
   useEffect(() => setOpen(false), [pathname]);
+  const [more, setMore] = useState(false);
+  useEffect(() => setMore(false), [pathname]);
   useEffect(() => setSearchOpen(false), [pathname]);
   // Ctrl+K or Cmd+K opens the search bar from any page; the platform decides which key the hint shows
   useEffect(() => {
@@ -58,8 +61,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // a member's own sign-in sees only their own pages; the server denies the rest as well
-  const links = member ? (member.visibility === 'HOUSEHOLD' ? [...MEMBER_NAV, MEMBER_HOUSEHOLD_NAV] : MEMBER_NAV) : isAdmin ? [...NAV, ...ADMIN_NAV] : NAV;
+  // a member's own sign-in sees only their own pages (a short flat list); the server denies the rest as well
+  const links = member ? (member.visibility === 'HOUSEHOLD' ? [...MEMBER_NAV, MEMBER_HOUSEHOLD_NAV] : MEMBER_NAV) : [];
+  // everyone else sees the nine sections; a section's pages appear as tabs at the top of the page
+  const sections = visibleSections(isAdmin);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -68,9 +73,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
-          <button className="md:hidden" aria-label="Toggle navigation" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-            ☰
-          </button>
+          {member && (
+            <button className="md:hidden" aria-label="Toggle navigation" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+              ☰
+            </button>
+          )}
           <Link href={member ? '/my' : '/dashboard'} className="flex items-center" aria-label="PointWise home">
             <Logo size="sm" />
           </Link>
@@ -120,39 +127,47 @@ export function AppShell({ children }: { children: ReactNode }) {
       </header>
       <div className="mx-auto flex max-w-6xl gap-6 px-4 py-6">
         <nav aria-label="Main" className={clsx('w-48 shrink-0 md:block', open ? 'fixed inset-x-0 top-14 z-20 block bg-white p-4 shadow-lg' : 'hidden')}>
-          <ul className="space-y-1">
-            {links.map((l) => {
-              const active = pathname === l.href || pathname.startsWith(l.href + '/');
-              return (
-                <li key={l.href}>
-                  <Link
-                    href={l.href}
-                    aria-current={active ? 'page' : undefined}
-                    className={clsx(
-                      'flex items-center gap-2 rounded-lg px-3 py-2 text-sm',
-                      active ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-slate-100',
-                    )}
-                  >
-                    <span aria-hidden>{l.icon}</span> {l.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
+          {member ? (
+            <ul className="space-y-1">
+              {links.map((l) => {
+                const active = pathname === l.href || pathname.startsWith(l.href + '/');
+                return (
+                  <li key={l.href}>
+                    <Link
+                      href={l.href}
+                      aria-current={active ? 'page' : undefined}
+                      className={clsx(
+                        'flex items-center gap-2 rounded-lg px-3 py-2 text-sm',
+                        active ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-slate-100',
+                      )}
+                    >
+                      <span aria-hidden>{l.icon}</span> {l.label}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <Suspense fallback={null}>
+              <SectionSidebar sections={sections} isAdmin={isAdmin} />
+            </Suspense>
+          )}
         </nav>
-        <main id="main" className="min-w-0 flex-1">
+        <main id="main" className={clsx('min-w-0 flex-1', !member && 'pb-20 md:pb-0')}>
+          {!member && (
+            <Suspense fallback={null}>
+              <SectionTabs isAdmin={isAdmin} />
+            </Suspense>
+          )}
           {children}
         </main>
       </div>
-      {!member && <button
-        type="button"
-        onClick={() => setSearchOpen(true)}
-        aria-label="Search or ask a question"
-        data-testid="search-fab"
-        className="fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-40 grid h-12 w-12 place-items-center rounded-full bg-brand-600 text-xl text-white shadow-lg hover:bg-brand-700 focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 md:hidden"
-      >
-        <span aria-hidden>🔍</span>
-      </button>}
+      {!member && (
+        <Suspense fallback={null}>
+          <BottomBar onSearch={() => setSearchOpen(true)} onMore={() => setMore((v) => !v)} moreOpen={more} isAdmin={isAdmin} />
+          {more && <MoreSheet sections={sections} onClose={() => setMore(false)} isAdmin={isAdmin} />}
+        </Suspense>
+      )}
       {!member && <CommandBar open={searchOpen} onClose={() => setSearchOpen(false)} isAdmin={isAdmin} seed={seed} />}
     </div>
   );

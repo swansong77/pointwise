@@ -5,14 +5,17 @@ import { BrandLogo } from '@/components/brand-logo';
 import Link from 'next/link';
 import { Badge, EmptyState, ErrorText, Panel, PageHeader, ProgressBar, Spinner } from '@/components/ui';
 import { CardSwatch, categoryEmoji, WalletCardArt } from '@/components/card-bits';
-import { useDashboard, useWallet } from '@/lib/queries';
+import { useDashboard, useNotifications, useWallet } from '@/lib/queries';
+import { ChiefCenter } from '@/components/chief-center';
 import { useEffect } from 'react';
 import { buildOfflineSheet, saveOfflineSheet } from '@/lib/offline';
 import { InstallCard } from '@/components/install-card';
 import { centsPerDollar, daysLeftLabel, money, shortDate } from '@/lib/format';
 
+/** Home: the Chief of Staff's briefing first (what to do today), then the at-a-glance cards, offers and deadlines. */
 export default function DashboardPage() {
   const { data, isLoading, error } = useDashboard();
+  const notes = useNotifications();
   const wallet = useWallet();
   // keep the "Which card to use" sheet on this device for times without a connection (cleared on sign-out)
   useEffect(() => {
@@ -26,8 +29,9 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Dashboard" subtitle="Your best cards, expiring offers and upcoming deadlines." action={<Badge tone={data.plan === 'PRO' ? 'brand' : 'slate'}>{data.plan} plan</Badge>} />
+      <PageHeader title="Today" subtitle="Your priorities, what is at risk, and the best card for every purchase." action={<Badge tone={data.plan === 'PRO' ? 'brand' : 'slate'}>{data.plan} plan</Badge>} />
       <InstallCard />
+      <ChiefCenter brief />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4" data-testid="stats">
         {[
@@ -148,6 +152,20 @@ export default function DashboardPage() {
             {data.fiveTwentyFour.underLimit ? <Badge tone="green">Under 5/24</Badge> : <Badge tone="red">At or over 5/24</Badge>}
           </p>
           {data.fiveTwentyFour.nextDropAt && <p className="mt-2 text-xs text-slate-500">Next drop: {shortDate(data.fiveTwentyFour.nextDropAt)}</p>}
+        </Panel>
+
+        <Panel title="Notifications" action={<Link href="/notifications" className="text-sm text-brand-700 hover:underline">All</Link>} data-testid="home-notifications">
+          {!notes.data || notes.data.length === 0 ? (
+            <p className="text-sm text-slate-500">You are all caught up.</p>
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {notes.data.slice(0, 4).map((n) => (
+                <li key={n.id} className="py-2 text-sm">
+                  {n.link ? <Link href={n.link} className={n.readAt ? 'text-slate-700 hover:underline' : 'font-medium text-slate-900 hover:underline'}>{n.title}</Link> : <span>{n.title}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
         </Panel>
       </div>
     </div>

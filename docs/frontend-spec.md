@@ -9,7 +9,7 @@ Source: `frontend/src`. App Router; all authenticated pages are client component
 | Root layout | `app/layout.tsx` | `Providers` (SessionProvider, QueryClientProvider) |
 | Auth route | `app/api/auth/[...nextauth]/route.ts` | NextAuth handlers |
 | Route guard | `middleware.ts` | Redirects to `/login` without a session; `/admin/*` requires `role=ADMIN` |
-| App shell | `components/app-shell.tsx` | Header (logo, unread badge, avatar, sign-out), sidebar nav (Admin link only for admins), skip link, mobile toggle |
+| App shell | `components/app-shell.tsx`, `components/section-nav.tsx`, `lib/nav.ts` | Header (logo, search, unread badge, avatar, sign-out), a sidebar of 9 sections, the current section's top tabs (and sub-links), a mobile bottom bar (Home, Search, Actions, Copilot, More), skip link. Admin pages appear as Settings tabs for admins only. See `docs/navigation-review.md` |
 | UI kit | `components/ui.tsx` | Button, Field, Input, Select, Panel, Badge, EmptyState, Spinner, ErrorText, ProgressBar, PageHeader |
 | Data hooks | `lib/queries.ts` | Query keys + `useApiMutation` (invalidates keys on success) |
 | API client | `lib/api.ts` | `apiFetch`, `ApiError`, `useApi()` (adds Bearer from session) |

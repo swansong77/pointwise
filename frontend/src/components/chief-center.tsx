@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { ExecItemCard } from '@/components/exec-item';
 import { Badge, Panel, Spinner } from '@/components/ui';
@@ -16,53 +17,15 @@ function Tile({ label, value, testId }: { label: string; value: string; testId: 
   );
 }
 
-/** Top ten actions, the Action Center by horizon, and what has been lost or can still be saved. */
-export function ChiefCenter() {
-  const o = useAuthedQuery<ChiefOverview>(['chief', 'overview'], '/chief/overview');
+/** The Action Center: every recommended action, grouped by when it should be done. */
+export function ActionCenterPanel({ center }: { center: ChiefOverview['center'] }) {
   const actions = useAuthedQuery<CenterList[]>(['chief', 'actions'], '/chief/actions');
   const [tab, setTab] = useState<CenterKey>('TODAY');
-  if (o.isLoading) return <Spinner label="Preparing your briefing" />;
-  const d = o.data;
-  if (!d) return null;
-  const s = d.summary;
   const list = actions.data?.find((h) => h.key === tab);
   return (
-    <div className="space-y-6" data-testid="chief-center">
-      <section aria-label="Today at a glance" className="rounded-xl border border-slate-200 bg-white p-4">
-        <h2 className="text-lg font-semibold text-slate-900" data-testid="chief-greeting">
-          {d.greeting} {s.highPriority ? `You have ${s.highPriority} high-priority action${s.highPriority === 1 ? '' : 's'}.` : 'Nothing urgent today.'}
-        </h2>
-        <p className="mt-1 text-xs text-slate-600">
-          {s.totalActions} items ranked from everything PointWise knows about your cards, offers, points and certificates. Confidence {d.confidence}%.
-        </p>
-        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Tile label="Value at risk" value={money(s.valueAtRiskCents)} testId="tile-risk" />
-          <Tile label="Points at risk" value={s.pointsAtRisk.toLocaleString('en-US')} testId="tile-points" />
-          <Tile label="Certificates expiring" value={String(s.certificatesExpiring)} testId="tile-certs" />
-          <Tile label="New high-value offers" value={String(s.newHighValueOffers)} testId="tile-offers" />
-        </div>
-      </section>
-
-      <Panel title="Top 10 actions" data-testid="chief-top">
-        {d.top.length === 0 ? (
-          <p className="text-sm text-slate-600">Nothing needs your attention. Check back tomorrow.</p>
-        ) : (
-          <ol className="space-y-2" data-testid="chief-top-list">
-            {d.top.map((i, n) => (
-              <ExecItemCard key={i.id} i={i} rank={n + 1} />
-            ))}
-          </ol>
-        )}
-        {d.hidden > 0 && (
-          <p className="mt-2 text-xs text-slate-600">
-            {d.hidden} item{d.hidden === 1 ? '' : 's'} you put aside {d.hidden === 1 ? 'is' : 'are'} hidden.
-          </p>
-        )}
-      </Panel>
-
-      <Panel title="Action Center" data-testid="chief-actions">
+    <Panel title="Action Center" data-testid="chief-actions">
         <div role="group" aria-label="When" className="flex flex-wrap gap-2">
-          {d.center.map((h) => (
+          {center.map((h) => (
             <button
               key={h.key}
               type="button"
@@ -90,9 +53,57 @@ export function ChiefCenter() {
             </p>
           )}
         </div>
+    </Panel>
+  );
+}
+
+/**
+ * Top ten actions, the Action Center by horizon, and what has been lost or can still be saved.
+ * `brief` is the home page's version: the greeting, the numbers and the top five, with a link to the full Action Center.
+ */
+export function ChiefCenter({ brief = false }: { brief?: boolean }) {
+  const o = useAuthedQuery<ChiefOverview>(['chief', 'overview'], '/chief/overview');
+  if (o.isLoading) return <Spinner label="Preparing your briefing" />;
+  const d = o.data;
+  if (!d) return null;
+  const s = d.summary;
+  return (
+    <div className="space-y-6" data-testid="chief-center">
+      <section aria-label="Today at a glance" className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="text-lg font-semibold text-slate-900" data-testid="chief-greeting">
+          {d.greeting} {s.highPriority ? `You have ${s.highPriority} high-priority action${s.highPriority === 1 ? '' : 's'}.` : 'Nothing urgent today.'}
+        </h2>
+        <p className="mt-1 text-xs text-slate-600">
+          {s.totalActions} items ranked from everything PointWise knows about your cards, offers, points and certificates. Confidence {d.confidence}%.
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Tile label="Value at risk" value={money(s.valueAtRiskCents)} testId="tile-risk" />
+          <Tile label="Points at risk" value={s.pointsAtRisk.toLocaleString('en-US')} testId="tile-points" />
+          <Tile label="Certificates expiring" value={String(s.certificatesExpiring)} testId="tile-certs" />
+          <Tile label="New high-value offers" value={String(s.newHighValueOffers)} testId="tile-offers" />
+        </div>
+      </section>
+
+      <Panel title={brief ? "Today's priorities" : 'Top 10 actions'} data-testid="chief-top" action={brief ? <Link href="/action-center" className="text-sm text-brand-700 hover:underline">Action Center</Link> : undefined}>
+        {d.top.length === 0 ? (
+          <p className="text-sm text-slate-600">Nothing needs your attention. Check back tomorrow.</p>
+        ) : (
+          <ol className="space-y-2" data-testid="chief-top-list">
+            {(brief ? d.top.slice(0, 5) : d.top).map((i, n) => (
+              <ExecItemCard key={i.id} i={i} rank={n + 1} />
+            ))}
+          </ol>
+        )}
+        {d.hidden > 0 && (
+          <p className="mt-2 text-xs text-slate-600">
+            {d.hidden} item{d.hidden === 1 ? '' : 's'} you put aside {d.hidden === 1 ? 'is' : 'are'} hidden.
+          </p>
+        )}
       </Panel>
 
-      <Panel title="Value recovery" data-testid="chief-recovery">
+      {!brief && <ActionCenterPanel center={d.center} />}
+
+      {!brief && <Panel title="Value recovery" data-testid="chief-recovery">
         <div id="recovery" />
         <p className="text-sm font-medium text-slate-900" data-testid="recovery-headline">
           {d.recovery.headline}
@@ -132,7 +143,7 @@ export function ChiefCenter() {
             )}
           </div>
         </div>
-      </Panel>
+      </Panel>}
     </div>
   );
 }
