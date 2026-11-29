@@ -139,3 +139,22 @@ describe('product history', () => {
     );
   });
 });
+
+describe('copy benefits from another account', () => {
+  it('offers the benefits of the person’s other account of the earlier card, and copies them on click', async () => {
+    stub((_u, m) =>
+      ok({
+        changes: [{ id: 'c1', from: { id: 'p', name: 'The Platinum Card' }, to: { id: 'g', name: 'Green' }, changedOn: '2026-03-05T00:00:00Z', recordedAs: 'EARLIER' }],
+        earlierBenefits: [],
+        copySources: [{ changeId: 'c1', walletCardId: 'w9', label: 'The Platinum Card ··90001', benefits: 11 }],
+        ...(m === 'POST' ? { copied: 11, rescan: { scanned: 9, benefitUpdates: [1] } } : {}),
+      }),
+    );
+    wrap(<ProductHistoryPanel walletCardId="wc1" currentName="Green" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy the 11 benefits of The Platinum Card ··90001' }));
+    expect(await screen.findByTestId('product-change-result')).toHaveTextContent('Copied 11 benefits.');
+    const post = calls.find((c) => c.method === 'POST')!;
+    expect(post.url).toContain('/product-history/c1/copy-benefits');
+    expect(JSON.parse(post.body!)).toEqual({ sourceWalletCardId: 'w9' });
+  });
+});

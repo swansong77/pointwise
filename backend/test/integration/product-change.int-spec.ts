@@ -165,3 +165,36 @@ it("a card the catalog has no benefits for: add its earlier benefit by hand, and
   expect(removed.body.earlierBenefits).toEqual([]);
   expect(await prisma.benefitUsage.count({ where: { creditTransactionId: hotel.id } })).toBe(0);
 });
+
+it("copies another account's benefits as the earlier card's, so credits from before the change match", async () => {
+  const t = await prisma.creditCard.findUniqueOrThrow({ where: { slug: "contoso-gold" } });
+  const mk = (name: string) => prisma.creditCard.create({ data: { slug: `pc-${name.replace(/\W+/g, "-").toLowerCase()}-${Date.now()}`, name, issuerId: t.issuerId, network: t.network, currencyId: t.currencyId, ownerId: userId } });
+  const gold = await mk("Contoso Charge Card"); // no catalog benefits
+  const light = await mk("Contoso Light Card");
+  const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId } });
+  const mkCard = (cardId: string, lastFour: string) => prisma.walletCard.create({ data: { walletId: wallet.id, cardId, lastFour, approvedAt: new Date(Date.now() - 900 * DAY) } });
+  const sibling = await mkCard(gold.id, "51111"); // an account that still has the earlier card
+  const converted = await mkCard(light.id, "52222");
+  await prisma.userBenefit.create({ data: { walletCardId: sibling.id, name: "Saks credit", period: "SEMIANNUAL", periodMonths: 6, amountPerPeriodCents: 5000 } });
+  const saks = await credit(converted.id, "CHARGE SAKS CREDIT", 5000, new Date(changedOn.getTime() - 20 * DAY));
+  const url = `${V}/wallet/cards/${converted.id}/product-history`;
+
+  const rec = await api(app).post(url).set(bearer(token)).send({ mode: "EARLIER", cardId: gold.id, changedOn: iso(changedOn) }).expect(200);
+  expect(rec.body.copySources).toEqual([{ changeId: rec.body.changes[0].id, walletCardId: sibling.id, label: "Contoso Charge Card ··51111", benefits: 1 }]);
+  const copy = (body: object, t = token) => api(app).post(`${url}/${rec.body.changes[0].id}/copy-benefits`).set(bearer(t)).send(body);
+
+  const done = await copy({ sourceWalletCardId: sibling.id }).expect(200);
+  expect(done.body.copied).toBe(1);
+  expect(done.body.earlierBenefits.map((b: { name: string }) => b.name)).toEqual([`Saks credit (Contoso Charge, until ${iso(changedOn)})`]);
+  expect((await prisma.benefitUsage.findFirstOrThrow({ where: { creditTransactionId: saks.id } })).status).toBe("CONFIRMED");
+  // the source account is untouched, and copying twice adds nothing
+  expect(await prisma.userBenefit.count({ where: { walletCardId: sibling.id } })).toBe(1);
+  expect((await copy({ sourceWalletCardId: sibling.id }).expect(200)).body.copied).toBe(0);
+
+  // only one of the person's own accounts of the earlier card
+  await copy({ sourceWalletCardId: converted.id }).expect(400);
+  await copy({ sourceWalletCardId: (await mkCard(light.id, "53333")).id }).expect(400);
+  await copy({ sourceWalletCardId: "not-a-uuid" }).expect(400);
+  const other = await register(app);
+  await copy({ sourceWalletCardId: sibling.id }, other.token).expect(404);
+});
