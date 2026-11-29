@@ -1394,12 +1394,10 @@ export const VERIFIED_LISTINGS: IssuerListing[] = [
         url: "https://cards.barclaycardus.com/banking/cards/jetblue-business-card/",
         rewards: [
           ["dining", 2, "2X points at restaurants"],
+          ["office-supplies", 2, "2X points at office supply stores"],
           ["everything-else", 1, "1X points on other purchases"],
         ],
-        features: [
-          "6X points on eligible JetBlue purchases",
-          "2X points at office supply stores",
-        ],
+        features: ["6X points on eligible JetBlue purchases"],
       },
       {
         slug: "barclays-wyndham-earner",
@@ -1473,6 +1471,7 @@ export const VERIFIED_LISTINGS: IssuerListing[] = [
         url: "https://cards.barclaycardus.com/banking/cards/wyndham-rewards-earner-business-card/",
         rewards: [
           ["gas", 5, "5 points per $1 on gas and EV charging"],
+          ["office-supplies", 5, "5 points per $1 at office supply stores"],
           ["everything-else", 1, "1 point per $1 on other purchases"],
         ],
       },
@@ -2271,12 +2270,12 @@ export const VERIFIED_LISTINGS: IssuerListing[] = [
           "3% gas/EV, 2% utilities and groceries (first $1,000 a month); 1% other",
         url: "https://www.truist.com/credit-cards/enjoy-cash-secured",
         rewards: [
+          ["gas", 3, "3% at gas and EV charging"],
           ["groceries", 2, "2% at grocery stores (combined $1,000 a month)"],
           ["everything-else", 1, "1% on other purchases"],
         ],
         features: [
           "Secured card",
-          "3% at gas and EV charging",
           "2% on utilities (combined $1,000 a month)",
         ],
       },
@@ -2289,10 +2288,11 @@ export const VERIFIED_LISTINGS: IssuerListing[] = [
           "3% gas; 2% restaurants and office supply (first $2,000 a month combined); 1% other",
         url: "https://www.truist.com/small-business/credit-cards/business-cash-rewards",
         rewards: [
+          ["gas", 3, "3% on gas (combined $2,000 a month)"],
           ["dining", 2, "2% at restaurants (combined $2,000 a month)"],
+          ["office-supplies", 2, "2% at office supply stores (combined $2,000 a month)"],
           ["everything-else", 1, "1% on other purchases"],
         ],
-        features: ["3% on gas (combined $2,000 a month)"],
       },
       {
         name: "Truist Business Premium Card",

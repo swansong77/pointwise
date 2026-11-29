@@ -75,6 +75,7 @@ const CATEGORY_MAP: Array<[RegExp, string]> = [
     /phone|internet|cable|telecom|utilities_(internet|telephone)/i,
     "phone-internet",
   ],
+  [/office suppl|stationery|office_supplies/i, "office-supplies"],
   [/online|e-?commerce|general_merchandise_online/i, "online-shopping"],
   [/travel/i, "travel"],
 ];

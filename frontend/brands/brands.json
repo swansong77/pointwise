@@ -827,6 +827,18 @@
   "aliases": []
  },
  {
+  "key": "staples",
+  "name": "Staples",
+  "kind": "MERCHANT",
+  "aliases": []
+ },
+ {
+  "key": "office-depot",
+  "name": "Office Depot",
+  "kind": "MERCHANT",
+  "aliases": ["OfficeMax"]
+ },
+ {
   "key": "sephora",
   "name": "Sephora",
   "kind": "MERCHANT",

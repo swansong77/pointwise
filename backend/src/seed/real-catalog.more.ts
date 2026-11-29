@@ -1569,9 +1569,10 @@ export const MORE_CARDS: RealCard[] = [
       ["gas", 3, "3% cash back at gas and EV charging stations"],
       ["phone-internet", 3, "3% cash back on cell phone service providers"],
       ["dining", 3, "3% cash back at restaurants"],
+      ["office-supplies", 3, "3% cash back at office supply stores"],
       ["everything-else", 1, "1% cash back on other purchases"],
     ],
-    features: ["3% cash back at office supply stores", "No annual fee"],
+    features: ["No annual fee"],
     popularity: 10,
   },
   // ── Barclays ──
