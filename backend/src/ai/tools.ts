@@ -679,9 +679,10 @@ export class ToolRegistry {
         inputSchema: obj({}),
         readOnly: true,
         handler: async (ctx) => {
-          const [v, accts] = await Promise.all([this.loyalty.valuation(ctx.userId, [], ctx.now), this.loyalty.accounts(ctx.userId, ctx.now)]);
+          const [v, all, household] = await Promise.all([this.loyalty.valuation(ctx.userId, [], ctx.now), this.loyalty.accounts(ctx.userId, ctx.now), this.loyalty.summary(ctx.userId, ctx.now)]);
+          const accts = all.filter((a) => a.active);
           const top = accts.slice(0, 12).map((a) => `• ${a.member}: ${a.programName} ${a.balance.toLocaleString('en-US')} ${a.unit} (${$(a.valueCents)})`);
-          return { summary: `Current ${$(v.currentCents)}, potential ${$(v.potentialCents)}, at risk ${$(v.atRiskCents)}, expired ${$(v.expiredCents)}, recovered ${$(v.recoveredCents)}.\n${top.join('\n')}`, data: { valuation: v, accounts: accts } };
+          return { summary: `Current ${$(v.currentCents)}, potential ${$(v.potentialCents)}, at risk ${$(v.atRiskCents)}, expired ${$(v.expiredCents)}, recovered ${$(v.recoveredCents)}.\n${top.join('\n')}`, data: { valuation: v, accounts: accts, household } };
         },
       },
       {
@@ -697,14 +698,31 @@ export class ToolRegistry {
       },
       {
         name: 'get_certificates',
-        description: 'Free night, companion and upgrade certificates with expiry, potential value and restrictions, expiring first.',
-        inputSchema: obj({ category: str('Certificate kind', { enum: ['FREE_NIGHT', 'COMPANION', 'UPGRADE'] }) }),
+        description: 'Free night, companion and upgrade certificates and travel credits with expiry, potential value and restrictions, the one to use first at the top.',
+        inputSchema: obj({ category: str('Certificate kind', { enum: ['FREE_NIGHT', 'COMPANION', 'UPGRADE', 'TRAVEL_CREDIT', 'OTHER'] }), withinDays: num('Only those expiring within this many days', { exclusiveMinimum: 0 }) }),
         readOnly: true,
         handler: async (ctx, input) => {
-          const cat = ['FREE_NIGHT', 'COMPANION', 'UPGRADE'].includes(String(input.category)) ? String(input.category) : undefined;
-          const ops = (await this.loyalty.certificateIntelligence(ctx.userId, [], ctx.now)).filter((o) => !cat || true);
-          const rows = await this.loyalty.certificates(ctx.userId, cat, ctx.now);
-          return { summary: ops.length ? ops.slice(0, 10).map((o) => `• ${o.message}`).join('\n') : 'No unused certificates.', data: { opportunities: ops, certificates: rows } };
+          const cat = ['FREE_NIGHT', 'COMPANION', 'UPGRADE', 'TRAVEL_CREDIT', 'OTHER'].includes(String(input.category)) ? String(input.category) : undefined;
+          const within = N(input.withinDays);
+          const rows = (await this.loyalty.certificates(ctx.userId, cat, ctx.now)).filter((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED') && (within == null || (c.view.daysLeft != null && c.view.daysLeft >= 0 && c.view.daysLeft <= within)));
+          const ids = new Set(rows.map((r) => r.id));
+          // the opportunities are already ordered by urgency and value: the first one is the one to use first
+          const ops = (await this.loyalty.certificateIntelligence(ctx.userId, [], ctx.now)).filter((o) => ids.has(o.certId));
+          const listed = within != null ? rows.map((c) => `• ${c.member}: ${c.name}${c.quantity > 1 ? ` ×${c.quantity}` : ''}, expires ${c.expiresAt?.toISOString().slice(0, 10) ?? '—'} (${c.view.daysLeft} days)`) : ops.map((o) => `• ${o.message}`);
+          const none = within != null ? `Nothing expires in the next ${within} days.` : 'No unused certificates.';
+          return { summary: listed.length ? listed.slice(0, 10).join('\n') : none, data: { opportunities: ops, certificates: rows } };
+        },
+      },
+      {
+        name: 'plan_redemption',
+        description: "Plan how to pay for a trip with what the household holds: free night certificates, hotel points, airline miles or a bank-point transfer, travel credits and cash back — expiring assets first. Prices are estimates.",
+        inputSchema: obj({ destination: str('Destination'), nights: num('Nights', { exclusiveMinimum: 0 }), travelers: num('Travellers', { exclusiveMinimum: 0 }), include: str('What to plan', { enum: ['BOTH', 'HOTEL', 'FLIGHT'] }) }, ['destination']),
+        readOnly: true,
+        handler: async (ctx, input) => {
+          const inc = ['BOTH', 'HOTEL', 'FLIGHT'].includes(String(input.include)) ? (String(input.include) as 'BOTH') : 'BOTH';
+          const p = await this.loyalty.redemptionPlan(ctx.userId, { destination: S(input.destination) ?? 'trip', nights: Math.min(30, Math.max(1, Math.round(N(input.nights) ?? 5))), travelers: Math.min(10, Math.max(1, Math.round(N(input.travelers) ?? 2))), include: inc }, ctx.now);
+          const lines = p.steps.map((s, i) => `${i + 1}. ${s.text}`);
+          return { summary: `${p.nights} night${p.nights === 1 ? '' : 's'} in ${p.destination} for ${p.travelers}: about ${$(p.totalValueCents)} covered by rewards.\n${lines.join('\n')}`, data: p };
         },
       },
       {

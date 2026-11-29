@@ -1,5 +1,5 @@
 // PointWise — PostgreSQL schema (Prisma)
-// Canonical location: project-analysis/database/schema.prisma
+// Canonical location: project-analysis/backend/prisma/schema.prisma (database/schema.prisma is a copy; npm run prisma:sync refreshes it)
 // Domain mapping to the analyzed app (see docs/storage.md):
 //   DBCard -> CreditCard, DBEarning/DBPointerCard -> Reward, DBPointer -> Category,
 //   PointerMerchantEntity -> Merchant, DBInventory -> WalletCard, DBOffer -> Offer,
@@ -230,6 +230,8 @@ enum CardholderRelationship {
   CHILD
   PARENT
   OTHER
+  /// a business partner who shares business cards or accounts
+  BUSINESS_PARTNER
 }
 
 /// A cardholder in the user's household (the "Cardholder" entity of the portfolio spec).
@@ -1722,6 +1724,10 @@ enum LoyaltyKind {
   RENTAL_CAR
   CASINO
   RETAIL
+  GAS
+  ENTERTAINMENT
+  /// merchant rewards (Starbucks, Target Circle, CVS ExtraCare...)
+  MERCHANT
 }
 
 /// Airline / hotel loyalty program (catalog, admin-curated).
@@ -2190,10 +2196,16 @@ enum CertificateCategory {
   FREE_NIGHT
   COMPANION
   UPGRADE
+  /// airline vouchers, future-flight credits, TravelBank cash
+  TRAVEL_CREDIT
+  /// club access awards and anything else that expires
+  OTHER
 }
 
 enum CertificateStatus {
   AVAILABLE
+  /// set aside for a booking
+  RESERVED
   USED
   EXPIRED
   CANCELLED
@@ -2234,6 +2246,8 @@ model LoyaltyAccount {
   accountNumberEnc        String?
   accountLast4            String?              @db.VarChar(8)
   memberSince             DateTime?
+  /// false for an account the member closed or stopped tracking (kept for history)
+  active                  Boolean              @default(true)
   balance                 Int                  @default(0)
   pendingBalance          Int                  @default(0)
   lifetimePoints          Int                  @default(0)
@@ -2314,6 +2328,8 @@ model LoyaltyCertificate {
   transferable        Boolean             @default(false)
   status              CertificateStatus   @default(AVAILABLE)
   potentialValueCents Int                 @default(0)
+  /// cash value for a travel credit (TravelBank, vouchers); null for certificates valued by potentialValueCents
+  valueCents          Int?
   usedAt              DateTime?
   usageNote           String?
   createdAt           DateTime            @default(now())
@@ -2343,6 +2359,10 @@ model EliteStatus {
   programName        String
   kind               StatusKind          @default(AIRLINE)
   level              String
+  /// when the status was earned (periodStart is when the qualification period began)
+  earnedAt           DateTime?
+  /// lifetime status never expires
+  lifetime           Boolean             @default(false)
   periodStart        DateTime?
   expiresAt          DateTime?
   /// what qualifies: nights, segments, PQP, points, spend
@@ -3099,6 +3119,14 @@ model UserCashbackAccount {
   userId    String
   profileId String
   siteId    String
+  /// balances the member reports or imports (no site is ever logged into)
+  balanceCents     Int           @default(0)
+  pendingCents     Int           @default(0)
+  /// all cash back ever earned on this site; increases feed the Value Created score
+  lifetimeCents    Int           @default(0)
+  expiresAt        DateTime?
+  balanceUpdatedAt DateTime?
+  balanceSource    LoyaltySource @default(MANUAL)
   createdAt DateTime     @default(now())
   user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   profile   Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)

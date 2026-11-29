@@ -26,7 +26,7 @@ export interface Program {
   id: string;
   code: string;
   name: string;
-  kind: 'AIRLINE' | 'HOTEL' | 'OTHER' | 'SHOPPING' | 'DINING' | 'CRUISE' | 'RENTAL_CAR' | 'CASINO' | 'RETAIL';
+  kind: 'AIRLINE' | 'HOTEL' | 'OTHER' | 'SHOPPING' | 'DINING' | 'CRUISE' | 'RENTAL_CAR' | 'CASINO' | 'RETAIL' | 'GAS' | 'ENTERTAINMENT' | 'MERCHANT';
   centsPerPoint: number;
   householdPooling: boolean;
 }

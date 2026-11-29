@@ -143,7 +143,7 @@ export class LifeEventsService {
         credits = { cents: items.reduce((s, b) => s + b.cents, 0), items: items.slice(0, 6) };
       }
       certificates = certRows
-        .filter((c) => c.view.effectiveStatus === 'AVAILABLE')
+        .filter((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED'))
         .slice(0, 6)
         .map((c) => ({ name: c.name, cents: c.potentialValueCents ?? 0, expiresOn: c.expiresAt ? iso(c.expiresAt) : '', usable: !c.expiresAt || c.expiresAt.getTime() >= start.getTime() }));
       if (certificates.some((c) => !c.usable)) risks.push('One or more certificates expire before the trip starts and are not counted.');

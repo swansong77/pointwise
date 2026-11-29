@@ -3,6 +3,7 @@
 import { titleCase } from '@/lib/title-case';
 import { Suspense, useState } from 'react';
 import { useTabParam } from '@/lib/use-tab-param';
+import { LoyaltySummaryView } from '@/components/loyalty-tracker';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { money, shortDate } from '@/lib/format';
 import { BrandLogo } from '@/components/brand-logo';
@@ -813,7 +814,12 @@ function LoyaltyTabs() {
           </button>
         ))}
       </div>
-      {tab === 'overview' && <Overview />}
+      {tab === 'overview' && (
+        <>
+          <LoyaltySummaryView />
+          <Overview />
+        </>
+      )}
       {tab === 'miles' && <Points only="miles" />}
       {tab === 'points' && <Points only="points" />}
       {tab === 'transfers' && <TransferBonuses />}

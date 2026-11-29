@@ -26,6 +26,7 @@ export class CreateAccountDto {
   @ApiPropertyOptional({ enum: LoyaltySource }) @IsOptional() @IsEnum(LoyaltySource) source?: LoyaltySource;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() transferable?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+  @ApiPropertyOptional({ description: 'false for an account no longer in use' }) @IsOptional() @IsBoolean() active?: boolean;
 }
 
 export class UpdateAccountDto {
@@ -40,6 +41,8 @@ export class UpdateAccountDto {
   @ApiPropertyOptional() @IsOptional() @IsDateString() lastActivityAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() transferable?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) notes?: string;
+  @ApiPropertyOptional({ description: 'your own value per point for this account; null uses the program value' }) @IsOptional() @IsNumber() @Min(0) @Max(100) customCentsPerPoint?: number | null;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() active?: boolean;
   @ApiPropertyOptional({ description: 'replace a higher-confidence stored value with this manual entry' }) @IsOptional() @IsBoolean() force?: boolean;
 }
 
@@ -69,6 +72,8 @@ export class CertificateDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) fareClasses?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() transferable?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) potentialValueCents?: number;
+  @ApiPropertyOptional({ description: 'cash value of a travel credit' }) @IsOptional() @IsInt() @Min(0) @Max(100_000_000) valueCents?: number;
+  @ApiPropertyOptional({ enum: ['AVAILABLE', 'RESERVED', 'USED', 'EXPIRED', 'CANCELLED'] }) @IsOptional() @IsIn(['AVAILABLE', 'RESERVED', 'USED', 'EXPIRED', 'CANCELLED']) status?: 'AVAILABLE' | 'RESERVED' | 'USED' | 'EXPIRED' | 'CANCELLED';
 }
 
 export class UpdateCertificateDto {
@@ -77,8 +82,9 @@ export class UpdateCertificateDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) potentialValueCents?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) restrictions?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(500) blackout?: string;
-  @ApiPropertyOptional({ enum: ['AVAILABLE', 'USED', 'EXPIRED', 'CANCELLED'] }) @IsOptional() @IsIn(['AVAILABLE', 'USED', 'EXPIRED', 'CANCELLED']) status?: 'AVAILABLE' | 'USED' | 'EXPIRED' | 'CANCELLED';
+  @ApiPropertyOptional({ enum: ['AVAILABLE', 'RESERVED', 'USED', 'EXPIRED', 'CANCELLED'] }) @IsOptional() @IsIn(['AVAILABLE', 'RESERVED', 'USED', 'EXPIRED', 'CANCELLED']) status?: 'AVAILABLE' | 'RESERVED' | 'USED' | 'EXPIRED' | 'CANCELLED';
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) usageNote?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) valueCents?: number;
 }
 
 export class CertificateQuery {
@@ -97,6 +103,15 @@ export class RedemptionCheckDto {
   @ApiProperty({ type: [StayDto] }) @IsArray() @ArrayMaxSize(20) @Type(() => StayDto) stays: StayDto[];
 }
 
+export class CashbackBalanceDto {
+  @ApiProperty() @IsUUID() profileId: string;
+  @ApiProperty({ description: 'cash-back site code, e.g. rakuten' }) @IsString() @MaxLength(60) siteCode: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) balanceCents?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) pendingCents?: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) lifetimeCents?: number;
+  @ApiPropertyOptional({ description: 'null clears it' }) @IsOptional() @IsDateString() expiresAt?: string | null;
+}
+
 export class StatusDto {
   @ApiProperty() @IsUUID() profileId: string;
   @ApiProperty() @IsString() @MinLength(2) @MaxLength(80) programName: string;
@@ -104,6 +119,8 @@ export class StatusDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() accountId?: string;
   @ApiProperty({ enum: StatusKind }) @IsEnum(StatusKind) kind: StatusKind;
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(60) level: string;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() earnedAt?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() lifetime?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsDateString() periodStart?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() expiresAt?: string;
   @ApiPropertyOptional({ description: 'nights, segments, PQP, points, spend' }) @IsOptional() @IsString() @MaxLength(40) metric?: string;
@@ -117,6 +134,7 @@ export class StatusDto {
 
 export class UpdateStatusDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) level?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() lifetime?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsDateString() expiresAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) progress?: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) required?: number;
@@ -157,6 +175,17 @@ export class BonusRecordDto {
   @ApiProperty() @IsDateString() startsAt: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() endsAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) source?: string;
+}
+
+export class RedemptionPlanDto {
+  @ApiProperty() @IsString() @MinLength(2) @MaxLength(120) destination: string;
+  @ApiPropertyOptional({ default: 5 }) @IsOptional() @IsInt() @Min(1) @Max(30) nights?: number;
+  @ApiPropertyOptional({ default: 2 }) @IsOptional() @IsInt() @Min(1) @Max(10) travelers?: number;
+  @ApiPropertyOptional({ description: 'cash price of a night, to value the points' }) @IsOptional() @IsInt() @Min(1000) @Max(10_000_000) cashRateCents?: number;
+  @ApiPropertyOptional({ enum: ['ECONOMY', 'PREMIUM_ECONOMY', 'BUSINESS', 'FIRST'] }) @IsOptional() @IsIn(['ECONOMY', 'PREMIUM_ECONOMY', 'BUSINESS', 'FIRST']) cabin?: 'ECONOMY' | 'PREMIUM_ECONOMY' | 'BUSINESS' | 'FIRST';
+  @ApiPropertyOptional({ enum: ['BOTH', 'HOTEL', 'FLIGHT'] }) @IsOptional() @IsIn(['BOTH', 'HOTEL', 'FLIGHT']) include?: 'BOTH' | 'HOTEL' | 'FLIGHT';
+  @ApiPropertyOptional() @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(60, { each: true }) hotelPrefs?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(60, { each: true }) airlinePrefs?: string[];
 }
 
 export class AwardTripDto {

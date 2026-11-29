@@ -260,6 +260,7 @@ export class ImportsService {
   async commit(userId: string, id: string, now = new Date()) {
     const job = await this.get(userId, id);
     if (job.status !== 'PREVIEW') throw new ConflictException(`Import is ${job.status.toLowerCase()}`);
+    if ((job.summary as { kind?: string }).kind === 'LOYALTY') throw new ConflictException('This is a loyalty import; commit it at /imports/loyalty/:id/commit');
     const cardRows = job.rows.filter((r) => r.kind === 'CARD' && (r.result === 'NEW' || r.result === 'UPDATE'));
     const benefitRows = job.rows.filter((r) => r.kind === 'BENEFIT' && r.result === 'NEW');
     const summary = job.summary as { owners?: string[] };

@@ -92,11 +92,13 @@ test.describe('Chief of Staff', () => {
   test('PW-COS-04 Quiet Mode holds routine notifications; the executive briefing reports them and greets you', async ({ page, request }) => {
     const u = await household(request, 3);
     const auth = { Authorization: `Bearer ${u.token}` };
-    expect((await request.put(`${API}/api/v1/copilot/settings`, { headers: auth, data: { aiModeEnabled: true, chiefOfStaff: true } })).ok()).toBe(true);
     expect((await request.put(`${API}/api/v1/notifications/preferences`, { headers: auth, data: { quietMode: true } })).ok()).toBe(true);
     const admin = await apiLogin(request, ADMIN.email, ADMIN.password);
     const run = async (name: string) => expect((await request.post(`${API}/api/v1/admin/jobs/${name}/run`, { headers: { Authorization: `Bearer ${admin}` }, timeout: 120_000 })).ok()).toBe(true);
     await run('scan-expiring-offers'); // an OFFER_EXPIRING notification: normal, so held
+    // AI mode goes on only now: a copilot-daily run from another spec (they run in parallel) would otherwise write today's
+    // briefing for this member before the notice was held, and a day's briefing is written once
+    expect((await request.put(`${API}/api/v1/copilot/settings`, { headers: auth, data: { aiModeEnabled: true, chiefOfStaff: true } })).ok()).toBe(true);
     const count = async () => (await (await request.get(`${API}/api/v1/notifications/unread-count`, { headers: auth })).json()).count as number;
     // the routine offer notice is held, not unread. (Other specs run global scheduled jobs in parallel that can give this user an unrelated
     // urgent notice, so this checks the kind rather than the total.)

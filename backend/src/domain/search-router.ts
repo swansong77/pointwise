@@ -52,6 +52,9 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const day = (x: unknown): string | null => (typeof x === 'string' && ISO_DAY.test(x) ? x : null);
 
+/** "family" means four unless the question names the people; otherwise two. */
+export const travelersFor = (n: string, named: number) => (named > 1 ? named : /\b(family|kids|children)\b/.test(n) ? 4 : /\b(solo|alone|just me|myself)\b/.test(n) ? 1 : 2);
+
 export function slotsFrom(u: Understanding): Slots {
   const e = u.entities;
   return {
@@ -186,6 +189,13 @@ export function routeFor(u: Understanding): Route {
       break;
     }
     case 'TRAVEL': {
+      // "family trip to Hawaii", "use our points for Maui": a plan built from what the household holds
+      if (e.destination && e.amountCents == null && /\b(family|our|we|points|miles|rewards|certificates?|free nights?|trip|vacation|holiday)\b/.test(u.normalized) && !/\b(flight|flights|fly|airfare)\b/.test(u.normalized)) {
+        title = `Trip to ${e.destination}`;
+        steps.push({ tool: 'plan_redemption', label: 'Redemption plan', input: { destination: e.destination, ...(e.nights ? { nights: e.nights } : {}), travelers: travelersFor(u.normalized, e.members.length) } });
+        followUps.push('Which certificates should be used first?');
+        break;
+      }
       const head = [brand, e.destination, e.nights ? `${e.nights} night${e.nights === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
       title = head ? `Trip: ${head}` : 'Trip';
       const hasDates = !!e.window && e.window.from.getTime() > 0;
@@ -253,7 +263,9 @@ export function routeFor(u: Understanding): Route {
     }
     case 'CERTIFICATE_REVIEW': {
       title = e.certificateKind === 'FREE_NIGHT' ? 'Free night certificates' : 'Certificates';
-      steps.push({ tool: 'get_certificates', label: title, input: e.certificateKind ? { category: e.certificateKind } : {} });
+      if (e.certificateKind === 'TRAVEL_CREDIT') title = 'Travel credits';
+      if (e.window) title = `${title} expiring in the ${e.window.label}`;
+      steps.push({ tool: 'get_certificates', label: title, input: { ...(e.certificateKind ? { category: e.certificateKind } : {}), ...(e.window ? { withinDays: Math.max(1, e.window.days) } : {}) } });
       break;
     }
     case 'STATUS_REVIEW': {
@@ -293,6 +305,11 @@ export function routeFor(u: Understanding): Route {
     }
     case 'REDEMPTION': {
       title = 'Redemption options';
+      if (e.destination) {
+        title = `Pay for ${e.destination} with rewards`;
+        steps.push({ tool: 'plan_redemption', label: 'Redemption plan', input: { destination: e.destination, ...(e.nights ? { nights: e.nights } : {}), travelers: travelersFor(u.normalized, e.members.length) } });
+        break;
+      }
       steps.push({ tool: 'get_loyalty_summary', label: 'Your points and miles', input: {} });
       steps.push({ tool: 'get_transfer_bonuses', label: 'Transfer bonuses', input: {} });
       steps.push({ tool: 'get_certificates', label: 'Certificates', input: {} });

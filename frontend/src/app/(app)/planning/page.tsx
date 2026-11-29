@@ -1,6 +1,7 @@
 'use client';
 
 import { SectionHub } from '@/components/section-hub';
+import { RedemptionPlanner } from '@/components/loyalty-tracker';
 import { money, shortDate } from '@/lib/format';
 import type { PlannedPurchase } from '@/lib/offer-intel';
 import { useAuthedQuery } from '@/lib/queries';
@@ -31,6 +32,8 @@ export default function PlanningHubPage() {
           </ul>
         ) : undefined
       }
-    />
+    >
+      <RedemptionPlanner />
+    </SectionHub>
   );
 }
