@@ -87,6 +87,49 @@ describe('product history', () => {
     expect(await screen.findByTestId('product-change-result')).toHaveTextContent('2 matches that no longer fit the product dates were released first');
   });
 
+  it('adds an earlier benefit by hand when the catalog has none, and removes one only after confirmation', async () => {
+    const CHANGE = {
+      id: 'c1',
+      from: { id: 'sp', name: 'Chase Sapphire Preferred Card' },
+      to: { id: 'fr', name: 'Chase Freedom' },
+      changedOn: '2026-03-01T00:00:00Z',
+      recordedAs: 'EARLIER' as const,
+    };
+    let benefits: unknown[] = [];
+    stub((u, m) => {
+      if (u.endsWith('/product-history/c1/benefits') && m === 'POST') {
+        benefits = [{ id: 'b1', name: 'Annual hotel credit (Chase Sapphire Preferred, until 2026-03-01)', activeFrom: null, activeUntil: '2026-03-01T00:00:00Z', usedCents: 5000 }];
+        return ok({ changes: [CHANGE], earlierBenefits: benefits, rescan: { scanned: 44, benefitUpdates: [1] } });
+      }
+      if (m === 'DELETE') return ok({ changes: [CHANGE], earlierBenefits: [], rescan: { scanned: 44, benefitUpdates: [] } });
+      return ok({ changes: [CHANGE], earlierBenefits: benefits });
+    });
+    wrap(<ProductHistoryPanel walletCardId="wc1" currentName="Chase Freedom" />);
+    fireEvent.click(await screen.findByTestId('earlier-benefit-open'));
+    const add = screen.getByRole('button', { name: 'Add and match credits' });
+    expect(add).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Benefit name'), { target: { value: 'Annual hotel credit' } });
+    fireEvent.change(screen.getByLabelText('Amount each time ($)'), { target: { value: '$50' } });
+    fireEvent.click(add);
+    expect(await screen.findByTestId('product-change-result')).toHaveTextContent('1 credit matched');
+    expect(JSON.parse(calls.find((c) => c.method === 'POST')!.body!)).toEqual({ name: 'Annual hotel credit', amountCents: 5000, period: 'ANNUAL' });
+    expect(await screen.findByTestId('earlier-benefits')).toHaveTextContent('$50 matched');
+
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole('button', { name: /Remove earlier benefit Annual hotel credit/ }));
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole('button', { name: /Remove earlier benefit Annual hotel credit/ }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/product-history/benefits/b1'))).toBe(true));
+  });
+
+  it('says to add benefits by hand when the catalog has none for the earlier card', () => {
+    expect(changeResult({ changes: [], earlierBenefits: [], catalogBenefits: 0, rescan: { scanned: 5, benefitUpdates: [] } })).toContain(
+      'no benefits on file for the earlier card',
+    );
+    expect(changeResult({ changes: [], earlierBenefits: [], catalogBenefits: 3, rescan: { scanned: 5, benefitUpdates: [] } })).not.toContain('no benefits on file');
+  });
+
   it('words the result for one match and for none', () => {
     expect(changeResult({ changes: [], earlierBenefits: [], rescan: { scanned: 1, benefitUpdates: [1] } })).toBe(
       'Checked 1 transactions from the last 400 days: 1 credit matched.',

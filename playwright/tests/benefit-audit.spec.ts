@@ -88,6 +88,36 @@ test.describe('Benefit audit & reconciliation', () => {
     await expect(page.getByTestId('product-history')).toContainText('record it here');
   });
 
+  test('PW-BA-06 an earlier card the catalog has no benefits for: add its benefit by hand, see it, remove it', async ({ page, request }) => {
+    const u = await apiRegister(request);
+    const card = await apiAddCard(request, u.token, 'contoso-gold', '2024-01-10', '1006');
+    await uiLogin(page, u.email);
+    await page.goto(`/wallet/${card.id}`);
+    const panel = page.getByTestId('product-history');
+    await panel.getByTestId('product-change-open').click();
+    await panel.getByLabel('The earlier card').fill('ShopNow');
+    const choose = panel.getByLabel('Choose one');
+    await expect(choose.locator('option')).toHaveCount(2);
+    await choose.selectOption({ index: 1 });
+    await panel.getByLabel('Changed on').fill('2025-06-01');
+    await panel.getByRole('button', { name: 'Save and match credits again' }).click();
+    await expect(panel.getByTestId('product-change-result')).toContainText('no benefits on file for the earlier card');
+
+    await panel.getByTestId('earlier-benefit-open').click();
+    await panel.getByLabel('Benefit name').fill('Annual hotel credit');
+    await panel.getByLabel('Amount each time ($)').fill('50');
+    await panel.getByRole('button', { name: 'Add and match credits' }).click();
+    await expect(panel.getByTestId('earlier-benefits')).toContainText('Annual hotel credit');
+    await expect(panel.getByTestId('earlier-benefits')).toContainText('until 2025-06-01');
+    await page.goto('/benefits');
+    await expect(page.getByText('Annual hotel credit')).toHaveCount(0);
+
+    await page.goto(`/wallet/${card.id}`);
+    page.once('dialog', (d) => void d.accept());
+    await page.getByRole('button', { name: /Remove earlier benefit Annual hotel credit/ }).click();
+    await expect(page.getByTestId('earlier-benefits')).toHaveCount(0);
+  });
+
   test('PW-BA-02 reconciliation lists expected, missing and suggested actions per account', async ({ page, request }) => {
     const u = await apiRegister(request);
     await apiAddCard(request, u.token, 'contoso-gold', new Date(now.getTime() - 400 * 86_400_000).toISOString(), '2001');
