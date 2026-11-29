@@ -291,6 +291,8 @@ export class BenefitsService {
   async rows(userId: string, where: Prisma.UserBenefitWhereInput = {}) {
     return this.prisma.userBenefit.findMany({
       where: {
+        // an earlier product's benefits (after a product change) are history: not listed unless asked for
+        activeUntil: null,
         ...where,
         walletCard: {
           wallet: { userId },

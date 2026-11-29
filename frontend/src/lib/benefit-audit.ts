@@ -66,7 +66,7 @@ export interface AuditItem extends BenefitRecord {
 }
 export interface AuditResponse {
   items: AuditItem[];
-  missedTransactions: Array<{ id: string; walletCardId: string; description: string | null; occurredAt: string; amountCents: number }>;
+  missedTransactions: Array<{ id: string; walletCardId: string; description: string | null; occurredAt: string; amountCents: number; card?: string }>;
   summary: { benefits: number; detected: number; matched: number; overrides: number; needsReview: number; missedTransactions: number };
 }
 

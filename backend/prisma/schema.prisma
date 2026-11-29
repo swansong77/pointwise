@@ -318,6 +318,8 @@ model CreditCard {
   rewards          Reward[]
   features         CardFeature[]
   walletCards      WalletCard[]
+  productChangesFrom ProductChange[] @relation("ProductChangeFrom")
+  productChangesTo ProductChange[] @relation("ProductChangeTo")
   offers           Offer[]
   benefits         Benefit[]
   dataSources      CardDataSource[]
@@ -464,6 +466,7 @@ enum CardSource {
 
 model WalletCard {
   id                     String            @id @default(uuid())
+  productChanges         ProductChange[]
   walletId               String
   cardId                 String
   profileId              String?
@@ -1027,9 +1030,30 @@ model UserBenefit {
   /// ONE_TIME: the single usable window
   windowStart          DateTime?
   windowEnd            DateTime?
+  /// product changes: this benefit belongs to the product the account had from activeFrom until activeUntil (null = open). A benefit
+  /// of an earlier product is kept (enabled = false) so credits posted while the account had that product still match it.
+  activeFrom           DateTime?
+  activeUntil          DateTime?
   detections           BenefitDetection[]
 
   @@unique([walletCardId, name])
+  @@index([walletCardId])
+}
+
+/// A card account moved from one product to another (an upgrade or a downgrade, same account and number), e.g. Platinum → Green.
+model ProductChange {
+  id           String     @id @default(uuid())
+  walletCardId String
+  fromCardId   String
+  toCardId     String
+  changedOn    DateTime
+  /// CHANGE: the account's product was switched here; EARLIER: the person recorded a product the account had before
+  recordedAs   String     @default("CHANGE")
+  createdAt    DateTime   @default(now())
+  walletCard   WalletCard @relation(fields: [walletCardId], references: [id], onDelete: Cascade)
+  fromCard     CreditCard @relation("ProductChangeFrom", fields: [fromCardId], references: [id])
+  toCard       CreditCard @relation("ProductChangeTo", fields: [toCardId], references: [id])
+
   @@index([walletCardId])
 }
 

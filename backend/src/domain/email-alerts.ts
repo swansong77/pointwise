@@ -169,7 +169,18 @@ const CLEAN = (s: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/**
+ * "A credit from one of your merchants" names no merchant: the issuer is passing on a merchant's refund. Saying so keeps it apart from
+ * the issuer's own statement credits (benefits), and keeps a word like "one" from being taken as the merchant.
+ */
+export const UNNAMED_MERCHANT_RE = /\b(?:credit|refund|return)\w*\b(?:[^.\n]|\.\d){0,60}?\b(?:from|by) (?:one of )?(?:your|a) merchants?\b/i;
+export const MERCHANT_REFUND = "Merchant refund";
+
+/** Words a pattern can catch that are not a merchant ("one" of "one of your merchants"). */
+const NOT_A_MERCHANT = /^(?:one|a|an|the|your|this|that|it|us|you|them|one of .*|a merchant|your merchant)$/i;
+
 function merchantOf(t: string): string | null {
+  if (UNNAMED_MERCHANT_RE.test(t)) return MERCHANT_REFUND;
   const patterns = [
     /\b(?:merchant|description|where|merchant name|payee)\s*:\s*([^\n]{2,80}?)(?=\s{2,}|\s+(?:amount|date|card|account|time)\b|\n|$)/i,
     /transaction (?:with|at) ([^\n]{2,80}?)(?=\s+on\s|\s+for\s|\s+has\s|\s+was\s|\.(?:\s|$)|,|\n|$)/i,
@@ -182,7 +193,7 @@ function merchantOf(t: string): string | null {
     const m = re.exec(t);
     if (m) {
       const v = CLEAN(m[1]).replace(/^(the merchant |merchant )/i, "");
-      if (v && !/^\$|^card\b|^your\b/i.test(v)) return v.slice(0, 120);
+      if (v && !/^\$|^card\b|^your\b/i.test(v) && !NOT_A_MERCHANT.test(v)) return v.slice(0, 120);
     }
   }
   return null;
@@ -225,7 +236,7 @@ export function parseAlert(
         )
       : null);
   const credit =
-    /\b(statement credit|credit (?:of|for|has been|was) |refund|return(?:ed)?|reversal|credited)\b/i.test(
+    /\b(?:statement credit|credit (?:of|for|has been|was)(?=\s)|refund|return(?:ed)?|reversal|credited)\b/i.test(
       t,
     );
   return {

@@ -52,6 +52,42 @@ test.describe('Benefit audit & reconciliation', () => {
     await expect(page.getByTestId('audit-summary')).toContainText('Manual Overrides');
   });
 
+  test('PW-BA-04 Re-check matches runs matching again over 400 days and says what it found', async ({ page, request }) => {
+    const u = await apiRegister(request);
+    await apiAddCard(request, u.token, 'contoso-gold', undefined, '1004');
+    await uiLogin(page, u.email);
+    await page.goto('/benefits/audit');
+    await page.getByTestId('recheck-matches').click();
+    await expect(page.getByTestId('recheck-result')).toContainText('from the last 400 days');
+  });
+
+  test('PW-BA-05 a converted account records its earlier product, keeps those benefits out of current lists, and can undo it', async ({ page, request }) => {
+    const u = await apiRegister(request);
+    const card = await apiAddCard(request, u.token, 'contoso-gold', '2024-01-10', '1005');
+    await uiLogin(page, u.email);
+    await page.goto(`/wallet/${card.id}`);
+    const panel = page.getByTestId('product-history');
+    await expect(panel).toContainText('record it here');
+    await panel.getByTestId('product-change-open').click();
+    await panel.getByLabel('The earlier card').fill('Voyager Reserve');
+    const choose = panel.getByLabel('Choose one');
+    await expect(choose.locator('option')).toHaveCount(2);
+    await choose.selectOption({ index: 1 });
+    await panel.getByLabel('Changed on').fill('2025-06-01');
+    await panel.getByRole('button', { name: 'Save and match credits again' }).click();
+    await expect(panel.getByTestId('product-change-result')).toContainText('from the last 400 days');
+    await expect(panel.getByTestId('product-changes')).toContainText('until');
+    // earlier-product benefits are listed here, not among the card's current benefits
+    await expect(panel.getByTestId('earlier-benefits')).toContainText('until 2025-06-01');
+    await page.goto('/benefits');
+    await expect(page.getByText('until 2025-06-01')).toHaveCount(0);
+
+    await page.goto(`/wallet/${card.id}`);
+    page.once('dialog', (d) => void d.accept());
+    await page.getByTestId('product-change-undo').click();
+    await expect(page.getByTestId('product-history')).toContainText('record it here');
+  });
+
   test('PW-BA-02 reconciliation lists expected, missing and suggested actions per account', async ({ page, request }) => {
     const u = await apiRegister(request);
     await apiAddCard(request, u.token, 'contoso-gold', new Date(now.getTime() - 400 * 86_400_000).toISOString(), '2001');

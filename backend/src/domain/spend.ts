@@ -375,6 +375,21 @@ const NAME_STOP = new Set([
   "card",
   "membership",
   "subscription",
+  // words in benefit names that say nothing about the merchant or the credit line
+  "only",
+  "select",
+  "promos",
+  "promo",
+  "complimentary",
+  "tax",
+  "plus",
+  "extra",
+  "each",
+  "two",
+  "any",
+  "time",
+  "via",
+  "your",
 ]);
 
 const hasWord = (text: string, word: string) =>

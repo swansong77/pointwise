@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { use, useState } from 'react';
 import { CardArt } from '@/components/card-bits';
+import { ProductHistoryPanel } from '@/components/product-history';
 import { StatTiles, Tabs } from '@/components/charts';
 import { Badge, EmptyState, ErrorText, PageHeader, Panel, Spinner } from '@/components/ui';
 import { daysLeftLabel, money, shortDate } from '@/lib/format';
@@ -89,6 +90,7 @@ export default function CardDetailPage({ params }: { params: Promise<{ id: strin
 
       {tab === 'overview' && (
         <div className="grid gap-6 lg:grid-cols-2">
+          <ProductHistoryPanel walletCardId={id} currentName={card.name} />
           <Panel title="Earning rates">
             {d.rewards.length === 0 ? (
               <p className="text-sm text-slate-500">No earning rates are recorded for this card.</p>

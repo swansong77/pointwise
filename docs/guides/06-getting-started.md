@@ -74,6 +74,10 @@ If you already have a benefits tracking spreadsheet, you can upload that directl
 
 **Wallet**, **Add a card**, pick the card from the catalog, set the opening date, the annual-fee date and whose it is. Good for a card you open later. The free plan holds 5 cards; Pro (free on your own server) is unlimited.
 
+**A card that was converted to another card** (for example a Platinum Card turned into a Green Card, same account and number): open the card in **Wallet**, **Product history**, **Record a product change**, choose *This account was another card before*, pick the earlier card and the day it was converted. PointWise keeps the earlier card's benefits for the dates the account had it, so credits that posted before the change (such as a Walmart+ credit) match them, and then matches your recent statements again. Those earlier benefits are not shown in today's lists or totals. A wrong date can be undone with **Undo latest change**.
+
+**Credits that matched no benefit** (Benefit audit) can be checked again at any time with **Re-check matches**; it looks back 400 days.
+
 ### C. Get the open dates from credit reports
 
 Open dates drive the 5/24 count and the annual-fee reminders. You can get all three bureaus' reports free from **annualcreditreport.com**.
