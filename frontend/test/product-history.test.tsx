@@ -158,3 +158,23 @@ describe('copy benefits from another account', () => {
     expect(JSON.parse(post.body!)).toEqual({ sourceWalletCardId: 'w9' });
   });
 });
+
+describe('a benefit the card used to have', () => {
+  it('adds one with the day it ended, on an account with no product change', async () => {
+    stub((_u, m) => ok(m === 'POST' ? { changes: [], earlierBenefits: [], rescan: { scanned: 7, benefitUpdates: [1] } } : { changes: [], earlierBenefits: [] }));
+    wrap(<ProductHistoryPanel walletCardId="wc1" currentName="The Platinum Card" />);
+    // no earlier-benefit button without a product change; the ended-benefit one is always there
+    expect(screen.queryByTestId('earlier-benefit-open')).toBeNull();
+    fireEvent.click(await screen.findByTestId('ended-benefit-open'));
+    fireEvent.change(screen.getByLabelText('Benefit name'), { target: { value: 'Saks credit' } });
+    fireEvent.change(screen.getByLabelText('Amount each time ($)'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('How often'), { target: { value: 'SEMIANNUAL' } });
+    expect(screen.getByRole('button', { name: 'Add and match credits' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Last day it had this benefit'), { target: { value: '2026-06-30' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add and match credits' }));
+    expect(await screen.findByTestId('product-change-result')).toHaveTextContent('1 credit matched');
+    const post = calls.find((c) => c.method === 'POST')!;
+    expect(post.url).toContain('/product-history/ended-benefits');
+    expect(JSON.parse(post.body!)).toEqual({ name: 'Saks credit', amountCents: 5000, period: 'SEMIANNUAL', endedOn: '2026-06-30' });
+  });
+});

@@ -234,4 +234,18 @@ describe("credits that name no merchant", () => {
     expect(ok("Credit posted", "A credit of $15.00 from UBER ONE was posted to your account ending in 1234.").merchant).toBe("UBER ONE");
     expect(ok("Purchase", "You made a $9.50 transaction with STARBUCKS on November 2, 2026. Questions? Contact the merchant. Account ending in 1234").merchant).toBe("STARBUCKS");
   });
+
+  it("does not take a sentence from card terms for a merchant or a transaction", () => {
+    const terms = parseAlert(
+      "Earn more with your card",
+      "Earn bonus points on eligible purchase at warehouse clubs that do not code gas station purchases under a gas station code, on up to $5,000 each year. Account ending in (...1234)",
+      SENT,
+    );
+    expect(terms.kind).toBe("IGNORED");
+    // a real alert is still read
+    expect(ok("Your $12.00 transaction with CORNER CAFE", "You made a $12.00 transaction with CORNER CAFE on November 2, 2026. Account ending in (...1234)").merchant).toBe("CORNER CAFE");
+    // prose is refused as a merchant even with no limit wording
+    const prose = parseAlert("Credit", "A statement credit for purchase at stores that do not accept this card was posted: $5.00. Account ending in (...1234)", SENT);
+    expect(prose.kind === "ALERT" ? prose.alert.merchant : "ignored").not.toMatch(/that do not/);
+  });
 });

@@ -123,15 +123,21 @@ export function ProductHistoryPanel({
   const [bAmount, setBAmount] = useState("");
   const [bPeriod, setBPeriod] = useState("ANNUAL");
   const [bChange, setBChange] = useState("");
+  // a benefit the account used to have, with the day it ended (no product change)
+  const [ended, setEnded] = useState(false);
+  const [bEnded, setBEnded] = useState("");
   const changeId = bChange || history.data?.changes.at(-1)?.id || "";
   const addBenefit = useApiMutation<void, Result>(
     () => ({
-      path: `/wallet/cards/${walletCardId}/product-history/${changeId}/benefits`,
+      path: ended
+        ? `/wallet/cards/${walletCardId}/product-history/ended-benefits`
+        : `/wallet/cards/${walletCardId}/product-history/${changeId}/benefits`,
       method: "POST",
       body: {
         name: bName,
         amountCents: dollarsToCents(bAmount) ?? 0,
         period: bPeriod,
+        ...(ended ? { endedOn: bEnded } : {}),
       },
     }),
     refresh,
@@ -163,6 +169,7 @@ export function ProductHistoryPanel({
         setAdding(false);
         setBName("");
         setBAmount("");
+        setBEnded("");
       },
     });
   }
@@ -290,98 +297,130 @@ export function ProductHistoryPanel({
             </div>
           )}
           <ErrorText error={copyBenefits.error} />
-          {!!data?.changes.length &&
-            (adding ? (
-              <form
-                onSubmit={submitBenefit}
-                className="space-y-3 rounded-lg border border-slate-200 p-3"
-                data-testid="earlier-benefit-form"
-              >
-                <p className="text-xs text-slate-500">
-                  A benefit the account had under its earlier card, for example
-                  a hotel credit. It is kept out of today&apos;s lists and
-                  totals.
-                </p>
-                {data.changes.length > 1 && (
-                  <Field label="Under which earlier card" htmlFor="eb-change">
-                    <Select
-                      id="eb-change"
-                      value={changeId}
-                      onChange={(e) => setBChange(e.target.value)}
-                    >
-                      {data.changes.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.from.name} until {shortDate(c.changedOn)}
-                        </option>
-                      ))}
-                    </Select>
-                  </Field>
-                )}
-                <Field label="Benefit name" htmlFor="eb-name">
+          {adding ? (
+            <form
+              onSubmit={submitBenefit}
+              className="space-y-3 rounded-lg border border-slate-200 p-3"
+              data-testid="earlier-benefit-form"
+            >
+              <p className="text-xs text-slate-500">
+                A benefit the account had under its earlier card, for example a
+                hotel credit. It is kept out of today&apos;s lists and totals.
+              </p>
+              {ended && (
+                <Field
+                  label="Last day it had this benefit"
+                  htmlFor="eb-ended"
+                  hint="Credits that posted up to then, and for 45 days after, are matched to it."
+                >
                   <Input
-                    id="eb-name"
-                    placeholder="For example: Annual hotel credit"
+                    id="eb-ended"
+                    type="date"
                     required
-                    minLength={2}
-                    maxLength={80}
-                    value={bName}
-                    onChange={(e) => setBName(e.target.value)}
+                    value={bEnded}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={(e) => setBEnded(e.target.value)}
                   />
                 </Field>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <Field label="Amount each time ($)" htmlFor="eb-amount">
-                    <Input
-                      id="eb-amount"
-                      inputMode="decimal"
-                      required
-                      placeholder="50"
-                      value={bAmount}
-                      onChange={(e) => setBAmount(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="How often" htmlFor="eb-period">
-                    <Select
-                      id="eb-period"
-                      value={bPeriod}
-                      onChange={(e) => setBPeriod(e.target.value)}
-                    >
-                      <option value="MONTHLY">Every month</option>
-                      <option value="QUARTERLY">Every quarter</option>
-                      <option value="SEMIANNUAL">Twice a year</option>
-                      <option value="ANNUAL">Once a year</option>
-                    </Select>
-                  </Field>
-                </div>
-                <div className="flex gap-2">
-                  <Button
-                    type="submit"
-                    loading={addBenefit.isPending}
-                    disabled={
-                      bName.trim().length < 2 ||
-                      !((dollarsToCents(bAmount) ?? 0) > 0)
-                    }
+              )}
+              {!ended && (data?.changes.length ?? 0) > 1 && (
+                <Field label="Under which earlier card" htmlFor="eb-change">
+                  <Select
+                    id="eb-change"
+                    value={changeId}
+                    onChange={(e) => setBChange(e.target.value)}
                   >
-                    Add and match credits
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    onClick={() => setAdding(false)}
+                    {data?.changes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.from.name} until {shortDate(c.changedOn)}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+              <Field label="Benefit name" htmlFor="eb-name">
+                <Input
+                  id="eb-name"
+                  placeholder="For example: Annual hotel credit"
+                  required
+                  minLength={2}
+                  maxLength={80}
+                  value={bName}
+                  onChange={(e) => setBName(e.target.value)}
+                />
+              </Field>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Amount each time ($)" htmlFor="eb-amount">
+                  <Input
+                    id="eb-amount"
+                    inputMode="decimal"
+                    required
+                    placeholder="50"
+                    value={bAmount}
+                    onChange={(e) => setBAmount(e.target.value)}
+                  />
+                </Field>
+                <Field label="How often" htmlFor="eb-period">
+                  <Select
+                    id="eb-period"
+                    value={bPeriod}
+                    onChange={(e) => setBPeriod(e.target.value)}
                   >
-                    Cancel
-                  </Button>
-                </div>
-                <ErrorText error={addBenefit.error} />
-              </form>
-            ) : (
+                    <option value="MONTHLY">Every month</option>
+                    <option value="QUARTERLY">Every quarter</option>
+                    <option value="SEMIANNUAL">Twice a year</option>
+                    <option value="ANNUAL">Once a year</option>
+                  </Select>
+                </Field>
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  type="submit"
+                  loading={addBenefit.isPending}
+                  disabled={
+                    bName.trim().length < 2 ||
+                    !((dollarsToCents(bAmount) ?? 0) > 0) ||
+                    (ended && !bEnded)
+                  }
+                >
+                  Add and match credits
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setAdding(false)}
+                >
+                  Cancel
+                </Button>
+              </div>
+              <ErrorText error={addBenefit.error} />
+            </form>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {!!data?.changes.length && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setEnded(false);
+                    setAdding(true);
+                  }}
+                  data-testid="earlier-benefit-open"
+                >
+                  Add an earlier benefit
+                </Button>
+              )}
               <Button
                 variant="secondary"
-                onClick={() => setAdding(true)}
-                data-testid="earlier-benefit-open"
+                onClick={() => {
+                  setEnded(true);
+                  setAdding(true);
+                }}
+                data-testid="ended-benefit-open"
               >
-                Add an earlier benefit
+                Add a benefit this card used to have
               </Button>
-            ))}
+            </div>
+          )}
           <ErrorText error={removeBenefit.error} />
           {message && (
             <p

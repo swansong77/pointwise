@@ -344,6 +344,11 @@ export class EarlierBenefitDto {
   period: "MONTHLY" | "QUARTERLY" | "SEMIANNUAL" | "ANNUAL";
 }
 
+export class EndedBenefitDto extends EarlierBenefitDto {
+  @ApiProperty({ example: "2026-06-30", description: "The last day the account had this benefit" }) @IsDateString()
+  endedOn: string;
+}
+
 class CopyBenefitsDto {
   @ApiProperty()
   @IsUUID()
@@ -362,6 +367,9 @@ export class ProductChangeController {
   }
   @Post() @HttpCode(200) record(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string, @Body() dto: ProductChangeDto) {
     return this.changes.record(u.sub, id, dto);
+  }
+  @Post("ended-benefits") @HttpCode(200) addEndedBenefit(@CurrentUser() u: AuthUser, @Param("id", ParseUUIDPipe) id: string, @Body() dto: EndedBenefitDto) {
+    return this.changes.addEndedBenefit(u.sub, id, dto);
   }
   @Post(":changeId/benefits") @HttpCode(200) addBenefit(
     @CurrentUser() u: AuthUser,

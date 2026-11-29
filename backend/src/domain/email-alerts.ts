@@ -179,6 +179,10 @@ export const MERCHANT_REFUND = "Merchant refund";
 /** Words a pattern can catch that are not a merchant ("one" of "one of your merchants"). */
 const NOT_A_MERCHANT = /^(?:one|a|an|the|your|this|that|it|us|you|them|one of .*|a merchant|your merchant)$/i;
 
+/** Sentence fragments from card terms ("warehouse clubs that do not code gas station purchases under a gas station code") are not merchants. */
+const PROSE = /\b(?:that|which|who|do not|does not|are not|is not|will|would|under|unless|except|excluding|including)\b/i;
+const looksLikeProse = (v: string) => v.split(/\s+/).length > 8 || (v.split(/\s+/).length >= 5 && PROSE.test(v));
+
 function merchantOf(t: string): string | null {
   if (UNNAMED_MERCHANT_RE.test(t)) return MERCHANT_REFUND;
   const patterns = [
@@ -193,7 +197,7 @@ function merchantOf(t: string): string | null {
     const m = re.exec(t);
     if (m) {
       const v = CLEAN(m[1]).replace(/^(the merchant |merchant )/i, "");
-      if (v && !/^\$|^card\b|^your\b/i.test(v) && !NOT_A_MERCHANT.test(v)) return v.slice(0, 120);
+      if (v && !/^\$|^card\b|^your\b/i.test(v) && !NOT_A_MERCHANT.test(v) && !looksLikeProse(v)) return v.slice(0, 120);
     }
   }
   return null;
@@ -208,6 +212,9 @@ export function parseAlert(
   const t = `${subject}\n${body}`;
   for (const [re, reason] of IGNORE)
     if (re.test(t)) return { kind: "IGNORED", reason };
+  // a spending limit in terms or an offer ("up to $5,000", "maximum of $500") is not a transaction
+  if (/\b(?:up to|maximum(?: of)?|limit(?: of)?|capped at)\s+\$\s?\d/i.test(t) && !/\b(?:statement credit|credited|refund|reversal)\b/i.test(t))
+    return { kind: "IGNORED", reason: "terms, not a transaction" };
   const amount = /\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)/.exec(
     t,
   );

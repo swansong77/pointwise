@@ -241,6 +241,39 @@ export class ProductChangeService {
     return { ...(await this.history(userId, walletCardId)), rescan, copied: created.count };
   }
 
+  /** A benefit this account used to have, with the last day it had it (no product change needed): kept out of today's lists, matched to credits from when it existed. */
+  async addEndedBenefit(userId: string, walletCardId: string, dto: EarlierBenefitInput & { endedOn: string }, now = new Date()) {
+    const wc = await this.account(userId, walletCardId);
+    const p = EARLIER_PERIODS.find((x) => x.period === dto.period);
+    const name = dto.name.trim().replace(/\s+/g, " ");
+    if (!p) throw new BadRequestException("Choose how often the benefit renewed.");
+    if (!name) throw new BadRequestException("A name is needed.");
+    const endedOn = utcDay(new Date(dto.endedOn));
+    if (Number.isNaN(endedOn.getTime())) throw new BadRequestException("A valid date is needed.");
+    if (endedOn.getTime() > now.getTime()) throw new BadRequestException("The end date cannot be in the future.");
+    const stored = retiredName(name, wc.card.name, endedOn);
+    if (await this.prisma.userBenefit.findUnique({ where: { walletCardId_name: { walletCardId, name: stored } }, select: { id: true } }))
+      throw new ConflictException("This account already has that benefit.");
+    await this.prisma.userBenefit.create({
+      data: {
+        walletCardId,
+        name: stored,
+        kind: "CREDIT",
+        period: p.period,
+        periodMonths: p.months,
+        basis: "CALENDAR",
+        amountPerPeriodCents: dto.amountCents,
+        autoRules: suggestRules({ name }) as unknown as Prisma.InputJsonValue,
+        enabled: false,
+        activeFrom: null,
+        activeUntil: endedOn,
+      },
+    });
+    await this.prisma.auditLog.create({ data: { actorId: userId, action: "wallet.product-change.benefit-added", entity: "WalletCard", entityId: walletCardId, diff: { name: stored, amountCents: dto.amountCents, period: dto.period, ended: true } } });
+    const rescan = await this.spend.rescan(userId, { walletCardId, days: RESCAN_DAYS }, now);
+    return { ...(await this.history(userId, walletCardId)), rescan };
+  }
+
   /** Removes an earlier benefit (one added by hand or from the catalog) that is not wanted; its matches go with it and credits are matched again. */
   async removeEarlierBenefit(userId: string, walletCardId: string, benefitId: string, now = new Date()) {
     await this.account(userId, walletCardId);
