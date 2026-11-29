@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { CashbackCard } from '@/components/cashback-card';
+import { CashbackBalances } from '@/components/loyalty-tracker';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Spinner } from '@/components/ui';
 import { CashbackRec, CashbackSiteView, HEALTH_LABEL, HEALTH_TONE } from '@/lib/cashback';
 import { shortDate } from '@/lib/format';
@@ -21,6 +22,7 @@ export default function CashbackPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Cash-back sites" subtitle="Tick the sites you have an account on. The shopping plan then recommends only those, and tells you when a better one is worth joining." />
+      <CashbackBalances />
       <Panel title={`Your sites · ${mine} of ${sites.data?.length ?? 0}`} data-testid="cashback-sites">
         {sites.data?.length === 0 ? (
           <EmptyState title="No sites yet">The administrator adds cash-back sites under Admin.</EmptyState>

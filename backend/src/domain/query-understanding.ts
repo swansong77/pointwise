@@ -77,7 +77,7 @@ export interface Entities {
   issuer: string | null;
   destination: string | null;
   item: string | null;
-  certificateKind: 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | null;
+  certificateKind: 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | null;
   cabin: 'ECONOMY' | 'PREMIUM_ECONOMY' | 'BUSINESS' | 'FIRST' | null;
 }
 
@@ -304,7 +304,7 @@ export function extractEntities(text: string, dict: Dictionaries, now: Date): En
   })();
 
   const cabin: Entities['cabin'] = /\bfirst class\b/.test(lower) ? 'FIRST' : /\bbusiness( class)?\b/.test(lower) ? 'BUSINESS' : /\bpremium economy\b/.test(lower) ? 'PREMIUM_ECONOMY' : /\beconomy|coach\b/.test(lower) ? 'ECONOMY' : null;
-  const certificateKind: Entities['certificateKind'] = /\bfree nights?\b/.test(lower) ? 'FREE_NIGHT' : /\bcompanion\b/.test(lower) ? 'COMPANION' : /\bupgrade\b/.test(lower) ? 'UPGRADE' : null;
+  const certificateKind: Entities['certificateKind'] = /\bfree nights?\b/.test(lower) ? 'FREE_NIGHT' : /\bcompanion\b/.test(lower) ? 'COMPANION' : /\bupgrade\b/.test(lower) ? 'UPGRADE' : /\btravel ?credits?\b|\btravel ?bank\b|\b(flight|airline) vouchers?\b/.test(lower) ? 'TRAVEL_CREDIT' : null;
 
   return {
     amountCents: q.amountCents,

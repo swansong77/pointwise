@@ -14,6 +14,7 @@ import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import { openPlaidLink } from '@/lib/plaid-link';
 import { BUREAU_LABEL, conflictText, ReportAccount, ReportPreview, reportRowFor } from '@/lib/credit-report';
 import { useWallet } from '@/lib/queries';
+import { LoyaltyTrackerImport } from '@/components/loyalty-tracker';
 
 const RESULT_TONE: Record<ImportRow['result'], 'green' | 'brand' | 'slate' | 'amber' | 'red'> = {
   NEW: 'green',
@@ -203,6 +204,8 @@ export default function ImportPage() {
 
       <BankConnections />
       <CreditReportImport />
+
+      <LoyaltyTrackerImport />
 
       <Panel title="Previous imports">
         {history.isLoading ? (

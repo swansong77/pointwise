@@ -9,8 +9,9 @@ export const EXPIRING_SOON_DAYS = 90;
 
 // ───────────── certificates ─────────────
 
-export type CertCategory = 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE';
-export type CertStatus = 'AVAILABLE' | 'USED' | 'EXPIRED' | 'CANCELLED';
+export type CertCategory = 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER';
+/** RESERVED is set aside for a booking: still unused, so it still expires like AVAILABLE */
+export type CertStatus = 'AVAILABLE' | 'RESERVED' | 'USED' | 'EXPIRED' | 'CANCELLED';
 
 export interface Cert {
   id: string;
@@ -28,6 +29,8 @@ export interface Cert {
   restrictions: string | null;
   transferable: boolean;
   potentialValueCents: number;
+  /** cash value of a travel credit; when set it is the certificate's value */
+  valueCents?: number | null;
   /** structured rules parsed from the restriction text (loyalty-conditions.ts) */
   conditions?: Condition[];
 }
@@ -41,12 +44,20 @@ export interface CertView {
   effectiveStatus: CertStatus;
 }
 
+/** What a certificate is worth: a travel credit's cash value, else its potential value, times the quantity. */
+export function certValueCents(c: Pick<Cert, 'potentialValueCents' | 'valueCents' | 'quantity'>): number {
+  return (c.valueCents ?? c.potentialValueCents) * Math.max(1, c.quantity);
+}
+
+/** Unused and still usable: available or reserved, and not past its date. */
+export const isLive = (v: CertView) => v.effectiveStatus === 'AVAILABLE' || v.effectiveStatus === 'RESERVED';
+
 export function certState(c: Pick<Cert, 'status' | 'expiresAt'>, now: Date): CertView {
   const daysLeft = c.expiresAt ? daysBetween(now, c.expiresAt) : null;
   if (c.status === 'USED') return { state: 'USED', daysLeft, effectiveStatus: 'USED' };
   if (c.status === 'CANCELLED') return { state: 'CANCELLED', daysLeft, effectiveStatus: 'CANCELLED' };
   if (c.status === 'EXPIRED' || (daysLeft != null && daysLeft < 0)) return { state: 'EXPIRED', daysLeft, effectiveStatus: 'EXPIRED' };
-  return { state: daysLeft != null && daysLeft <= EXPIRING_SOON_DAYS ? 'EXPIRING' : 'AVAILABLE', daysLeft, effectiveStatus: 'AVAILABLE' };
+  return { state: daysLeft != null && daysLeft <= EXPIRING_SOON_DAYS ? 'EXPIRING' : 'AVAILABLE', daysLeft, effectiveStatus: c.status === 'RESERVED' ? 'RESERVED' : 'AVAILABLE' };
 }
 
 export interface Stay {

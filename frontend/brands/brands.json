@@ -566,7 +566,10 @@
   "name": "PayPal",
   "kind": "SHOPPING",
   "simple": "paypal",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "PAYPAL_REWARDS"
+  ]
  },
  {
   "key": "amazon",
@@ -628,6 +631,9 @@
   "aliases": [
    "walmart+",
    "walmart plus"
+  ],
+  "codes": [
+   "WALMART_REWARDS"
   ]
  },
  {
@@ -635,7 +641,10 @@
   "name": "Target",
   "kind": "MERCHANT",
   "simple": "target",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "TARGET_CIRCLE"
+  ]
  },
  {
   "key": "home-depot",
@@ -709,7 +718,10 @@
   "name": "Starbucks",
   "kind": "MERCHANT",
   "simple": "starbucks",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "SBUX_REWARDS"
+  ]
  },
  {
   "key": "mcdonalds",
@@ -730,7 +742,10 @@
   "key": "walgreens",
   "name": "Walgreens",
   "kind": "MERCHANT",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "WALGREENS_CASH"
+  ]
  },
  {
   "key": "cvs",
@@ -738,13 +753,19 @@
   "kind": "MERCHANT",
   "aliases": [
    "cvs pharmacy"
+  ],
+  "codes": [
+   "CVS_EXTRACARE"
   ]
  },
  {
   "key": "kroger",
   "name": "Kroger",
   "kind": "MERCHANT",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "KROGER_REWARDS"
+  ]
  },
  {
   "key": "safeway",
@@ -757,7 +778,10 @@
   "name": "Shell",
   "kind": "MERCHANT",
   "simple": "shell",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "SHELL_FUEL"
+  ]
  },
  {
   "key": "exxonmobil",
@@ -778,7 +802,10 @@
   "key": "bp",
   "name": "BP",
   "kind": "MERCHANT",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "BPME_REWARDS"
+  ]
  },
  {
   "key": "verizon",
@@ -836,7 +863,9 @@
   "key": "office-depot",
   "name": "Office Depot",
   "kind": "MERCHANT",
-  "aliases": ["OfficeMax"]
+  "aliases": [
+   "OfficeMax"
+  ]
  },
  {
   "key": "sephora",
@@ -848,7 +877,10 @@
   "key": "hertz",
   "name": "Hertz",
   "kind": "MERCHANT",
-  "aliases": []
+  "aliases": [],
+  "codes": [
+   "HERTZ_GOLD"
+  ]
  },
  {
   "key": "avis",
@@ -857,6 +889,9 @@
   "aliases": [
    "budget rent a car",
    "avis budget"
+  ],
+  "codes": [
+   "AVIS_PREFERRED"
   ]
  },
  {
@@ -1483,6 +1518,39 @@
   ],
   "codes": [
    "GM_POINTS"
+  ]
+ },
+ {
+  "key": "national-car",
+  "name": "National Car Rental",
+  "kind": "MERCHANT",
+  "aliases": [
+   "national emerald club"
+  ],
+  "codes": [
+   "NATIONAL_EC"
+  ]
+ },
+ {
+  "key": "amc-theatres",
+  "name": "AMC Theatres",
+  "kind": "MERCHANT",
+  "aliases": [
+   "amc stubs"
+  ],
+  "codes": [
+   "AMC_STUBS"
+  ]
+ },
+ {
+  "key": "regal",
+  "name": "Regal Cinemas",
+  "kind": "MERCHANT",
+  "aliases": [
+   "regal crown club"
+  ],
+  "codes": [
+   "REGAL_CROWN"
   ]
  }
 ]

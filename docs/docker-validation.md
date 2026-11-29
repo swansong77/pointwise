@@ -1,6 +1,25 @@
 # Phase 24 — Docker Validation
 
-Status: **PASSED** (latest run 2026-11-29 — §G, backend coverage gate open, see there; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+Status: **PASSED** (latest run 2026-11-29 — §H, backend coverage gate open, see there; §G navigation; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+
+## H. Loyalty Membership Tracker run (2026-11-29)
+
+See `docs/loyalty-tracker-spreadsheet.md`. Migration `20270101000000_loyalty_tracker`.
+
+| Step | Result |
+|---|---|
+| Build / `up -d` | ✅ |
+| Backend unit (container) | ✅ 1541 passed, 8 skipped (+44 new). ⚠️ The job still exits 1 on the `src/domain/` branch gate (90%): 86.66%, up from 86.42%. Because of that, the container never reaches the integration suite. |
+| Backend integration (host, `pointwise_test`) | ✅ **627/627** (54 suites, including the new `loyalty-import.int-spec.ts`) |
+| Frontend unit (host) | ✅ **337/337**; `tsc` and `next build` clean |
+| Playwright (chromium + Pixel 7) | ✅ **209 passed, 2 skipped by design**, in 2 consecutive runs (adds `loyalty-tracker.spec.ts`) |
+| Cypress | ✅ **70/70**, 2 consecutive runs |
+
+Found and fixed during the run:
+- **Sheet detection (bug):** a sheet without a telling name (a single Google Sheet tab) was read as the first kind whose required columns matched. A programs tab could therefore become Cashback or Elite Status. It now takes the kind whose columns match best.
+- **Member relationship (bug):** a new member's relationship came only from their first row, so "Spouse" on a later row was lost. It now comes from any of that owner's rows.
+- **LT-02:** the test assumed registry programs exist, but the E2E stack seeds the demo catalog, so it now checks the page instead.
+- **PW-COS-04 (existing test, a race):** a parallel spec's `copilot-daily` could write the member's daily briefing before the Quiet Mode notice was held. The job now takes longer per member, which made this happen every time. The test now turns AI mode on after the notice is held.
 
 ## G. Navigation refactor run (2026-11-29): section navigation, hubs, mobile bottom bar
 

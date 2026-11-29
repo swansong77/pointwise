@@ -79,10 +79,11 @@ export interface HistoryResponse {
 
 export interface CertificateView {
   id: string;
-  category: 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE';
+  category: 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER';
   name: string;
   program: string | null;
   member: string;
+  memberId?: string;
   status: string;
   quantity: number;
   expiresAt: string | null;
@@ -91,7 +92,9 @@ export interface CertificateView {
   blackout: string | null;
   restrictions: string | null;
   potentialValueCents: number;
-  view: { state: 'AVAILABLE' | 'EXPIRING' | 'EXPIRED' | 'USED' | 'CANCELLED'; daysLeft: number | null };
+  /** cash value of a travel credit */
+  valueCents?: number | null;
+  view: { state: 'AVAILABLE' | 'EXPIRING' | 'EXPIRED' | 'USED' | 'CANCELLED'; daysLeft: number | null; effectiveStatus?: string };
 }
 
 export interface CertOpportunity {
@@ -231,8 +234,8 @@ export interface Registry {
 export const RISK_TONE: Record<RiskLevel, Tone> = { NONE: 'green', LOW: 'slate', MEDIUM: 'amber', HIGH: 'red', EXPIRED: 'red' };
 export const RISK_LABEL: Record<RiskLevel, string> = { NONE: 'No risk', LOW: 'Low risk', MEDIUM: 'Medium risk', HIGH: 'High risk', EXPIRED: 'Expired' };
 
-export const KIND_LABEL: Record<string, string> = { AIRLINE: 'Airline', HOTEL: 'Hotel', SHOPPING: 'Shopping', DINING: 'Dining', CRUISE: 'Cruise', RENTAL_CAR: 'Rental car', CASINO: 'Casino', RETAIL: 'Retail', OTHER: 'Other' };
-export const CERT_LABEL: Record<string, string> = { FREE_NIGHT: 'Free night', COMPANION: 'Companion', UPGRADE: 'Upgrade' };
+export const KIND_LABEL: Record<string, string> = { AIRLINE: 'Airline', HOTEL: 'Hotel', SHOPPING: 'Shopping', DINING: 'Dining', CRUISE: 'Cruise', RENTAL_CAR: 'Rental car', CASINO: 'Casino', RETAIL: 'Retail', GAS: 'Gas', ENTERTAINMENT: 'Entertainment', MERCHANT: 'Merchant', OTHER: 'Other' };
+export const CERT_LABEL: Record<string, string> = { FREE_NIGHT: 'Free night', COMPANION: 'Companion', UPGRADE: 'Upgrade', TRAVEL_CREDIT: 'Travel credit', OTHER: 'Other award' };
 export const MEMBERSHIP_KINDS = ['CLEAR', 'TSA_PRECHECK', 'GLOBAL_ENTRY', 'PRIORITY_PASS', 'DRAGONPASS', 'AIRLINE_CLUB', 'HOTEL', 'OTHER'] as const;
 export const MEMBERSHIP_LABEL: Record<string, string> = { CLEAR: 'CLEAR', TSA_PRECHECK: 'TSA PreCheck', GLOBAL_ENTRY: 'Global Entry', PRIORITY_PASS: 'Priority Pass', DRAGONPASS: 'DragonPass', AIRLINE_CLUB: 'Airline club', HOTEL: 'Hotel membership', OTHER: 'Other' };
 export const EVENT_KINDS = [

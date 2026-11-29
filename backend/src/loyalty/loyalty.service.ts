@@ -8,15 +8,20 @@ import { refreshConfidence, SourceType } from '../domain/loyalty-provenance';
 import { decryptSecret, encryptSecret } from '../common/crypto';
 import { alertText, ExpiryPrediction, lotsFromEvents, predictExpiration, preservationAdvice } from '../domain/loyalty-expiration';
 import { growthSummary, monthlyHistory, trackingTotals } from '../domain/loyalty-tracking';
-import { Cert, certificateOpportunities, certState, checkFreeNight, Elite, eliteView, Member, membershipView, renewalCreditSuggestion, Stay } from '../domain/loyalty-assets';
+import { Cert, certificateOpportunities, certState, certValueCents, isLive, checkFreeNight, Elite, eliteView, Member, membershipView, renewalCreditSuggestion, Stay } from '../domain/loyalty-assets';
 import { buildForecast, ForecastItem, valueAssets, ValuedAccount, ValuedCert, ValuedMembership, ValuedStatus } from '../domain/loyalty-valuation';
 import { bonusAdvice, bonusStats, BonusStats } from '../domain/transfer-bonus';
 import { AwardOption, estimateAwardPoints, matchCertificates, rankAwardOptions, Region, TripInput } from '../domain/award-trip';
 import { Balance, bonusActive, Currency, Partner, planAward, Program, transferOptions } from '../domain/travel';
-import { AccountEventDto, AwardTripDto, BonusRecordDto, CertificateDto, CreateAccountDto, MembershipDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateStatusDto } from './loyalty.dto';
+import { CASH_PROGRAMS, RELATIONSHIP_LABELS } from '../domain/loyalty-import';
+import { programTypeLabel, TrackerData } from './loyalty-workbook';
+import { buildExpiryDashboard } from '../domain/loyalty-expiry-dashboard';
+import { buildLoyaltySummary } from '../domain/loyalty-summary';
+import { planRedemption } from '../domain/redemption-plan';
+import { AccountEventDto, AwardTripDto, CashbackBalanceDto, RedemptionPlanDto, BonusRecordDto, CertificateDto, CreateAccountDto, MembershipDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateStatusDto } from './loyalty.dto';
 
 const DAY = 86_400_000;
-const UNIT = (kind: string | null | undefined) => (kind === 'AIRLINE' ? 'miles' : 'points');
+const UNIT = (kind: string | null | undefined, code?: string | null) => (kind === 'AIRLINE' ? 'miles' : code && CASH_PROGRAMS.has(code) ? 'cents' : 'points');
 const date = (s?: string | null) => (s ? new Date(s) : null);
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 
@@ -120,13 +125,14 @@ export class LoyaltyService {
       refreshPriority: priority,
       freshness: freshness(lastObservedAt, priority, now),
       id: a.id,
+      active: a.active,
       profileId: a.profileId,
       member: a.profile.nickname,
       programCode: a.program?.code ?? a.currency?.code ?? null,
       programName: name,
       kind,
       isBankCurrency: !!a.currency,
-      unit: UNIT(kind),
+      unit: UNIT(kind, a.program?.code),
       centsPerPoint: cpp,
       nickname: a.nickname,
       accountLast4: a.accountLast4,
@@ -178,7 +184,9 @@ export class LoyaltyService {
         currencyId,
         customName: dto.customName ?? null,
         customKind: dto.customName ? dto.customKind ?? 'OTHER' : null,
-        customCentsPerPoint: dto.customName ? dto.customCentsPerPoint ?? 1 : null,
+        // a valuation the member gives overrides the program's own, for this account only
+        customCentsPerPoint: dto.customCentsPerPoint ?? (dto.customName ? 1 : null),
+        active: dto.active ?? true,
         nickname: dto.nickname ?? null,
         accountNumberEnc: dto.accountNumber ? encryptSecret(dto.accountNumber) : null,
         accountLast4: dto.accountNumber ? dto.accountNumber.slice(-4) : null,
@@ -229,6 +237,8 @@ export class LoyaltyService {
     }
     if (dto.transferable !== undefined) data.transferable = dto.transferable;
     if (dto.notes !== undefined) data.notes = dto.notes;
+    if (dto.customCentsPerPoint !== undefined) data.customCentsPerPoint = dto.customCentsPerPoint;
+    if (dto.active !== undefined) data.active = dto.active;
     if (Object.keys(data).length) await this.prisma.loyaltyAccount.update({ where: { id }, data });
     const now = new Date();
     const obs: ParsedObservation[] = [];
@@ -318,7 +328,7 @@ export class LoyaltyService {
   // ───────────── certificates ─────────────
 
   private certDomain(c: Prisma.LoyaltyCertificateGetPayload<{ include: { profile: { select: { nickname: true } }; program: { select: { name: true } } } }>): Cert & { memberId: string; usedAt: Date | null } {
-    return { id: c.id, category: c.category, name: c.name, program: c.program?.name ?? null, member: c.profile.nickname, memberId: c.profileId, status: c.status, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, pointCap: c.pointCap, eligible: c.eligible, blackout: c.blackout, restrictions: c.restrictions, transferable: c.transferable, potentialValueCents: c.potentialValueCents, usedAt: c.usedAt };
+    return { id: c.id, category: c.category, name: c.name, program: c.program?.name ?? null, member: c.profile.nickname, memberId: c.profileId, status: c.status, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, pointCap: c.pointCap, eligible: c.eligible, blackout: c.blackout, restrictions: c.restrictions, transferable: c.transferable, potentialValueCents: c.potentialValueCents, valueCents: c.valueCents, usedAt: c.usedAt };
   }
 
   private async certRows(userId: string) {
@@ -342,6 +352,7 @@ export class LoyaltyService {
         userId, profileId: dto.profileId, programId: program?.id ?? null, accountId: dto.accountId ?? null, category: dto.category, subtype: dto.subtype ?? null, name: dto.name,
         number: dto.number ?? null, issuedAt: issued, expiresAt: expires, quantity: dto.quantity ?? 1, pointCap: dto.pointCap ?? null, restrictions: dto.restrictions ?? null,
         eligible: dto.eligible ?? [], blackout: dto.blackout ?? null, fareClasses: dto.fareClasses ?? null, transferable: dto.transferable ?? false, potentialValueCents: dto.potentialValueCents ?? 0,
+        valueCents: dto.valueCents ?? null, status: dto.status ?? 'AVAILABLE',
       },
     });
     return row;
@@ -358,6 +369,7 @@ export class LoyaltyService {
     const data: Prisma.LoyaltyCertificateUpdateInput = {};
     if (dto.expiresAt !== undefined) data.expiresAt = date(dto.expiresAt);
     if (dto.quantity !== undefined) data.quantity = dto.quantity;
+    if (dto.valueCents !== undefined) data.valueCents = dto.valueCents;
     if (dto.potentialValueCents !== undefined) data.potentialValueCents = dto.potentialValueCents;
     if (dto.restrictions !== undefined) data.restrictions = dto.restrictions;
     if (dto.blackout !== undefined) data.blackout = dto.blackout;
@@ -403,7 +415,44 @@ export class LoyaltyService {
       const key = `${r.profileId}|${r.programName.toLowerCase()}`;
       if (!latest.has(key)) latest.set(key, r.id); // rows are newest first
     }
-    return rows.map((r) => ({ ...this.eliteDomain(r), kind: r.kind, renewalRequirement: r.renewalRequirement, benefits: r.benefits, current: latest.get(`${r.profileId}|${r.programName.toLowerCase()}`) === r.id, view: eliteView(this.eliteDomain(r), now) }));
+    return rows.map((r) => ({ ...this.eliteDomain(r), kind: r.kind, lifetime: r.lifetime, earnedAt: r.earnedAt, renewalRequirement: r.renewalRequirement, benefits: r.benefits, current: latest.get(`${r.profileId}|${r.programName.toLowerCase()}`) === r.id, view: eliteView(this.eliteDomain(r), now) }));
+  }
+
+  // ───────────── cash-back balances ─────────────
+
+  /** Each member's cash-back sites with the balances they reported or imported (no site is ever logged into). */
+  async cashbackAccounts(userId: string) {
+    const rows = await this.prisma.userCashbackAccount.findMany({ where: { userId }, include: { site: { select: { code: true, name: true, kind: true, pointCents: true } }, profile: { select: { nickname: true } } }, orderBy: [{ balanceCents: 'desc' }] });
+    return rows.map((r) => ({
+      id: r.id,
+      memberId: r.profileId,
+      member: r.profile.nickname,
+      siteCode: r.site.code,
+      site: r.site.name,
+      kind: r.site.kind,
+      balanceCents: r.balanceCents,
+      pendingCents: r.pendingCents,
+      lifetimeCents: r.lifetimeCents,
+      expiresAt: r.expiresAt,
+      balanceUpdatedAt: r.balanceUpdatedAt,
+      source: r.balanceSource,
+    }));
+  }
+
+  /** Records a cash-back balance; adds the site to the member's sites when it is not there yet. Lifetime earnings never go down. */
+  async setCashbackBalance(userId: string, dto: CashbackBalanceDto, source: 'MANUAL' | 'IMPORT' = 'MANUAL', now = new Date()) {
+    await this.profile(userId, dto.profileId);
+    const site = await this.prisma.cashbackSite.findUnique({ where: { code: dto.siteCode } });
+    if (!site) throw new BadRequestException(`Unknown cash-back site "${dto.siteCode}"`);
+    const cur = await this.prisma.userCashbackAccount.findUnique({ where: { profileId_siteId: { profileId: dto.profileId, siteId: site.id } } });
+    const balanceCents = dto.balanceCents ?? cur?.balanceCents ?? 0;
+    const pendingCents = dto.pendingCents ?? cur?.pendingCents ?? 0;
+    // with no lifetime figure, a balance that grew counts the growth as earned
+    const grown = cur ? Math.max(0, balanceCents + pendingCents - cur.balanceCents - cur.pendingCents) : balanceCents + pendingCents;
+    const lifetimeCents = Math.max(cur?.lifetimeCents ?? 0, dto.lifetimeCents ?? (cur?.lifetimeCents ?? 0) + grown);
+    const data = { balanceCents, pendingCents, lifetimeCents, expiresAt: dto.expiresAt === undefined ? cur?.expiresAt ?? null : date(dto.expiresAt), balanceUpdatedAt: now, balanceSource: source };
+    const row = await this.prisma.userCashbackAccount.upsert({ where: { profileId_siteId: { profileId: dto.profileId, siteId: site.id } }, update: data, create: { userId, profileId: dto.profileId, siteId: site.id, ...data } });
+    return { id: row.id, siteCode: site.code, ...data };
   }
 
   async createStatus(userId: string, dto: StatusDto) {
@@ -411,14 +460,14 @@ export class LoyaltyService {
     const program = await this.programByCode(dto.programCode);
     if (dto.accountId) await this.ownedAccount(userId, dto.accountId);
     return this.prisma.eliteStatus.create({
-      data: { userId, profileId: dto.profileId, programId: program?.id ?? null, accountId: dto.accountId ?? null, programName: dto.programName, kind: dto.kind, level: dto.level, periodStart: date(dto.periodStart), expiresAt: date(dto.expiresAt), metric: dto.metric ?? null, progress: dto.progress ?? 0, required: dto.required ?? 0, maintained: dto.maintained ?? false, renewalRequirement: dto.renewalRequirement ?? null, benefits: dto.benefits ?? [], valueCents: dto.valueCents ?? 0 },
+      data: { userId, profileId: dto.profileId, programId: program?.id ?? null, accountId: dto.accountId ?? null, programName: dto.programName, kind: dto.kind, level: dto.level, earnedAt: date(dto.earnedAt), lifetime: dto.lifetime ?? false, periodStart: date(dto.periodStart), expiresAt: date(dto.expiresAt), metric: dto.metric ?? null, progress: dto.progress ?? 0, required: dto.required ?? 0, maintained: dto.maintained ?? false, renewalRequirement: dto.renewalRequirement ?? null, benefits: dto.benefits ?? [], valueCents: dto.valueCents ?? 0 },
     });
   }
 
   async updateStatus(userId: string, id: string, dto: UpdateStatusDto) {
     const s = await this.prisma.eliteStatus.findFirst({ where: { id, userId } });
     if (!s) throw new NotFoundException('Status not found');
-    return this.prisma.eliteStatus.update({ where: { id }, data: { ...(dto.level !== undefined && { level: dto.level }), ...(dto.expiresAt !== undefined && { expiresAt: date(dto.expiresAt) }), ...(dto.progress !== undefined && { progress: dto.progress }), ...(dto.required !== undefined && { required: dto.required }), ...(dto.maintained !== undefined && { maintained: dto.maintained }), ...(dto.valueCents !== undefined && { valueCents: dto.valueCents }) } });
+    return this.prisma.eliteStatus.update({ where: { id }, data: { ...(dto.level !== undefined && { level: dto.level }), ...(dto.lifetime !== undefined && { lifetime: dto.lifetime }), ...(dto.expiresAt !== undefined && { expiresAt: date(dto.expiresAt) }), ...(dto.progress !== undefined && { progress: dto.progress }), ...(dto.required !== undefined && { required: dto.required }), ...(dto.maintained !== undefined && { maintained: dto.maintained }), ...(dto.valueCents !== undefined && { valueCents: dto.valueCents }) } });
   }
 
   async deleteStatus(userId: string, id: string) {
@@ -475,7 +524,7 @@ export class LoyaltyService {
 
   async valuation(userId: string, credits: CreditInfo[] = [], now = new Date()) {
     const [accts, certRows, statusList, memberList] = await Promise.all([this.accounts(userId, now), this.certRows(userId), this.statuses(userId, now), this.memberships(userId, [], now)]);
-    const valued: ValuedAccount[] = accts.map((a) => ({ id: a.id, member: a.member, memberId: a.profileId, program: a.programName, unit: a.unit, balance: a.balance, pending: a.pendingBalance, centsPerPoint: a.centsPerPoint, prediction: a.prediction, expiredPoints: a.expiredPoints, redeemedPoints: a.redeemedPoints }));
+    const valued: ValuedAccount[] = accts.filter((a) => a.active).map((a) => ({ id: a.id, member: a.member, memberId: a.profileId, program: a.programName, unit: a.unit, balance: a.balance, pending: a.pendingBalance, centsPerPoint: a.centsPerPoint, prediction: a.prediction, expiredPoints: a.expiredPoints, redeemedPoints: a.redeemedPoints }));
     const certs: ValuedCert[] = certRows.map((c) => this.certDomain(c));
     const statuses: ValuedStatus[] = statusList.filter((s) => s.current).map((s) => ({ id: s.id, program: s.program, level: s.level, member: s.member, memberId: s.memberId, periodStart: s.periodStart, expiresAt: s.expiresAt, metric: s.metric, progress: s.progress, required: s.required, maintained: s.maintained, valueCents: s.valueCents, view: s.view }));
     const memberships = memberList.map((m) => ({ id: m.id, kind: m.kind, name: m.name, member: m.member, memberId: m.memberId, expiresAt: m.expiresAt, renewalAt: m.renewalAt, renewalCostCents: m.renewalCostCents, autoRenew: m.autoRenew, annualValueCents: m.annualValueCents })) as ValuedMembership[];
@@ -491,7 +540,7 @@ export class LoyaltyService {
         for (const t of p.tranches) items.push({ type: 'POINTS', label: `${a.programName} ${a.unit}`, member: a.member, date: t.date, valueCents: Math.round(t.points * a.centsPerPoint), detail: `${t.points.toLocaleString('en-US')} ${a.unit}` });
       else if (p.expiresAt && p.atRiskPoints > 0) items.push({ type: 'POINTS', label: `${a.programName} ${a.unit}`, member: a.member, date: p.expiresAt, valueCents: Math.round(p.atRiskPoints * a.centsPerPoint), detail: `${p.atRiskPoints.toLocaleString('en-US')} ${a.unit}, ${p.confidence}% confidence` });
     }
-    for (const c of certs) if (c.expiresAt && c.view.effectiveStatus === 'AVAILABLE') items.push({ type: c.category, label: c.name, member: c.member, date: c.expiresAt, valueCents: c.potentialValueCents * Math.max(1, c.quantity) });
+    for (const c of certs) if (c.expiresAt && isLive(c.view)) items.push({ type: c.category, label: c.name, member: c.member, date: c.expiresAt, valueCents: certValueCents(c) });
     for (const s of statusList) if (s.current && s.expiresAt && !s.maintained) items.push({ type: 'STATUS', label: `${s.program} ${s.level}`, member: s.member, date: s.expiresAt, valueCents: s.valueCents, detail: s.view.headline });
     for (const m of memberList) {
       const when = m.expiresAt ?? m.renewalAt;
@@ -499,6 +548,60 @@ export class LoyaltyService {
     }
     for (const c of credits) if (c.expiresAt && c.remainingCents > 0) items.push({ type: 'CREDIT', label: `${c.card}: ${c.benefit}`, member: c.member ?? '', date: c.expiresAt, valueCents: c.remainingCents });
     return buildForecast(items, now);
+  }
+
+  /** Points, certificates, travel credits, status and cash back by how soon they expire (30 / 60 / 90 / 180 days). */
+  async expirationDashboard(userId: string, now = new Date()) {
+    const [accounts, certificates, statuses, cashback] = await Promise.all([this.accounts(userId, now), this.certificates(userId, undefined, now), this.statuses(userId, now), this.cashbackAccounts(userId)]);
+    return buildExpiryDashboard({ accounts, certificates, statuses, cashback: cashback.map((c) => ({ ...c, site: c.site })) }, now);
+  }
+
+  /** The household's rewards in one place: bank points, airline and hotel points by program, certificates and cash back. */
+  async summary(userId: string, now = new Date()) {
+    const [accounts, certificates, cashback] = await Promise.all([this.accounts(userId, now), this.certificates(userId, undefined, now), this.cashbackAccounts(userId)]);
+    return buildLoyaltySummary(
+      accounts.filter((a) => a.active).map((a) => ({ program: a.programName, code: a.programCode, kind: a.kind, isBank: a.isBankCurrency, member: a.member, balance: a.balance, unit: a.unit, valueCents: a.valueCents })),
+      certificates.filter((c) => isLive(c.view)).map((c) => ({ category: c.category, member: c.member, quantity: c.quantity, valueCents: certValueCents(c) })),
+      cashback.map((c) => ({ site: c.site, member: c.member, balanceCents: c.balanceCents, pendingCents: c.pendingCents })),
+    );
+  }
+
+  /** Pay for a trip with what the household holds: certificates, hotel points, miles or a transfer, credits, cash back. */
+  async redemptionPlan(userId: string, dto: RedemptionPlanDto, now = new Date()) {
+    const [accounts, certificates, cashback, cat] = await Promise.all([this.accounts(userId, now), this.certificates(userId, undefined, now), this.cashbackAccounts(userId), this.travelCatalog()]);
+    const cur = new Map(cat.currencies.map((c) => [c.id, c]));
+    const prog = new Map(cat.programs.map((p) => [p.id, p]));
+    return planRedemption(
+      { destination: dto.destination, nights: dto.nights ?? 5, travelers: dto.travelers ?? 2, cashRateCents: dto.cashRateCents, cabin: dto.cabin, include: dto.include, hotelPrefs: dto.hotelPrefs, airlinePrefs: dto.airlinePrefs },
+      {
+        accounts: accounts.filter((a) => a.active && a.balance > 0).map((a) => ({ id: a.id, member: a.member, program: a.programName, code: a.programCode, kind: a.kind, isBank: a.isBankCurrency, balance: a.balance, centsPerPoint: a.centsPerPoint, daysLeft: a.prediction.daysLeft ?? null })),
+        certificates: certificates.filter((c) => isLive(c.view)).map((c) => ({ id: c.id, member: c.member, name: c.name, program: c.program, category: c.category, daysLeft: c.view.daysLeft, valueCents: certValueCents(c), quantity: c.quantity })),
+        transfers: cat.partners
+          .map((p) => ({ c: cur.get(p.currencyId), g: prog.get(p.programId), p }))
+          .filter((x) => x.c && x.g)
+          .map(({ c, g, p }) => ({ currencyCode: c!.code, currencyName: c!.name, programCode: g!.code, programName: g!.name, programKind: g!.kind, ratioFrom: p.ratioFrom, ratioTo: p.ratioTo, bonusPercent: bonusActive(p, now) ? p.bonusPercent : null })),
+        cashback: cashback.map((c) => ({ site: c.site, member: c.member, balanceCents: c.balanceCents })),
+      },
+    );
+  }
+
+  /** Everything the tracker workbook holds, in its own column order. */
+  async trackerData(userId: string, now = new Date()): Promise<TrackerData> {
+    const [accounts, certificates, statuses, cashback, members] = await Promise.all([
+      this.accounts(userId, now),
+      this.certificates(userId, undefined, now),
+      this.statuses(userId, now),
+      this.cashbackAccounts(userId),
+      this.prisma.profile.findMany({ where: { userId }, select: { nickname: true, relationship: true } }),
+    ]);
+    const rel = new Map(members.map((m) => [m.nickname, RELATIONSHIP_LABELS.find(([k]) => k === m.relationship)?.[1] ?? 'Other']));
+    const cap = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+    return {
+      programs: accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: rel.get(a.member) ?? 'Other', accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active })),
+      certificates: certificates.map((c) => ({ owner: c.member, program: c.program ?? '', type: c.name, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, valueCents: certValueCents(c), restrictions: c.restrictions, status: cap(c.view.effectiveStatus === 'CANCELLED' ? 'USED' : c.view.effectiveStatus), notes: c.usageNote })),
+      statuses: statuses.filter((s) => s.current).map((s) => ({ owner: s.member, program: s.program, level: s.level, earnedAt: s.earnedAt, expiresAt: s.expiresAt, lifetime: s.lifetime, progress: s.required > 0 ? `${s.progress}/${s.required}${s.metric ? ` ${s.metric}` : ''}` : null, valueCents: s.valueCents, benefits: s.benefits })),
+      cashback: cashback.map((c) => ({ owner: c.member, merchant: c.site, balanceCents: c.balanceCents, pendingCents: c.pendingCents, lifetimeCents: c.lifetimeCents, expiresAt: c.expiresAt })),
+    };
   }
 
   /** Everything at a glance. */

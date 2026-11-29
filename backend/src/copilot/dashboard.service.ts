@@ -5,7 +5,7 @@ import { BriefingService } from './briefing.service';
 import { CopilotService } from './copilot.service';
 import { GoalsService } from './goals.service';
 
-const EXPIRING = new Set(['OFFER_EXPIRING', 'CERTIFICATE_EXPIRING', 'LOYALTY_AT_RISK', 'CREDIT_UNUSED']);
+const EXPIRING = new Set(['OFFER_EXPIRING', 'CERTIFICATE_EXPIRING', 'LOYALTY_AT_RISK', 'CREDIT_UNUSED', 'TRAVEL_CREDIT_EXPIRING', 'CASHBACK_PAYOUT']);
 const SAVINGS = new Set(['OFFER_ACTIVATE', 'OFFER_EXPIRING']);
 const slim = (i: PlanItem) => ({ id: i.id, lens: i.lens, horizon: i.horizon, title: i.title, recommendation: i.recommendation, reason: i.reason, confidence: i.confidence, expectedValueCents: i.expectedValueCents, href: i.href, calls: i.calls });
 

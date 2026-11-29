@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Patch, Post, Put, Query, Res, UseGuards } from '@nestjs/common';
+import type { Response } from 'express';
+import { buildTrackerWorkbook, trackerCsv } from './loyalty-workbook';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { BenefitAuditModule, BenefitAuditService } from '../benefit-audit/benefit-audit.module';
 import { AuthUser, CurrentUser, Roles } from '../common/decorators';
@@ -6,12 +8,14 @@ import { RolesGuard } from '../common/guards';
 import { PrismaService } from '../common/prisma.service';
 import { NotificationsModule, NotificationsService } from '../notifications/notifications.service';
 import { alertText, alertThreshold } from '../domain/loyalty-expiration';
-import { certState } from '../domain/loyalty-assets';
-import { AccountEventDto, AwardTripDto, BonusRecordDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateStatusDto } from './loyalty.dto';
+import { certState, isLive } from '../domain/loyalty-assets';
+import { expiryPriority } from '../domain/loyalty-expiry-dashboard';
+import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateStatusDto } from './loyalty.dto';
 import { CreditInfo, LoyaltyService } from './loyalty.service';
 import { LoyaltyIngestModule } from './loyalty-ingest.service';
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
+const usd = (c: number) => `$${Math.round(c / 100).toLocaleString('en-US')}`;
 
 /** Unused card credits from the benefit tracker, with their period end. */
 export async function creditsFor(benefits: BenefitAuditService, userId: string, now = new Date()): Promise<CreditInfo[]> {
@@ -123,6 +127,40 @@ export class LoyaltyController {
   @Get('dashboard') async dashboard(@CurrentUser() u: AuthUser) {
     return this.svc.dashboard(u.sub, await creditsFor(this.benefits, u.sub));
   }
+  @Post('redemption-plan') @HttpCode(200) redemptionPlan(@CurrentUser() u: AuthUser, @Body() dto: RedemptionPlanDto) {
+    return this.svc.redemptionPlan(u.sub, dto);
+  }
+  @Get('summary') summary(@CurrentUser() u: AuthUser) {
+    return this.svc.summary(u.sub);
+  }
+  @Get('expiration-dashboard') expirationDashboard(@CurrentUser() u: AuthUser) {
+    return this.svc.expirationDashboard(u.sub);
+  }
+
+  // cash-back balances (reported by the member or imported; no site is logged into)
+  @Get('cashback') cashback(@CurrentUser() u: AuthUser) {
+    return this.svc.cashbackAccounts(u.sub);
+  }
+  @Put('cashback') setCashback(@CurrentUser() u: AuthUser, @Body() dto: CashbackBalanceDto) {
+    return this.svc.setCashbackBalance(u.sub, dto);
+  }
+
+  // the Loyalty Membership Tracker workbook (account numbers as last 4 only)
+  @Get('export.xlsx') async exportXlsx(@CurrentUser() u: AuthUser, @Res() res: Response) {
+    const buf = await buildTrackerWorkbook(await this.svc.trackerData(u.sub));
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', 'attachment; filename="PointWise Loyalty Membership Tracker.xlsx"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(buf);
+  }
+  @Get('export.csv') async exportCsv(@CurrentUser() u: AuthUser, @Query('sheet') sheet: string, @Res() res: Response) {
+    const which = (['programs', 'certificates', 'status', 'cashback'] as const).find((s) => s === (sheet ?? 'programs'));
+    if (!which) throw new BadRequestException('sheet must be programs, certificates, status or cashback');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="pointwise-loyalty-${which}.csv"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.end(trackerCsv(await this.svc.trackerData(u.sub), which));
+  }
 
   // transfers
   @Get('transfers') transfers() {
@@ -167,37 +205,44 @@ export class LoyaltyJobsService {
   /** Alerts at 365 / 180 / 90 / 60 / 30 / 14 / 7 / 1 days for points, certificates, memberships and status. Returns alerts created. */
   async scanExpirations(now: Date): Promise<number> {
     await this.svc.recordActiveBonuses(now);
-    await this.prisma.loyaltyCertificate.updateMany({ where: { status: 'AVAILABLE', expiresAt: { lt: now } }, data: { status: 'EXPIRED' } });
+    await this.prisma.loyaltyCertificate.updateMany({ where: { status: { in: ['AVAILABLE', 'RESERVED'] }, expiresAt: { lt: now } }, data: { status: 'EXPIRED' } });
     const users = await this.prisma.user.findMany({
-      where: { OR: [{ loyaltyAccounts: { some: {} } }, { loyaltyCertificates: { some: {} } }, { memberships: { some: {} } }, { eliteStatuses: { some: {} } }] },
+      where: { OR: [{ loyaltyAccounts: { some: {} } }, { loyaltyCertificates: { some: {} } }, { memberships: { some: {} } }, { eliteStatuses: { some: {} } }, { cashbackAccounts: { some: { expiresAt: { not: null } } } }] },
       select: { id: true, notificationPrefs: { select: { loyaltyExpiring: true } } },
       take: 2000,
     });
     let n = 0;
     for (const u of users) {
       if (u.notificationPrefs?.loyaltyExpiring === false) continue;
-      const profileOf = async (e: 'acct' | 'cert' | 'mem' | 'status', id: string): Promise<string | null> => {
+      const profileOf = async (e: 'acct' | 'cert' | 'mem' | 'status' | 'cash', id: string): Promise<string | null> => {
+        if (e === 'cash') return id;
         const where = { where: { id }, select: { profileId: true } };
         const r = e === 'acct' ? await this.prisma.loyaltyAccount.findUnique(where) : e === 'cert' ? await this.prisma.loyaltyCertificate.findUnique(where) : e === 'mem' ? await this.prisma.membership.findUnique(where) : await this.prisma.eliteStatus.findUnique(where);
         return r?.profileId ?? null;
       };
-      const send = async (key: string, title: string, body: string, whose: ['acct' | 'cert' | 'mem' | 'status', string]) => {
+      const send = async (key: string, title: string, body: string, whose: ['acct' | 'cert' | 'mem' | 'status' | 'cash', string]) => {
         const before = await this.prisma.notification.count({ where: { userId: u.id, dedupeKey: key } });
         // the member whose points, certificate, membership or status it is also hears about it, on their own sign-in
         await this.notifications.notify(u.id, 'LOYALTY_EXPIRING', title, body, '/loyalty', key, { profileId: await profileOf(...whose) });
         if (!before) n++;
       };
+      // each alert says what is at stake and how urgent it is (domain/loyalty-expiry-dashboard expiryPriority)
+      const stake = (days: number, cents: number) => {
+        const pr = expiryPriority(days, cents);
+        return ` Value at stake ${usd(cents)}; priority ${pr.level.toLowerCase()} (${pr.score}/100).`;
+      };
       for (const a of await this.svc.accounts(u.id, now)) {
         const p = a.prediction;
         const t = alertThreshold(p.daysLeft);
-        if (!t || !p.expiresAt || p.atRiskPoints <= 0) continue;
-        await send(`loy:acct:${a.id}:${day(p.expiresAt)}:${t}`, `${a.programName}: ${a.unit} at risk`, `${alertText(a.programName, a.unit, p)} Confidence ${p.confidence}% (${p.source}).`, ['acct', a.id]);
+        if (!a.active || !t || !p.expiresAt || p.atRiskPoints <= 0) continue;
+        await send(`loy:acct:${a.id}:${day(p.expiresAt)}:${t}`, `${a.programName}: ${a.unit} at risk`, `${alertText(a.programName, a.unit, p)} Confidence ${p.confidence}% (${p.source}).${stake(p.daysLeft ?? 0, Math.round(p.atRiskPoints * a.centsPerPoint))}`, ['acct', a.id]);
       }
       for (const c of await this.svc.certificates(u.id, undefined, now)) {
         const v = c.view;
         const t = alertThreshold(v.daysLeft);
-        if (v.effectiveStatus !== 'AVAILABLE' || !t || !c.expiresAt) continue;
-        await send(`loy:cert:${c.id}:${t}`, `${c.name} expires in ${v.daysLeft} day(s)`, `${c.name} (${c.member}) expires ${day(c.expiresAt)}.${c.potentialValueCents ? ` Potential value $${Math.round((c.potentialValueCents * c.quantity) / 100)}.` : ''}`, ['cert', c.id]);
+        if (!isLive(v) || !t || !c.expiresAt) continue;
+        const cents = (c.valueCents ?? c.potentialValueCents) * Math.max(1, c.quantity);
+        await send(`loy:cert:${c.id}:${t}`, `${c.name} expires in ${v.daysLeft} day(s)`, `${c.name} (${c.member}) expires ${day(c.expiresAt)}.${cents ? stake(v.daysLeft ?? 0, cents) : ''}`, ['cert', c.id]);
       }
       for (const m of await this.svc.memberships(u.id, [], now)) {
         const when = m.expiresAt ?? m.renewalAt;
@@ -209,6 +254,13 @@ export class LoyaltyJobsService {
         const t = alertThreshold(s.view.daysLeft);
         if (!s.current || s.maintained || !t || !s.expiresAt || s.view.risk === 'LOW' || s.view.risk === 'NONE') continue;
         await send(`loy:status:${s.id}:${t}`, `${s.program} ${s.level} status at risk`, `${s.view.headline}. ${s.view.actions[0] ?? ''}`.trim(), ['status', s.id]);
+      }
+      for (const c of await this.svc.cashbackAccounts(u.id)) {
+        if (!c.expiresAt || c.balanceCents <= 0) continue;
+        const days = Math.ceil((c.expiresAt.getTime() - now.getTime()) / 86_400_000);
+        const t = alertThreshold(days);
+        if (!t) continue;
+        await send(`loy:cash:${c.id}:${day(c.expiresAt)}:${t}`, `${c.site} cash back expires in ${days} day(s)`, `${c.member}'s ${usd(c.balanceCents)} at ${c.site} expires ${day(c.expiresAt)}. Request the payout.${stake(days, c.balanceCents)}`, ['cash', c.memberId]);
       }
     }
     return n;

@@ -134,7 +134,7 @@ A typical loop:
 3. `npx prisma migrate deploy` then `npx prisma generate`.
 4. If members' data lives in the new table, register it in `backend/src/domain/data-registry.ts` so export, backup and account deletion include it. A test fails if you forget.
 
-> **Do not run `npm run prisma:sync`.** It copies `database/schema.prisma` over `backend/prisma/schema.prisma`, and that older copy is behind. The backend's copy is the one in use.
+> `backend/prisma/schema.prisma` is the canonical schema. `npm run prisma:sync` copies it to `database/schema.prisma`, which is kept only as a reference copy.
 
 ## Tests
 

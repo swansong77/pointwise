@@ -161,10 +161,34 @@ function memberPointsLines(step: StepResult, u: Understanding): string[] | null 
   return out;
 }
 
+/** "all airline balances", "hotel points", "bank points", "all family loyalty accounts": a household view by kind or by member. */
+function kindLines(step: StepResult, u: Understanding): string[] | null {
+  const n = u.normalized;
+  const accts = arr(obj(step.data).accounts).map(obj);
+  const kind = /\b(airlines?|miles)\b/.test(n) ? 'AIRLINE' : /\bhotels?\b/.test(n) ? 'HOTEL' : /\b(bank|transferable|credit card) (points|rewards|balances?)\b/.test(n) ? 'BANK' : null;
+  const family = /\b(family|household|everyone|all (our|the))\b/.test(n);
+  if (!kind && !family) return null;
+  const shown = kind ? accts.filter((a) => (kind === 'BANK' ? a.isBankCurrency === true : str(a.kind) === kind && a.isBankCurrency !== true)) : accts;
+  const label = kind === 'AIRLINE' ? 'airline miles' : kind === 'HOTEL' ? 'hotel points' : kind === 'BANK' ? 'bank points' : 'loyalty accounts';
+  if (!shown.length) return [`No ${label} recorded yet.`];
+  const value = shown.reduce((s, a) => s + (num(a.valueCents) ?? 0), 0);
+  // one line per program with every member's share, largest first
+  const byProgram = new Map<string, Obj[]>();
+  for (const a of shown) byProgram.set(str(a.programName), [...(byProgram.get(str(a.programName)) ?? []), a]);
+  const programs = [...byProgram.entries()].sort((x, y) => y[1].reduce((s, a) => s + (num(a.valueCents) ?? 0), 0) - x[1].reduce((s, a) => s + (num(a.valueCents) ?? 0), 0));
+  const members = new Set(shown.map((a) => str(a.member)));
+  const out = [`${shown.length} ${label === 'loyalty accounts' ? 'accounts' : `${label} account${shown.length === 1 ? '' : 's'}`} across ${members.size} member${members.size === 1 ? '' : 's'}, worth about ${usd(value)}.`];
+  for (const [program, as] of programs.slice(0, 12)) {
+    const total = as.reduce((s, a) => s + (num(a.balance) ?? 0), 0);
+    out.push(`• ${program}: ${total.toLocaleString('en-US')} ${str(as[0].unit)} — ${as.map((a) => `${str(a.member)} ${(num(a.balance) ?? 0).toLocaleString('en-US')}`).join(', ')}`);
+  }
+  return out;
+}
+
 /** Points: keep the accounts of the program the question is about. */
 function pointsLines(step: StepResult, u: Understanding): string[] | null {
   const words = brandWords(u);
-  if (!words.length) return memberPointsLines(step, u);
+  if (!words.length) return kindLines(step, u) ?? memberPointsLines(step, u);
   const accts = arr(obj(step.data).accounts).map(obj).filter((a) => words.some((w) => str(a.programName).toLowerCase().includes(w)));
   if (!accts.length) return [`No ${[...u.entities.programs.map((p) => p.name), ...u.entities.hotels, ...u.entities.airlines][0] ?? 'matching'} points found in your accounts.`];
   const total = accts.reduce((s, a) => s + (num(a.balance) ?? 0), 0);

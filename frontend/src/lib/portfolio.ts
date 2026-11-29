@@ -7,6 +7,7 @@ export const RELATIONSHIP_LABEL: Record<Relationship, string> = {
   PARTNER: 'Partner',
   CHILD: 'Child',
   PARENT: 'Parent',
+  BUSINESS_PARTNER: 'Business partner',
   OTHER: 'Other',
 };
 

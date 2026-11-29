@@ -51,10 +51,10 @@ What we looked at and the pattern we took from each. Sources checked in this rev
 |---|---|---|---|
 | 1 | 🏠 **Home** | `/dashboard` | Today · Action Center · Chief of Staff · Notifications |
 | 2 | 💳 **Cards & Benefits** | `/cards` (hub) | Overview · Wallet · Portfolio · Benefits (All · Audit · Reconcile) · Offers (My offers · Inventory · Expirations · Savings · Automation · Market · Intelligence · Merchants) · Credits* · Annual Fees* · Applications · 5/24 · Spending |
-| 3 | ✈️ **Loyalty** | `/loyalty` | Overview · Airlines · Hotels* · Bank Rewards* · Points Balances · Elite Status · Transfer Bonuses · Shopping Programs · Program Directory* |
-| 4 | 🎟️ **Certificates** | `/certificates` (hub) | Overview · Free Nights* · Companion* · Upgrades* · Travel Credits* · Expirations* · Redemption Opportunities* |
+| 3 | ✈️ **Loyalty** | `/loyalty` | Overview · Airlines · Hotels · Bank Rewards · Points Balances · Elite Status · Transfer Bonuses · Shopping Programs · Program Directory |
+| 4 | 🎟️ **Certificates** | `/certificates` (hub) | Overview · Free Nights · Companion · Upgrades · Travel Credits · Expirations · Redemption Opportunities |
 | 5 | 🗺️ **Planning** | `/planning` (hub) | Overview · Shopping Planner · Travel Planner · Award Planner · Goals* · Opportunities* · Nearby · Calculator |
-| 6 | 📈 **Analytics** | `/analytics` (hub) | Overview · Value Created* · Household* · Offers* · Rewards* · Spending* · Forecasting* |
+| 6 | 📈 **Analytics** | `/analytics` (hub) | Overview · Value Created · Household* · Offers* · Rewards* · Spending* · Forecasting* |
 | 7 | 🧭 **AI Copilot** | `/copilot` | Copilot · AI Chat · Recommendations* · Reports* · Agent Center* · Search History |
 | 8 | 👪 **Household** | `/household` | Members · Shared Offers · Family Dashboard* · Permissions* |
 | 9 | ⚙️ **Settings** | `/settings` | Settings · Import · Integrations* · Sync Status · Brand Logos · _admins also see:_ Admin · AI & MCP · Card Data · Cash-back Admin · System Health · Backup |

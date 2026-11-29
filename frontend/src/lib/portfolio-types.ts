@@ -1,6 +1,6 @@
 /** Response types for the portfolio, benefits, 5/24, household and import endpoints. */
 
-export type Relationship = 'SELF' | 'SPOUSE' | 'PARTNER' | 'CHILD' | 'PARENT' | 'OTHER';
+export type Relationship = 'SELF' | 'SPOUSE' | 'PARTNER' | 'CHILD' | 'PARENT' | 'BUSINESS_PARTNER' | 'OTHER';
 export type BenefitStatus = 'UNUSED' | 'PARTIAL' | 'COMPLETED' | 'EXPIRED' | 'EXPIRING_SOON';
 export type BenefitPeriod = 'MONTHLY' | 'QUARTERLY' | 'SEMIANNUAL' | 'ANNUAL' | 'MULTI_YEAR';
 
