@@ -40,6 +40,28 @@ rand_hex() { openssl rand -hex "${1:-32}"; }
 # a password that satisfies the sign-up rules (10+ characters, a letter and a non-letter), easy to read aloud
 rand_password() { printf '%s-%s' "$(openssl rand -base64 24 | tr -dc 'a-zA-Z' | cut -c1-12)" "$(openssl rand -hex 3)"; }
 
+# ── the sync services (LoyaltySync, BenefitSync) ────────────────────────────────
+# An API key for a sync service: lsk_<prefix>_<secret> (the services store only its hash).
+rand_sync_key() { printf 'lsk_%s_%s' "$1$(openssl rand -hex 4)" "$(openssl rand -hex 24)"; }
+
+# Adds whatever sync-service secret is missing (first install, or a server installed before the services existed). Existing
+# values are never changed: the master keys encrypt what members connected, and a new one would make that unreadable.
+ensure_sync_keys() {
+  local added=0
+  [ -n "$(env_get LS_MASTER_KEY)" ] || { env_set LS_MASTER_KEY "$(rand_hex 32)"; added=1; }
+  [ -n "$(env_get BS_MASTER_KEY)" ] || { env_set BS_MASTER_KEY "$(rand_hex 32)"; added=1; }
+  [ -n "$(env_get LS_ADMIN_KEY)" ] || { env_set LS_ADMIN_KEY "$(rand_sync_key lsadm)"; added=1; }
+  [ -n "$(env_get BS_ADMIN_KEY)" ] || { env_set BS_ADMIN_KEY "$(rand_sync_key bsadm)"; added=1; }
+  [ -n "$(env_get LOYALTYSYNC_API_KEY)" ] || { env_set LOYALTYSYNC_API_KEY "$(rand_sync_key pwls)"; added=1; }
+  [ -n "$(env_get LOYALTYSYNC_WEBHOOK_SECRET)" ] || { env_set LOYALTYSYNC_WEBHOOK_SECRET "$(rand_hex 32)"; added=1; }
+  [ -n "$(env_get BENEFITSYNC_API_KEY)" ] || { env_set BENEFITSYNC_API_KEY "$(rand_sync_key pwbs)"; added=1; }
+  [ -n "$(env_get BENEFITSYNC_WEBHOOK_SECRET)" ] || { env_set BENEFITSYNC_WEBHOOK_SECRET "$(rand_hex 32)"; added=1; }
+  if [ "$added" = "1" ]; then
+    chmod 600 "$PW_ENV_FILE" 2>/dev/null || true
+    ok "LoyaltySync and BenefitSync keys added to $PW_ENV_FILE (keep LS_MASTER_KEY and BS_MASTER_KEY safe: they encrypt members' connections)"
+  fi
+}
+
 # wait until a service's container reports healthy (or give up after $2 seconds)
 wait_healthy() {
   local svc=$1 timeout=${2:-240} waited=0 id status

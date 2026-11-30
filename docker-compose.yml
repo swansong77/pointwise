@@ -4,8 +4,10 @@
 #   docker compose --profile e2e run --rm e2e            # Playwright E2E against the running stack
 #   docker compose --profile cypress run --rm cypress    # Cypress E2E against the running stack
 # Services: frontend · backend · worker · scheduler · notification-service · postgres · redis · mailhog · pgadmin
+#           loyaltysync (+worker, mock provider) · benefitsync (+worker, mock issuer)   — start everything: bash start.sh
 #
 # Ports: frontend 3000 · api 4000 (docs /api/docs) · mailhog 8025 · pgadmin 5050 · postgres 5432 · redis 6379
+#        loyaltysync 4100 · benefitsync 4200 · mock loyalty program 4199 · mock card issuer 4299
 name: pointwise
 
 x-backend-env: &backend-env
@@ -90,15 +92,14 @@ x-backend-env: &backend-env
   MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
   MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
   CARD_SOURCE_MIN_INTERVAL_MS: ${CARD_SOURCE_MIN_INTERVAL_MS:-5000}
-  # LoyaltySync (optional, profile "loyaltysync"): the separate sync service PointWise reads loyalty updates from.
-  # Empty = off. With the profile: LOYALTYSYNC_URL=http://loyaltysync:4100 and the same key/secret on both sides.
-  LOYALTYSYNC_URL: ${LOYALTYSYNC_URL:-}
-  LOYALTYSYNC_API_KEY: ${LOYALTYSYNC_API_KEY:-}
-  LOYALTYSYNC_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-}
-  # BenefitSync (optional, profile "benefitsync"): card benefits and merchant offers; issuer sign-ins live only there
-  BENEFITSYNC_URL: ${BENEFITSYNC_URL:-}
-  BENEFITSYNC_API_KEY: ${BENEFITSYNC_API_KEY:-}
-  BENEFITSYNC_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-}
+  # LoyaltySync and BenefitSync: the separate sync services, ON by default (PointWise itself never signs in anywhere).
+  # Set LOYALTYSYNC_URL= or BENEFITSYNC_URL= (empty) in .env to turn one off. The same key and secret go to both sides.
+  LOYALTYSYNC_URL: ${LOYALTYSYNC_URL-http://loyaltysync:4100}
+  LOYALTYSYNC_API_KEY: ${LOYALTYSYNC_API_KEY:-lsk_devpointwise_0123456789abcdef0123456789abcdef}
+  LOYALTYSYNC_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-dev-loyaltysync-webhook-secret-change-me-0123456789}
+  BENEFITSYNC_URL: ${BENEFITSYNC_URL-http://benefitsync:4200}
+  BENEFITSYNC_API_KEY: ${BENEFITSYNC_API_KEY:-lsk_devpointwisebs_0123456789abcdef0123456789abcdef}
+  BENEFITSYNC_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-dev-benefitsync-webhook-secret-change-me-0123456789}
 
 # LoyaltySync: a separate service with its own database ("loyaltysync" on the same Postgres) and Redis DB 2.
 x-loyaltysync-env: &loyaltysync-env
@@ -115,8 +116,8 @@ x-loyaltysync-env: &loyaltysync-env
   # where members open the consent / approval pages
   LS_PUBLIC_URL: ${LS_PUBLIC_URL:-http://localhost:4100}
   # PointWise as the first tenant, from the same values the backend uses
-  LS_BOOTSTRAP_TENANT_KEY: ${LOYALTYSYNC_API_KEY:-}
-  LS_BOOTSTRAP_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-}
+  LS_BOOTSTRAP_TENANT_KEY: ${LOYALTYSYNC_API_KEY:-lsk_devpointwise_0123456789abcdef0123456789abcdef}
+  LS_BOOTSTRAP_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-dev-loyaltysync-webhook-secret-change-me-0123456789}
   LS_BOOTSTRAP_WEBHOOK_URL: http://backend:4000/api/v1/integrations/loyaltysync/webhook
   LS_WEBHOOK_HTTP_HOSTS: backend
   # read-only mailbox sync (free OAuth clients)
@@ -124,9 +125,9 @@ x-loyaltysync-env: &loyaltysync-env
   LS_GOOGLE_CLIENT_SECRET: ${LS_GOOGLE_CLIENT_SECRET:-}
   LS_MICROSOFT_CLIENT_ID: ${LS_MICROSOFT_CLIENT_ID:-}
   LS_MICROSOFT_CLIENT_SECRET: ${LS_MICROSOFT_CLIENT_SECRET:-}
-  # the fictional mock provider (profile "loyaltysync-demo"); empty = not registered
-  LS_MOCK_PROVIDER_URL: ${LS_MOCK_PROVIDER_URL:-}
-  LS_MOCK_PROVIDER_PUBLIC_URL: ${LS_MOCK_PROVIDER_PUBLIC_URL:-}
+  # the fictional mock provider (a demo; set LS_MOCK_PROVIDER_URL= to leave it out)
+  LS_MOCK_PROVIDER_URL: ${LS_MOCK_PROVIDER_URL-http://loyaltysync-mock:4199}
+  LS_MOCK_PROVIDER_PUBLIC_URL: ${LS_MOCK_PROVIDER_PUBLIC_URL-http://localhost:4199}
   LS_TICK_MS: ${LS_TICK_MS:-60000}
 
 # BenefitSync: a separate service with its own database ("benefitsync") and Redis DB 3, on the same sync-platform.
@@ -141,17 +142,17 @@ x-benefitsync-env: &benefitsync-env
   BS_HCV_ADDR: ${BS_HCV_ADDR:-}
   BS_HCV_TOKEN: ${BS_HCV_TOKEN:-}
   BS_PUBLIC_URL: ${BS_PUBLIC_URL:-http://localhost:4200}
-  BS_BOOTSTRAP_TENANT_KEY: ${BENEFITSYNC_API_KEY:-}
-  BS_BOOTSTRAP_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-}
+  BS_BOOTSTRAP_TENANT_KEY: ${BENEFITSYNC_API_KEY:-lsk_devpointwisebs_0123456789abcdef0123456789abcdef}
+  BS_BOOTSTRAP_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-dev-benefitsync-webhook-secret-change-me-0123456789}
   BS_BOOTSTRAP_WEBHOOK_URL: http://backend:4000/api/v1/integrations/benefitsync/webhook
   BS_WEBHOOK_HTTP_HOSTS: backend
   BS_GOOGLE_CLIENT_ID: ${BS_GOOGLE_CLIENT_ID:-}
   BS_GOOGLE_CLIENT_SECRET: ${BS_GOOGLE_CLIENT_SECRET:-}
   BS_MICROSOFT_CLIENT_ID: ${BS_MICROSOFT_CLIENT_ID:-}
   BS_MICROSOFT_CLIENT_SECRET: ${BS_MICROSOFT_CLIENT_SECRET:-}
-  # the fictional mock issuer (profile "benefitsync-demo"); empty = not registered
-  BS_MOCK_ISSUER_URL: ${BS_MOCK_ISSUER_URL:-}
-  BS_MOCK_ISSUER_PUBLIC_URL: ${BS_MOCK_ISSUER_PUBLIC_URL:-}
+  # the fictional mock issuer (a demo; set BS_MOCK_ISSUER_URL= to leave it out)
+  BS_MOCK_ISSUER_URL: ${BS_MOCK_ISSUER_URL-http://benefitsync-mock:4299}
+  BS_MOCK_ISSUER_PUBLIC_URL: ${BS_MOCK_ISSUER_PUBLIC_URL-http://localhost:4299}
   BS_TICK_MS: ${BS_TICK_MS:-60000}
 
 services:
@@ -259,7 +260,6 @@ services:
       backend: { condition: service_healthy }
 
   loyaltysync:
-    profiles: ["loyaltysync"]
     build: { context: ./loyaltysync }
     image: pointwise/loyaltysync:local
     environment:
@@ -271,7 +271,6 @@ services:
       redis: { condition: service_healthy }
 
   loyaltysync-worker:
-    profiles: ["loyaltysync"]
     image: pointwise/loyaltysync:local
     environment:
       <<: *loyaltysync-env
@@ -281,15 +280,18 @@ services:
 
   # a fictional loyalty program (OAuth API + web pages) for demos and E2E; imitates no real program
   loyaltysync-mock:
-    profiles: ["loyaltysync-demo"]
     image: node:22-alpine
     command: ["node", "/mock/server.js"]
     volumes:
       - ./loyaltysync/mock-site:/mock:ro
     ports: ["4199:4199"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4199/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   benefitsync:
-    profiles: ["benefitsync"]
     build: { context: ./benefitsync }
     image: pointwise/benefitsync:local
     environment:
@@ -301,7 +303,6 @@ services:
       redis: { condition: service_healthy }
 
   benefitsync-worker:
-    profiles: ["benefitsync"]
     image: pointwise/benefitsync:local
     environment:
       <<: *benefitsync-env
@@ -311,12 +312,16 @@ services:
 
   # a fictional card issuer (OAuth API + web pages with an add-offer button) for demos and E2E; imitates no real issuer
   benefitsync-mock:
-    profiles: ["benefitsync-demo"]
     image: node:22-alpine
     command: ["node", "/mock/server.js"]
     volumes:
       - ./benefitsync/mock-site:/mock:ro
     ports: ["4299:4299"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4299/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   mailhog:
     image: mailhog/mailhog:v1.0.1

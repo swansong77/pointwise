@@ -105,6 +105,7 @@ if [ "$TAILSCALE" = "1" ] && [ "$NEW_ENV" = "0" ] && [ "$(env_get PW_ACCESS)" !=
   die "This server already has its settings. To switch it to Tailscale, run: bash deploy/tailscale.sh"
 fi
 ensure_vapid
+ensure_sync_keys
 case "$(env_get PW_PUBLIC_URL)" in https://pointwise.example.com) die "$PW_ENV_FILE still has the example address. Set PW_PUBLIC_URL and PW_SITE_ADDRESS to your own." ;; esac
 grep -v '^#' "$PW_ENV_FILE" | grep -q CHANGE_ME && die "$PW_ENV_FILE still has CHANGE_ME values. Replace them (or delete the file and run the installer again)."
 pw_compose config -q || die "The settings are not valid (see the message above)."
@@ -123,6 +124,8 @@ say "Waiting for the database, API and web app"
 wait_healthy postgres 120 || die "The database did not become healthy. See: docker compose -f docker-compose.prod.yml logs postgres"
 wait_healthy backend 300 || die "The API did not become healthy. See: docker compose -f docker-compose.prod.yml logs backend"
 wait_healthy frontend 180 || die "The web app did not become healthy. See: docker compose -f docker-compose.prod.yml logs frontend"
+wait_healthy loyaltysync 180 || warn "LoyaltySync did not become healthy (PointWise works without it). See: docker compose -f docker-compose.prod.yml logs loyaltysync"
+wait_healthy benefitsync 180 || warn "BenefitSync did not become healthy (PointWise works without it). See: docker compose -f docker-compose.prod.yml logs benefitsync"
 wait_healthy caddy 60 || die "The web server did not start. See: docker compose -f docker-compose.prod.yml logs caddy"
 if [ "$(env_get PW_ACCESS)" = "tailscale" ]; then ts_serve "$(env_get PW_HTTP_PORT)"; fi
 
@@ -152,9 +155,12 @@ if [ "$NEW_ENV" = "1" ]; then
   warn "Save these now. They cannot be recovered if lost:"
   echo "   $PW_ENV_FILE   holds every secret (copy it to a password manager or an encrypted drive)"
   echo "   Backup passphrase: $BACKUP_PASSPHRASE_NEW   (without it a backup file cannot be read)"
+  echo "   LS_MASTER_KEY / BS_MASTER_KEY in $PW_ENV_FILE encrypt what members connect in LoyaltySync and BenefitSync""
 fi
 echo
 echo "Next: open the address above and follow docs/guides/02-self-host-install.md, part 5 (first sign-in)."
+echo "LoyaltySync and BenefitSync are on: members connect loyalty programs and card issuers in Settings → Integrations"
+echo "(they sign in on the services' own pages at $(env_get PW_PUBLIC_URL)/loyaltysync/ and /benefitsync/; PointWise never sees a password)."
 if [ "$(env_get PW_ACCESS)" = "tailscale" ]; then
   echo "Phones: install Tailscale on each phone, sign in to the same tailnet, open the address, then follow docs/guides/07-phone-app.md."
 fi
