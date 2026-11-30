@@ -90,6 +90,69 @@ x-backend-env: &backend-env
   MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
   MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
   CARD_SOURCE_MIN_INTERVAL_MS: ${CARD_SOURCE_MIN_INTERVAL_MS:-5000}
+  # LoyaltySync (optional, profile "loyaltysync"): the separate sync service PointWise reads loyalty updates from.
+  # Empty = off. With the profile: LOYALTYSYNC_URL=http://loyaltysync:4100 and the same key/secret on both sides.
+  LOYALTYSYNC_URL: ${LOYALTYSYNC_URL:-}
+  LOYALTYSYNC_API_KEY: ${LOYALTYSYNC_API_KEY:-}
+  LOYALTYSYNC_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-}
+  # BenefitSync (optional, profile "benefitsync"): card benefits and merchant offers; issuer sign-ins live only there
+  BENEFITSYNC_URL: ${BENEFITSYNC_URL:-}
+  BENEFITSYNC_API_KEY: ${BENEFITSYNC_API_KEY:-}
+  BENEFITSYNC_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-}
+
+# LoyaltySync: a separate service with its own database ("loyaltysync" on the same Postgres) and Redis DB 2.
+x-loyaltysync-env: &loyaltysync-env
+  NODE_ENV: production
+  LS_PORT: "4100"
+  LS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:-pointwise}@postgres:5432/loyaltysync?schema=public
+  LS_REDIS_URL: redis://redis:6379/2
+  # AES-256-GCM master key for the vault (≥ 32 chars). LS_VAULT=hashicorp + LS_HCV_ADDR/LS_HCV_TOKEN to use Vault OSS instead
+  LS_MASTER_KEY: ${LS_MASTER_KEY:-dev-loyaltysync-master-key-change-me-0123456789}
+  LS_ADMIN_KEY: ${LS_ADMIN_KEY:-lsk_devadmin_0123456789abcdef0123456789abcdef}
+  LS_VAULT: ${LS_VAULT:-local}
+  LS_HCV_ADDR: ${LS_HCV_ADDR:-}
+  LS_HCV_TOKEN: ${LS_HCV_TOKEN:-}
+  # where members open the consent / approval pages
+  LS_PUBLIC_URL: ${LS_PUBLIC_URL:-http://localhost:4100}
+  # PointWise as the first tenant, from the same values the backend uses
+  LS_BOOTSTRAP_TENANT_KEY: ${LOYALTYSYNC_API_KEY:-}
+  LS_BOOTSTRAP_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-}
+  LS_BOOTSTRAP_WEBHOOK_URL: http://backend:4000/api/v1/integrations/loyaltysync/webhook
+  LS_WEBHOOK_HTTP_HOSTS: backend
+  # read-only mailbox sync (free OAuth clients)
+  LS_GOOGLE_CLIENT_ID: ${LS_GOOGLE_CLIENT_ID:-}
+  LS_GOOGLE_CLIENT_SECRET: ${LS_GOOGLE_CLIENT_SECRET:-}
+  LS_MICROSOFT_CLIENT_ID: ${LS_MICROSOFT_CLIENT_ID:-}
+  LS_MICROSOFT_CLIENT_SECRET: ${LS_MICROSOFT_CLIENT_SECRET:-}
+  # the fictional mock provider (profile "loyaltysync-demo"); empty = not registered
+  LS_MOCK_PROVIDER_URL: ${LS_MOCK_PROVIDER_URL:-}
+  LS_MOCK_PROVIDER_PUBLIC_URL: ${LS_MOCK_PROVIDER_PUBLIC_URL:-}
+  LS_TICK_MS: ${LS_TICK_MS:-60000}
+
+# BenefitSync: a separate service with its own database ("benefitsync") and Redis DB 3, on the same sync-platform.
+x-benefitsync-env: &benefitsync-env
+  NODE_ENV: production
+  BS_PORT: "4200"
+  BS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:-pointwise}@postgres:5432/benefitsync?schema=public
+  BS_REDIS_URL: redis://redis:6379/3
+  BS_MASTER_KEY: ${BS_MASTER_KEY:-dev-benefitsync-master-key-change-me-0123456789}
+  BS_ADMIN_KEY: ${BS_ADMIN_KEY:-lsk_devadmin_0123456789abcdef0123456789abcdef}
+  BS_VAULT: ${BS_VAULT:-local}
+  BS_HCV_ADDR: ${BS_HCV_ADDR:-}
+  BS_HCV_TOKEN: ${BS_HCV_TOKEN:-}
+  BS_PUBLIC_URL: ${BS_PUBLIC_URL:-http://localhost:4200}
+  BS_BOOTSTRAP_TENANT_KEY: ${BENEFITSYNC_API_KEY:-}
+  BS_BOOTSTRAP_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-}
+  BS_BOOTSTRAP_WEBHOOK_URL: http://backend:4000/api/v1/integrations/benefitsync/webhook
+  BS_WEBHOOK_HTTP_HOSTS: backend
+  BS_GOOGLE_CLIENT_ID: ${BS_GOOGLE_CLIENT_ID:-}
+  BS_GOOGLE_CLIENT_SECRET: ${BS_GOOGLE_CLIENT_SECRET:-}
+  BS_MICROSOFT_CLIENT_ID: ${BS_MICROSOFT_CLIENT_ID:-}
+  BS_MICROSOFT_CLIENT_SECRET: ${BS_MICROSOFT_CLIENT_SECRET:-}
+  # the fictional mock issuer (profile "benefitsync-demo"); empty = not registered
+  BS_MOCK_ISSUER_URL: ${BS_MOCK_ISSUER_URL:-}
+  BS_MOCK_ISSUER_PUBLIC_URL: ${BS_MOCK_ISSUER_PUBLIC_URL:-}
+  BS_TICK_MS: ${BS_TICK_MS:-60000}
 
 services:
   postgres:
@@ -195,6 +258,66 @@ services:
     depends_on:
       backend: { condition: service_healthy }
 
+  loyaltysync:
+    profiles: ["loyaltysync"]
+    build: { context: ./loyaltysync }
+    image: pointwise/loyaltysync:local
+    environment:
+      <<: *loyaltysync-env
+      ROLE: api
+    ports: ["4100:4100"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  loyaltysync-worker:
+    profiles: ["loyaltysync"]
+    image: pointwise/loyaltysync:local
+    environment:
+      <<: *loyaltysync-env
+      ROLE: worker
+    depends_on:
+      loyaltysync: { condition: service_healthy }
+
+  # a fictional loyalty program (OAuth API + web pages) for demos and E2E; imitates no real program
+  loyaltysync-mock:
+    profiles: ["loyaltysync-demo"]
+    image: node:22-alpine
+    command: ["node", "/mock/server.js"]
+    volumes:
+      - ./loyaltysync/mock-site:/mock:ro
+    ports: ["4199:4199"]
+
+  benefitsync:
+    profiles: ["benefitsync"]
+    build: { context: ./benefitsync }
+    image: pointwise/benefitsync:local
+    environment:
+      <<: *benefitsync-env
+      ROLE: api
+    ports: ["4200:4200"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  benefitsync-worker:
+    profiles: ["benefitsync"]
+    image: pointwise/benefitsync:local
+    environment:
+      <<: *benefitsync-env
+      ROLE: worker
+    depends_on:
+      benefitsync: { condition: service_healthy }
+
+  # a fictional card issuer (OAuth API + web pages with an add-offer button) for demos and E2E; imitates no real issuer
+  benefitsync-mock:
+    profiles: ["benefitsync-demo"]
+    image: node:22-alpine
+    command: ["node", "/mock/server.js"]
+    volumes:
+      - ./benefitsync/mock-site:/mock:ro
+    ports: ["4299:4299"]
+
   mailhog:
     image: mailhog/mailhog:v1.0.1
     platform: linux/amd64
@@ -233,6 +356,24 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
+
+  loyaltysync-tests:
+    profiles: ["loyaltysync-test"]
+    build: { context: ./loyaltysync, target: test }
+    image: pointwise/loyaltysync-test:local
+    environment:
+      LS_TEST_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:-pointwise}@postgres:5432/loyaltysync_test?schema=public
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  benefitsync-tests:
+    profiles: ["benefitsync-test"]
+    build: { context: ./benefitsync, target: test }
+    image: pointwise/benefitsync-test:local
+    environment:
+      BS_TEST_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:-pointwise}@postgres:5432/benefitsync_test?schema=public
+    depends_on:
+      postgres: { condition: service_healthy }
 
   e2e:
     profiles: ["e2e"]

@@ -147,7 +147,7 @@ Retries: BullMQ default (job fails → retained for inspection, `removeOnFail: 5
 
 ## 9. Migrations
 
-- Canonical schema: `database/schema.prisma` → synced to `backend/prisma/schema.prisma` (`npm run prisma:sync`).
+- Canonical schema: `backend/prisma/schema.prisma`; `npm run prisma:sync` copies it to `database/schema.prisma` for reference.
 - Initial migration: `backend/prisma/migrations/20261121000000_init/migration.sql` (26 tables, 42 indexes), generated with `prisma migrate diff --from-empty`.
 - Portfolio revision: `20261122000000_portfolio_benefits` (12 new tables, 10 enums, new WalletCard/Issuer/Profile/NotificationPreference/CreditCard columns, `lastFour` widened to 5) + data backfill (households for existing profile owners; primary profiles → SELF). Generated with `prisma migrate diff --from-migrations … --shadow-database-url`.
 - AI platform: `20261123000000_ai_platform` (11 tables: AiProvider, AiModel, AgentProfile, AiSettings, AiConversation, AiMessage, AiUsage, AiPendingAction, PersonalAccessToken, McpServer, McpTool).

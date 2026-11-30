@@ -133,9 +133,19 @@
       "kind": "AIRLINE"
     },
     {
+      "code": "AMC_STUBS",
+      "name": "AMC Stubs",
+      "kind": "ENTERTAINMENT"
+    },
+    {
       "code": "AS_MILEAGEPLAN",
       "name": "Alaska Mileage Plan",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "AVIS_PREFERRED",
+      "name": "Avis Preferred",
+      "kind": "RENTAL_CAR"
     },
     {
       "code": "B6_TRUEBLUE",
@@ -146,6 +156,11 @@
       "code": "BA_AVIOS",
       "name": "British Airways Executive Club",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "BPME_REWARDS",
+      "name": "BPme Rewards",
+      "kind": "GAS"
     },
     {
       "code": "BW_REWARDS",
@@ -168,6 +183,11 @@
       "kind": "CRUISE"
     },
     {
+      "code": "CVS_EXTRACARE",
+      "name": "CVS ExtraCare",
+      "kind": "MERCHANT"
+    },
+    {
       "code": "DINING_PROGRAM",
       "name": "Dining rewards program (other)",
       "kind": "DINING"
@@ -183,14 +203,29 @@
       "kind": "AIRLINE"
     },
     {
+      "code": "ENTERTAINMENT_PROGRAM",
+      "name": "Entertainment rewards (other)",
+      "kind": "ENTERTAINMENT"
+    },
+    {
       "code": "EY_GUEST",
       "name": "Etihad Guest",
       "kind": "AIRLINE"
     },
     {
+      "code": "GAS_PROGRAM",
+      "name": "Gas rewards (other)",
+      "kind": "GAS"
+    },
+    {
       "code": "HA_HAWAIIANMILES",
       "name": "HawaiianMiles",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "HERTZ_GOLD",
+      "name": "Hertz Gold Plus Rewards",
+      "kind": "RENTAL_CAR"
     },
     {
       "code": "HH_HONORS",
@@ -203,9 +238,29 @@
       "kind": "HOTEL"
     },
     {
+      "code": "KROGER_REWARDS",
+      "name": "Kroger Rewards",
+      "kind": "MERCHANT"
+    },
+    {
       "code": "MAR_BONVOY",
       "name": "Marriott Bonvoy",
       "kind": "HOTEL"
+    },
+    {
+      "code": "MERCHANT_PROGRAM",
+      "name": "Merchant rewards (other)",
+      "kind": "MERCHANT"
+    },
+    {
+      "code": "NATIONAL_EC",
+      "name": "National Emerald Club",
+      "kind": "RENTAL_CAR"
+    },
+    {
+      "code": "PAYPAL_REWARDS",
+      "name": "PayPal Rewards",
+      "kind": "MERCHANT"
     },
     {
       "code": "QR_PRIVILEGE",
@@ -218,6 +273,11 @@
       "kind": "SHOPPING"
     },
     {
+      "code": "REGAL_CROWN",
+      "name": "Regal Crown Club",
+      "kind": "ENTERTAINMENT"
+    },
+    {
       "code": "RENTAL_PROGRAM",
       "name": "Rental car program (other)",
       "kind": "RENTAL_CAR"
@@ -226,6 +286,16 @@
       "code": "RETAIL_REWARDS",
       "name": "Retail rewards (other)",
       "kind": "RETAIL"
+    },
+    {
+      "code": "SBUX_REWARDS",
+      "name": "Starbucks Rewards",
+      "kind": "MERCHANT"
+    },
+    {
+      "code": "SHELL_FUEL",
+      "name": "Shell Fuel Rewards",
+      "kind": "GAS"
     },
     {
       "code": "SHOP_PORTAL",
@@ -238,6 +308,11 @@
       "kind": "AIRLINE"
     },
     {
+      "code": "TARGET_CIRCLE",
+      "name": "Target Circle",
+      "kind": "MERCHANT"
+    },
+    {
       "code": "UA_MILEAGEPLUS",
       "name": "United MileagePlus",
       "kind": "AIRLINE"
@@ -246,6 +321,16 @@
       "code": "VS_FLYINGCLUB",
       "name": "Virgin Atlantic Flying Club",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "WALGREENS_CASH",
+      "name": "Walgreens myWalgreens",
+      "kind": "MERCHANT"
+    },
+    {
+      "code": "WALMART_REWARDS",
+      "name": "Walmart Rewards",
+      "kind": "MERCHANT"
     },
     {
       "code": "WN_RAPIDREWARDS",

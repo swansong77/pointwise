@@ -74,7 +74,7 @@ test.describe('Section navigation', () => {
   test('PW-NAV-05 coming-soon pages explain themselves and link onward', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    for (const path of ['/cards/annual-fees', '/certificates/free-nights', '/analytics/value-created', '/copilot/agents', '/household/permissions', '/settings/integrations']) {
+    for (const path of ['/cards/annual-fees', '/planning/goals', '/analytics/forecasting', '/copilot/agents', '/household/permissions']) {
       await page.goto(path);
       await expect(page.getByTestId('stub-page')).toBeVisible();
       await expect(page.locator('main h1')).toBeVisible();

@@ -1,0 +1,118 @@
+// LoyaltySync domain models (the warehouse). Combined with sync-platform/prisma/platform.prisma into schema.prisma.
+
+// platform:extend Member
+//   accounts LoyaltyAccount[]
+// platform:end
+
+enum ProgramKind {
+  AIRLINE
+  HOTEL
+  BANK
+  CASHBACK
+  MERCHANT
+  GAS
+  DINING
+  ENTERTAINMENT
+  CAR_RENTAL
+  OTHER
+}
+
+model LoyaltyAccount {
+  id            String      @id @default(uuid())
+  tenantId      String
+  memberId      String
+  provider      String      @db.VarChar(40)
+  programType   ProgramKind
+  /// last four only; the full number, when known, is encrypted in accountNumberEnc
+  accountLast4  String?     @db.VarChar(6)
+  accountNumberEnc String?
+  statusLevel   String?     @db.VarChar(60)
+  balance       Int         @default(0)
+  pendingBalance Int?
+  estimatedValueCents Int?
+  expiresAt     DateTime?
+  lastSyncAt    DateTime?
+  lastTier      SyncTier?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  member        Member      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  balances      BalanceSnapshot[]
+  statuses      StatusSnapshot[]
+  certificates  Certificate[]
+
+  @@unique([memberId, provider])
+  @@index([tenantId])
+}
+
+/// Append-only history: one row per observed balance.
+model BalanceSnapshot {
+  id        String   @id @default(uuid())
+  accountId String
+  balance   Int
+  pending   Int?
+  tier      SyncTier
+  observedAt DateTime
+  account   LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, observedAt])
+}
+
+model StatusSnapshot {
+  id        String   @id @default(uuid())
+  accountId String
+  level     String   @db.VarChar(60)
+  validThrough DateTime?
+  progress  Int?
+  required  Int?
+  observedAt DateTime
+  account   LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([accountId, observedAt])
+}
+
+enum CertificateCategory {
+  FREE_NIGHT
+  COMPANION
+  UPGRADE
+  TRAVEL_CREDIT
+  ECREDIT
+  TRAVEL_BANK
+  OTHER
+}
+
+model Certificate {
+  id         String   @id @default(uuid())
+  tenantId   String
+  accountId  String
+  /// provider's id or a hash of name + expiry, for dedupe
+  externalKey String  @db.VarChar(120)
+  category   CertificateCategory
+  name       String   @db.VarChar(160)
+  quantity   Int      @default(1)
+  valueCents Int?
+  pointCap   Int?
+  expiresAt  DateTime?
+  used       Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  account    LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalKey])
+  @@index([tenantId, expiresAt])
+}
+
+model CashbackAccount {
+  id           String   @id @default(uuid())
+  tenantId     String
+  memberId     String
+  provider     String   @db.VarChar(40)
+  balanceCents Int      @default(0)
+  pendingCents Int      @default(0)
+  lifetimeCents Int     @default(0)
+  expiresAt    DateTime?
+  lastSyncAt   DateTime?
+  updatedAt    DateTime @updatedAt
+
+  @@unique([memberId, provider])
+  @@index([tenantId])
+}

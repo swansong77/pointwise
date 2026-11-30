@@ -1,0 +1,146 @@
+import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { PrismaService } from '../common/prisma.service';
+import { LsEvent, mapLoyaltySyncEvent } from '../domain/loyaltysync-events';
+import { isFor, verifySyncSignature } from '../domain/sync-events';
+import { LoyaltyIngestService } from '../loyalty/loyalty-ingest.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { LoyaltySyncClient, loyaltySyncConfigured } from './loyaltysync.client';
+
+/** PointWise relationships → LoyaltySync's (same names; anything else is OTHER). */
+const REL = new Set(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'BUSINESS_PARTNER']);
+
+@Injectable()
+export class LoyaltySyncService {
+  private readonly log = new Logger('LoyaltySync');
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly client: LoyaltySyncClient,
+    private readonly ingest: LoyaltyIngestService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  async status(userId: string) {
+    const enabled = loyaltySyncConfigured();
+    let links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+    let connectors: Array<{ provider: string; tier: string; name: string }> = [];
+    if (enabled) {
+      connectors = (await this.client.providers().catch(() => ({ connectors: [] }))).connectors;
+      // a link waiting for consent changes state on LoyaltySync's page, not here: ask once when the page is opened
+      const waiting = links.filter((l) => l.status === 'PENDING_CONSENT');
+      for (const l of waiting) {
+        const remote = await this.client.link(l.remoteLinkId).catch(() => null);
+        if (remote && remote.status !== l.status) await this.prisma.loyaltySyncLink.update({ where: { id: l.id }, data: { status: remote.status } });
+      }
+      if (waiting.length) links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+    }
+    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt })) };
+  }
+
+  /** Starts a connection for one of the member's loyalty accounts (or a mailbox). Returns LoyaltySync's consent page. */
+  async connect(userId: string, dto: { provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; loyaltyAccountId?: string; profileId?: string }) {
+    let profileId = dto.profileId;
+    if (dto.loyaltyAccountId) {
+      const a = await this.prisma.loyaltyAccount.findFirst({ where: { id: dto.loyaltyAccountId, userId }, select: { profileId: true } });
+      if (!a) throw new NotFoundException('Loyalty account not found');
+      profileId = a.profileId;
+    } else if (dto.tier !== 'EMAIL') throw new BadRequestException('Choose the loyalty account to keep up to date');
+    const profile = profileId ? await this.prisma.profile.findFirst({ where: { id: profileId, userId } }) : await this.prisma.profile.findFirst({ where: { userId, relationship: 'SELF' } });
+    if (!profile) throw new NotFoundException('Household member not found');
+    const h = await this.client.household(userId, 'PointWise household');
+    const m = await this.client.member(h.id, profile.id, profile.nickname, REL.has(profile.relationship) ? profile.relationship : 'OTHER');
+    const r = await this.client.createLink(m.id, dto.provider, dto.tier);
+    await this.prisma.loyaltySyncLink.upsert({
+      where: { userId_remoteLinkId: { userId, remoteLinkId: r.link.id } },
+      create: { userId, profileId: profile.id, loyaltyAccountId: dto.loyaltyAccountId ?? null, remoteMemberId: m.id, remoteLinkId: r.link.id, provider: r.link.provider, tier: r.link.tier, status: r.link.status },
+      update: { loyaltyAccountId: dto.loyaltyAccountId ?? undefined, status: r.link.status },
+    });
+    return { connectUrl: r.connectUrl };
+  }
+
+  private async own(userId: string, id: string) {
+    const l = await this.prisma.loyaltySyncLink.findFirst({ where: { id, userId } });
+    if (!l) throw new NotFoundException('Connection not found');
+    return l;
+  }
+
+  async refresh(userId: string, id: string) {
+    const l = await this.own(userId, id);
+    const remote = await this.client.link(l.remoteLinkId);
+    await this.prisma.loyaltySyncLink.update({ where: { id }, data: { status: remote.status } });
+    return remote;
+  }
+
+  async syncNow(userId: string, id: string) {
+    const l = await this.own(userId, id);
+    return this.client.sync(l.remoteLinkId);
+  }
+
+  async resume(userId: string, id: string) {
+    const l = await this.own(userId, id);
+    const r = await this.client.resume(l.remoteLinkId);
+    await this.prisma.loyaltySyncLink.update({ where: { id }, data: { status: 'ACTIVE', notice: null, actionUrl: null } });
+    return r;
+  }
+
+  async disconnect(userId: string, id: string) {
+    const l = await this.own(userId, id);
+    await this.client.disconnect(l.remoteLinkId).catch((e) => this.log.warn(`remote disconnect failed: ${(e as Error).message}`));
+    await this.prisma.loyaltySyncLink.delete({ where: { id } });
+    return { removed: true };
+  }
+
+  /**
+   * Signed event from LoyaltySync. Verified, deduplicated by event id, then applied through the same ingest funnel as
+   * email and statements (provenance, reliability, conflicts). Returns what happened, for the receipt.
+   */
+  async webhook(raw: Buffer, signature: string | undefined, now = new Date()): Promise<{ outcome: string }> {
+    const body = raw.toString('utf8');
+    if (!verifySyncSignature(process.env.LOYALTYSYNC_WEBHOOK_SECRET ?? '', body, signature, now)) throw new UnauthorizedException('Bad signature');
+    let e: LsEvent;
+    try {
+      e = JSON.parse(body) as LsEvent;
+    } catch {
+      throw new BadRequestException('Not JSON');
+    }
+    if (!e?.id || !e.type || !e.member?.id || !isFor(e, 'loyaltysync')) throw new BadRequestException('Not a LoyaltySync event');
+    if (await this.prisma.syncReceipt.findUnique({ where: { eventId: e.id } })) return { outcome: 'DUPLICATE' };
+    const outcome = await this.handle(e, now);
+    await this.prisma.syncReceipt.create({ data: { eventId: e.id.slice(0, 64), service: 'loyaltysync', userId: outcome.userId, type: e.type.slice(0, 40), outcome: outcome.outcome.slice(0, 40) } }).catch(() => undefined);
+    return { outcome: outcome.outcome };
+  }
+
+  private async handle(e: LsEvent, now: Date): Promise<{ userId: string | null; outcome: string }> {
+    // events from the daily scan carry no link: the member's link for the same provider is the one that made the account
+    const provider = e.subject?.provider ?? e.account?.provider ?? e.observations[0]?.provider ?? null;
+    const link = e.link
+      ? await this.prisma.loyaltySyncLink.findFirst({ where: { remoteLinkId: e.link.id } })
+      : provider
+        ? await this.prisma.loyaltySyncLink.findFirst({ where: { remoteMemberId: e.member.id, provider, loyaltyAccountId: { not: null } } })
+        : null;
+    const anyLink = link ?? (await this.prisma.loyaltySyncLink.findFirst({ where: { remoteMemberId: e.member.id } }));
+    if (!anyLink) return { userId: null, outcome: 'UNKNOWN_MEMBER' };
+    const userId = anyLink.userId;
+    const m = mapLoyaltySyncEvent(e);
+    if (m.kind === 'NOTICE' && link) {
+      await this.prisma.loyaltySyncLink.update({ where: { id: link.id }, data: { status: m.notice!.status ?? link.status, notice: m.notice!.text, actionUrl: m.notice!.actionUrl, lastEventAt: now } });
+      await this.notifications.notify(userId, 'LOYALTY_STALE', `${link.provider}: ${e.type === 'SyncDisabled' ? 'automatic sync is off' : 'action needed'}`, m.notice!.text, '/settings/integrations', `ls:${e.id}`, { profileId: link.profileId });
+      return { userId, outcome: 'NOTICE' };
+    }
+    if (m.kind !== 'OBSERVATIONS') return { userId, outcome: 'IGNORED' };
+    // an account-scoped link updates exactly the account it was made for; a mailbox link resolves by program code
+    const target = link?.loyaltyAccountId ?? null;
+    let programCode = m.provider ?? 'UNKNOWN';
+    if (target) {
+      const a = await this.prisma.loyaltyAccount.findFirst({ where: { id: target, userId }, include: { program: { select: { code: true } }, currency: { select: { code: true } } } });
+      if (!a) return { userId, outcome: 'ACCOUNT_GONE' };
+      programCode = a.program?.code ?? a.currency?.code ?? programCode;
+    }
+    const r = await this.ingest.apply(
+      { userId, programCode, sourceType: m.sourceType, method: `loyaltysync:${e.link?.tier ?? 'scan'}:${m.provider ?? ''}`.slice(0, 60), evidenceHash: `ls:${e.id}`, memberDigits: m.last4, profileId: anyLink.profileId, accountId: target ?? undefined, reliability: m.reliability ?? undefined, now },
+      m.observations,
+    );
+    if (link) await this.prisma.loyaltySyncLink.update({ where: { id: link.id }, data: { lastEventAt: now, ...(link.status === 'PENDING_CONSENT' || link.status === 'NEEDS_ATTENTION' ? { status: 'ACTIVE', notice: null, actionUrl: null } : {}) } });
+    return { userId, outcome: r.unmatched ? 'UNMATCHED' : `APPLIED_${r.applied}` };
+  }
+}

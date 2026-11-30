@@ -11,21 +11,17 @@ export class CreateOfferAccountDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() profileId?: string;
   @ApiProperty({ description: 'who the account belongs to, e.g. "Alex - Platinum"' }) @IsString() @MinLength(1) @MaxLength(80) holderLabel: string;
   @ApiProperty({ enum: KINDS }) @IsIn(KINDS) connectorKind: (typeof KINDS)[number];
-  @ApiPropertyOptional({ description: 'write-only; encrypted at rest, never returned' }) @IsOptional() @IsString() @MaxLength(200) username?: string;
-  @ApiPropertyOptional({ description: 'write-only; encrypted at rest, never returned' }) @IsOptional() @IsString() @MaxLength(200) password?: string;
   @ApiPropertyOptional({ enum: MFA }) @IsOptional() @IsIn(MFA) mfaMethod?: (typeof MFA)[number];
   @ApiPropertyOptional({ enum: CADENCE }) @IsOptional() @IsIn(CADENCE) cadence?: (typeof CADENCE)[number];
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(23) syncHour?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) timezone?: string;
   @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(20) @IsUUID('all', { each: true }) walletCardIds?: string[];
-  @ApiPropertyOptional({ description: 'opt in to server-side login; requires ackTermsRisk' }) @IsOptional() @IsBoolean() automationOptIn?: boolean;
+  @ApiPropertyOptional({ description: 'opt in to automatic reading (mock issuer); requires ackTermsRisk' }) @IsOptional() @IsBoolean() automationOptIn?: boolean;
   @ApiPropertyOptional({ description: 'the member has read the terms-risk note for this issuer' }) @IsOptional() @IsBoolean() ackTermsRisk?: boolean;
 }
 
 export class UpdateOfferAccountDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(80) holderLabel?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) username?: string;
-  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) password?: string;
   @ApiPropertyOptional({ enum: MFA }) @IsOptional() @IsIn(MFA) mfaMethod?: (typeof MFA)[number];
   @ApiPropertyOptional({ enum: CADENCE }) @IsOptional() @IsIn(CADENCE) cadence?: (typeof CADENCE)[number];
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(23) syncHour?: number;
@@ -34,10 +30,6 @@ export class UpdateOfferAccountDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() automationOptIn?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() ackTermsRisk?: boolean;
   @ApiPropertyOptional({ description: 'clear the lock after repeated login failures' }) @IsOptional() @IsBoolean() unlock?: boolean;
-}
-
-export class MfaDto {
-  @ApiProperty() @IsString() @MinLength(4) @MaxLength(12) code: string;
 }
 
 export class SyncDto {

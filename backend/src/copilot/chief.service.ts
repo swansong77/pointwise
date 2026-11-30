@@ -1,3 +1,4 @@
+import { ValueCreatedService } from '../analytics/value-created.service';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { Briefing, periodKey } from '../domain/copilot-brief';
@@ -5,7 +6,7 @@ import { isHidden } from '../domain/copilot-memory';
 import { CopilotPlan, PlanItem, renewalsWithin } from '../domain/copilot-plan';
 import { isTravel, LifeEstimate, LifeKindName } from '../domain/cos-life';
 import { executiveBrief, ExecSummary, factLine, summarize } from '../domain/cos-brief';
-import { membershipItems, statusItems } from '../domain/cos-extra';
+import { cashbackItems, certificateUseItems, membershipItems, statusItems, transferItems, travelCreditItems } from '../domain/cos-extra';
 import { recoveryOf, Recovery, RecoverySignals } from '../domain/cos-recovery';
 import { byScore, CENTER_LABEL, CENTER_ORDER, CenterHorizon, ExecItem, toExecItem } from '../domain/cos-score';
 import { annualOutlook, scoreCards, ScoreSignals } from '../domain/cos-scores';
@@ -55,6 +56,7 @@ export class ChiefService {
     private readonly dashboards: OfferDashboardsService,
     private readonly goals: GoalsService,
     private readonly life: LifeEventsService,
+    private readonly valueCreated: ValueCreatedService,
   ) {}
 
   /** every item the Chief of Staff would put in front of the member, highest priority first */
@@ -62,9 +64,27 @@ export class ChiefService {
     const [a, extra] = await Promise.all([this.copilot.agenda(userId, 'RESEARCH', 'What should I do this month?', now, { limit: MAX_ITEMS }), Promise.all(EXTRA_STEPS.map((st) => this.search.runStep(userId, st, now)))]);
     const [renew, members, status] = extra;
     const seen = new Set(a.plan.items.map((i) => i.id));
-    const more = [...(renew.ok ? renewalsWithin(366, 6)(renew.data, now) : []), ...(members.ok ? membershipItems(members.data, now) : []), ...(status.ok ? statusItems(status.data) : []), ...(await this.lifeItems(userId, now))].filter((i) => !seen.has(i.id) && !isHidden(a.decisions.get(i.id), now));
+    const more = [...(renew.ok ? renewalsWithin(366, 6)(renew.data, now) : []), ...(members.ok ? membershipItems(members.data, now) : []), ...(status.ok ? statusItems(status.data) : []), ...(await this.lifeItems(userId, now)), ...(await this.trackerItems(userId, now))].filter((i) => !seen.has(i.id) && !isHidden(a.decisions.get(i.id), now));
     const items = [...a.plan.items, ...more].map((i) => toExecItem(i, now)).sort(byScore).slice(0, MAX_ITEMS);
     return { items, plan: a.plan };
+  }
+
+  /** travel credits, cash back, certificates with a hotel already matched, and the transfers saved trips need */
+  private async trackerItems(userId: string, now: Date): Promise<PlanItem[]> {
+    try {
+      const [exp, cash, ops, trips] = await Promise.all([this.loyalty.expirationDashboard(userId, now), this.loyalty.cashbackAccounts(userId), this.loyalty.certificateIntelligence(userId, [], now), this.loyalty.trips(userId)]);
+      const soon = trips.filter((t) => t.dateFrom > now && t.dateFrom.getTime() - now.getTime() <= 180 * DAY).slice(0, 3);
+      const plans = await Promise.all(
+        soon.map(async (t) => {
+          const nights = Math.max(1, Math.min(30, Math.round((t.dateTo.getTime() - t.dateFrom.getTime()) / DAY)));
+          const p = await this.loyalty.redemptionPlan(userId, { destination: t.destination, nights, travelers: 2, include: 'FLIGHT' }, now);
+          return { id: t.id, destination: t.destination, daysToTrip: Math.floor((t.dateFrom.getTime() - now.getTime()) / DAY), step: p.steps.find((s) => s.kind === 'TRANSFER') ?? null };
+        }),
+      );
+      return [...travelCreditItems(exp.all.map((x) => ({ type: x.type, label: x.label, owner: x.owner, daysLeft: x.daysLeft, valueCents: x.valueCents, refId: x.refId }))), ...cashbackItems(cash, now), ...certificateUseItems(ops), ...transferItems(plans)];
+    } catch {
+      return [];
+    }
   }
 
   /** upcoming life events as things to prepare for; the event's own title shows on the member's page and never in a redacted view */
@@ -174,7 +194,7 @@ export class ChiefService {
    * and an estimate of the year. Every number comes from an engine that already exists.
    */
   async commandCenter(userId: string, now = new Date()) {
-    const [{ items, plan }, val, health, savings, summary, totals, goals, members, certs, sig] = await Promise.all([
+    const [{ items, plan }, val, health, savings, summary, totals, goals, members, certs, sig, vc] = await Promise.all([
       this.items(userId, now),
       this.loyalty.valuation(userId, [], now),
       this.loyaltyAuto.health(userId, [], now).catch(() => null),
@@ -185,6 +205,7 @@ export class ChiefService {
       this.loyalty.memberships(userId, [], now),
       this.loyalty.certificates(userId, undefined, now),
       this.recoverySignals(userId, now),
+      this.valueCreated.score(userId, now).catch(() => null),
     ]);
     const kind = (k: string) => items.filter((i) => i.facts.kind === k);
     const offers = [...kind('OFFER_ACTIVATE'), ...kind('OFFER_EXPIRING')];
@@ -197,7 +218,7 @@ export class ChiefService {
       travel: {
         membershipsValid: members.filter((m) => m.view.state === 'ACTIVE').length,
         membershipsExpiring: members.filter((m) => m.view.state === 'EXPIRING').length,
-        certificatesUsable: certs.filter((c) => c.view.effectiveStatus === 'AVAILABLE').length,
+        certificatesUsable: certs.filter((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED')).length,
         certificatesExpiring: kind('CERTIFICATE_EXPIRING').length,
         points: val.totalPoints,
         activeBonus: kind('TRANSFER_BONUS').length > 0,
@@ -229,6 +250,9 @@ export class ChiefService {
         expiringAssetsCents: items.reduce((s, i) => s + i.impact.atRiskCents, 0),
         recentSavingsCents: thisMonth,
         savingsThisYearCents: savings.totals.savedCents,
+        // offers and credits plus redeemed certificates and points, points kept, fees saved and cash back (analytics/value-created)
+        valueCreatedThisYearCents: vc?.annual.totalCents ?? savings.totals.savedCents,
+        valueCreatedLifetimeCents: vc?.lifetime.totalCents ?? null,
         opportunitiesCount: created.length,
         opportunitiesCents: created.reduce((s, i) => s + i.impact.createdCents + i.impact.futureCents, 0),
         projectedSavingsCents: outlook.projectedAdditionalCents,

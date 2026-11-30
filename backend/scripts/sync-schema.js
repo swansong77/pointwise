@@ -1,9 +1,9 @@
-// Copies the canonical schema (../database/schema.prisma) into prisma/ so the backend is self-contained
-// for Docker builds. Run after editing the canonical schema.
+// The canonical schema is backend/prisma/schema.prisma (the one Prisma, migrations and Docker use).
+// This copies it to ../database/schema.prisma so the documentation copy stays current. It used to copy the other way,
+// which would have overwritten newer models with an older file.
 const fs = require('fs');
 const path = require('path');
-const src = path.resolve(__dirname, '../../database/schema.prisma');
-const dst = path.resolve(__dirname, '../prisma/schema.prisma');
-if (!fs.existsSync(src)) { console.log('canonical schema not found; keeping', dst); process.exit(0); }
+const src = path.resolve(__dirname, '../prisma/schema.prisma');
+const dst = path.resolve(__dirname, '../../database/schema.prisma');
 fs.copyFileSync(src, dst);
 console.log('synced', src, '->', dst);

@@ -1,0 +1,181 @@
+// BenefitSync domain: the benefit catalog, the household's cards, benefit periods and usage, merchant offers and
+// member-approved offer additions.
+
+// platform:extend Member
+//   cards CardAccount[]
+// platform:end
+
+enum BenefitSchedule {
+  MONTHLY
+  QUARTERLY
+  SEMIANNUAL
+  ANNUAL
+  CARDMEMBER_YEAR
+  ONE_TIME
+}
+
+/// Catalog: what a card product gives, per period. Seeded from src/core/benefit-catalog.ts (unverified until checked).
+model BenefitDefinition {
+  id                 String          @id @default(uuid())
+  code               String          @unique @db.VarChar(80)
+  issuer             String          @db.VarChar(40)
+  product            String          @db.VarChar(60)
+  name               String          @db.VarChar(120)
+  category           String          @db.VarChar(40)
+  valueCents         Int
+  schedule           BenefitSchedule
+  /// {"12": 3500}: a different value in some periods (by month number for monthly credits)
+  overrides          Json?
+  enrollmentRequired Boolean         @default(false)
+  terms              String?         @db.VarChar(500)
+  /// lower-case merchant words that identify a use (statement credit text, a purchase)
+  merchants          String[]
+  verified           Boolean         @default(false)
+  source             String?         @db.VarChar(300)
+  instances          BenefitInstance[]
+}
+
+model CardAccount {
+  id          String    @id @default(uuid())
+  tenantId    String
+  memberId    String
+  issuer      String    @db.VarChar(40)
+  product     String    @db.VarChar(60)
+  /// the provider's key for the card (or "manual:<last4>"), unique per member
+  externalKey String    @db.VarChar(120)
+  last4       String?   @db.VarChar(5)
+  /// month and day of the account anniversary (drives CARDMEMBER_YEAR periods)
+  anniversary DateTime? @db.Date
+  linkId      String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  member      Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  benefits    BenefitInstance[]
+  offers      MerchantOffer[]
+
+  @@unique([memberId, externalKey])
+  @@index([tenantId])
+}
+
+enum InstanceStatus {
+  AVAILABLE
+  PARTIAL
+  USED
+  EXPIRED
+}
+
+enum EnrollmentState {
+  NOT_REQUIRED
+  REQUIRED
+  ENROLLED
+}
+
+/// One benefit, on one card, for one period.
+model BenefitInstance {
+  id             String            @id @default(uuid())
+  tenantId       String
+  cardId         String
+  definitionId   String
+  periodStart    DateTime
+  periodEnd      DateTime
+  valueCents     Int
+  usedCents      Int               @default(0)
+  status         InstanceStatus    @default(AVAILABLE)
+  enrollment     EnrollmentState   @default(NOT_REQUIRED)
+  updatedAt      DateTime          @updatedAt
+  card           CardAccount       @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  definition     BenefitDefinition @relation(fields: [definitionId], references: [id])
+  usages         BenefitUsageEvent[]
+
+  @@unique([cardId, definitionId, periodStart])
+  @@index([tenantId, periodEnd])
+}
+
+/// Append-only: every use observed (statement credit, the issuer's tracker, the member's confirmation).
+model BenefitUsageEvent {
+  id           String          @id @default(uuid())
+  instanceId   String
+  amountCents  Int
+  /// API | EMAIL | AGENT | USER
+  source       String          @db.VarChar(8)
+  reliability  Int
+  observedAt   DateTime
+  /// hash of the evidence (message, page record); never the content
+  evidenceHash String          @db.VarChar(64)
+  note         String?         @db.VarChar(200)
+  createdAt    DateTime        @default(now())
+  instance     BenefitInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, evidenceHash])
+}
+
+enum OfferProgram {
+  AMEX_OFFERS
+  CHASE_OFFERS
+  CITI_MERCHANT_OFFERS
+  BANKAMERIDEALS
+  CAPITAL_ONE_OFFERS
+  WELLS_FARGO_DEALS
+  OTHER
+}
+
+enum OfferState {
+  AVAILABLE
+  ADDED
+  USED
+  EXPIRED
+  REMOVED
+}
+
+model MerchantOffer {
+  id          String       @id @default(uuid())
+  tenantId    String
+  cardId      String
+  program     OfferProgram
+  externalKey String       @db.VarChar(120)
+  merchant    String       @db.VarChar(120)
+  title       String       @db.VarChar(240)
+  spendCents  Int?
+  rewardCents Int?
+  /// percent back, in basis points (1000 = 10%)
+  percentBp   Int?
+  capCents    Int?
+  expiresAt   DateTime?
+  state       OfferState   @default(AVAILABLE)
+  firstSeenAt DateTime     @default(now())
+  lastSeenAt  DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  card        CardAccount  @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  enrollments OfferEnrollmentRequest[]
+
+  @@unique([cardId, externalKey])
+  @@index([tenantId, state])
+}
+
+enum EnrollmentRequestStatus {
+  PENDING
+  DONE
+  FAILED
+  REFUSED
+  SKIPPED
+  EXPIRED
+}
+
+/// The member approved adding this one offer. Only these are ever acted on.
+model OfferEnrollmentRequest {
+  id          String                  @id @default(uuid())
+  tenantId    String
+  offerId     String
+  /// who approved it in the tenant's app (an opaque id), and when
+  approvedBy  String                  @db.VarChar(120)
+  approvedAt  DateTime
+  approvalText String                 @db.VarChar(300)
+  status      EnrollmentRequestStatus @default(PENDING)
+  attempts    Int                     @default(0)
+  result      String?                 @db.VarChar(200)
+  createdAt   DateTime                @default(now())
+  doneAt      DateTime?
+  offer       MerchantOffer           @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, status])
+}

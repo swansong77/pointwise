@@ -123,7 +123,7 @@ function MemberActions({ id, nickname, relationship }: { id: string; nickname: s
           Relationship of {nickname}
         </label>
         <Select id={`rel-${id}`} value={relationship} onChange={(e) => update.mutate(e.target.value as Relationship)}>
-          {(['SPOUSE', 'PARTNER', 'CHILD', 'PARENT', 'OTHER'] as Relationship[]).map((r) => (
+          {(['SPOUSE', 'PARTNER', 'CHILD', 'PARENT', 'BUSINESS_PARTNER', 'OTHER'] as Relationship[]).map((r) => (
             <option key={r} value={r}>
               {RELATIONSHIP_LABEL[r]}
             </option>
@@ -161,7 +161,7 @@ function AddMember() {
         </Field>
         <Field label="Relationship" htmlFor="m-rel">
           <Select id="m-rel" value={relationship} onChange={(e) => setRelationship(e.target.value as Relationship)}>
-            {(['SPOUSE', 'PARTNER', 'CHILD', 'PARENT', 'OTHER'] as Relationship[]).map((r) => (
+            {(['SPOUSE', 'PARTNER', 'CHILD', 'PARENT', 'BUSINESS_PARTNER', 'OTHER'] as Relationship[]).map((r) => (
               <option key={r} value={r}>
                 {RELATIONSHIP_LABEL[r]}
               </option>
@@ -243,7 +243,7 @@ function EditMember({ member }: { member: Member }) {
         {!member.isPrimary && (
           <Field label="Relationship" htmlFor={`r-${id}`}>
             <Select id={`r-${id}`} value={relationship} onChange={(e) => setRelationship(e.target.value as Relationship)}>
-              {(['SPOUSE', 'PARTNER', 'CHILD', 'PARENT', 'OTHER'] as Relationship[]).map((r) => (
+              {(['SPOUSE', 'PARTNER', 'CHILD', 'PARENT', 'BUSINESS_PARTNER', 'OTHER'] as Relationship[]).map((r) => (
                 <option key={r} value={r}>
                   {RELATIONSHIP_LABEL[r]}
                 </option>

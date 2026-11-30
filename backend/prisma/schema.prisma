@@ -1,5 +1,5 @@
 // PointWise — PostgreSQL schema (Prisma)
-// Canonical location: project-analysis/database/schema.prisma
+// Canonical location: project-analysis/backend/prisma/schema.prisma (database/schema.prisma is a copy; npm run prisma:sync refreshes it)
 // Domain mapping to the analyzed app (see docs/storage.md):
 //   DBCard -> CreditCard, DBEarning/DBPointerCard -> Reward, DBPointer -> Category,
 //   PointerMerchantEntity -> Merchant, DBInventory -> WalletCard, DBOffer -> Offer,
@@ -99,6 +99,8 @@ model User {
   awardTrips           AwardTrip[]
   loyaltyObservations  LoyaltyObservation[]
   loyaltySyncRuns      LoyaltySyncRun[]
+  loyaltySyncLinks     LoyaltySyncLink[]
+  benefitSyncLinks     BenefitSyncLink[]
 }
 
 /// Two-step sign-in with an authenticator app (security M-4). The secret is encrypted with TOKEN_ENC_KEY; enabledAt is null while
@@ -230,6 +232,8 @@ enum CardholderRelationship {
   CHILD
   PARENT
   OTHER
+  /// a business partner who shares business cards or accounts
+  BUSINESS_PARTNER
 }
 
 /// A cardholder in the user's household (the "Cardholder" entity of the portfolio spec).
@@ -874,6 +878,8 @@ enum UsageSource {
   MANUAL
   AUTO_PURCHASE // a matching purchase — credit expected
   AUTO_CREDIT // the issuer's statement credit posted
+  /// reported by BenefitSync: an issuer tracker, a statement credit or the member confirming
+  BENEFITSYNC
 }
 
 enum UsageVerification {
@@ -1722,6 +1728,10 @@ enum LoyaltyKind {
   RENTAL_CAR
   CASINO
   RETAIL
+  GAS
+  ENTERTAINMENT
+  /// merchant rewards (Starbucks, Target Circle, CVS ExtraCare...)
+  MERCHANT
 }
 
 /// Airline / hotel loyalty program (catalog, admin-curated).
@@ -2030,6 +2040,8 @@ enum OfferSource {
   PORTAL
   EXTENSION
   CONNECTOR
+  /// reported by BenefitSync (signed event)
+  BENEFITSYNC
 }
 
 enum OfferType {
@@ -2190,10 +2202,16 @@ enum CertificateCategory {
   FREE_NIGHT
   COMPANION
   UPGRADE
+  /// airline vouchers, future-flight credits, TravelBank cash
+  TRAVEL_CREDIT
+  /// club access awards and anything else that expires
+  OTHER
 }
 
 enum CertificateStatus {
   AVAILABLE
+  /// set aside for a booking
+  RESERVED
   USED
   EXPIRED
   CANCELLED
@@ -2234,6 +2252,8 @@ model LoyaltyAccount {
   accountNumberEnc        String?
   accountLast4            String?              @db.VarChar(8)
   memberSince             DateTime?
+  /// false for an account the member closed or stopped tracking (kept for history)
+  active                  Boolean              @default(true)
   balance                 Int                  @default(0)
   pendingBalance          Int                  @default(0)
   lifetimePoints          Int                  @default(0)
@@ -2314,6 +2334,8 @@ model LoyaltyCertificate {
   transferable        Boolean             @default(false)
   status              CertificateStatus   @default(AVAILABLE)
   potentialValueCents Int                 @default(0)
+  /// cash value for a travel credit (TravelBank, vouchers); null for certificates valued by potentialValueCents
+  valueCents          Int?
   usedAt              DateTime?
   usageNote           String?
   createdAt           DateTime            @default(now())
@@ -2343,6 +2365,10 @@ model EliteStatus {
   programName        String
   kind               StatusKind          @default(AIRLINE)
   level              String
+  /// when the status was earned (periodStart is when the qualification period began)
+  earnedAt           DateTime?
+  /// lifetime status never expires
+  lifetime           Boolean             @default(false)
   periodStart        DateTime?
   expiresAt          DateTime?
   /// what qualifies: nights, segments, PQP, points, spend
@@ -2538,6 +2564,8 @@ enum OfferConnectorKind {
   EMAIL
   MANUAL
   ISSUER_LOGIN
+  /// read (and added, when the member approves each one) by the separate BenefitSync service
+  BENEFITSYNC
 }
 
 enum OfferMfaMethod {
@@ -2573,14 +2601,7 @@ model OfferAccount {
   issuerId         String
   holderLabel      String
   connectorKind    OfferConnectorKind  @default(MANUAL)
-  /// encrypted JSON {username,password}; null for sources that need none
-  credentialEnc    String?
-  /// non-secret hint shown in the UI, e.g. "user ••••42"
-  credentialRef    String?
   mfaMethod        OfferMfaMethod      @default(NONE)
-  deviceTrustEnc   String?
-  sessionEnc       String?
-  sessionExpiresAt DateTime?
   lastLoginAt      DateTime?
   lastSyncAt       DateTime?
   syncHealth       OfferSyncHealth     @default(DISABLED)
@@ -3099,6 +3120,14 @@ model UserCashbackAccount {
   userId    String
   profileId String
   siteId    String
+  /// balances the member reports or imports (no site is ever logged into)
+  balanceCents     Int           @default(0)
+  pendingCents     Int           @default(0)
+  /// all cash back ever earned on this site; increases feed the Value Created score
+  lifetimeCents    Int           @default(0)
+  expiresAt        DateTime?
+  balanceUpdatedAt DateTime?
+  balanceSource    LoyaltySource @default(MANUAL)
   createdAt DateTime     @default(now())
   user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   profile   Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -3119,3 +3148,85 @@ model MerchantBenchmark {
   observedAt  DateTime @default(now())
   merchant    Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
 }
+
+/// A connection made through the separate LoyaltySync service (docs/loyaltysync-architecture.md). PointWise never
+/// signs in anywhere: LoyaltySync does, under its own safety rules, and sends signed events that land in
+/// LoyaltyIngestService.apply. Only remote ids and status are kept here; no credentials, no tokens.
+model LoyaltySyncLink {
+  id               String    @id @default(uuid())
+  userId           String
+  profileId        String
+  /// the PointWise account the remote link updates (null for a mailbox link, which covers many programs)
+  loyaltyAccountId String?
+  remoteMemberId   String    @db.VarChar(64)
+  remoteLinkId     String    @db.VarChar(64)
+  provider         String    @db.VarChar(40)
+  /// API | EMAIL | AGENT
+  tier             String    @db.VarChar(8)
+  /// PENDING_CONSENT | ACTIVE | NEEDS_ATTENTION | PAUSED | DISABLED | REVOKED (mirrors LoyaltySync)
+  status           String    @default("PENDING_CONSENT") @db.VarChar(20)
+  /// the last notice from LoyaltySync (approval needed, sync turned off) and where the member can act on it
+  notice           String?   @db.VarChar(300)
+  actionUrl        String?   @db.VarChar(600)
+  lastEventAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, remoteLinkId])
+  @@index([remoteMemberId])
+}
+
+/// Webhook events already processed (LoyaltySync and BenefitSync deliver at least once).
+model SyncReceipt {
+  eventId    String   @id @db.VarChar(64)
+  /// loyaltysync | benefitsync
+  service    String   @default("loyaltysync") @db.VarChar(20)
+  userId     String?
+  type       String   @db.VarChar(40)
+  outcome    String   @db.VarChar(40)
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
+}
+
+/// A connection made through the separate BenefitSync service (docs/benefitsync-architecture.md): a wallet card's
+/// benefits, an offer account's offers, or both. Only remote ids and status; no credentials, no tokens.
+model BenefitSyncLink {
+  id             String    @id @default(uuid())
+  userId         String
+  profileId      String
+  /// the PointWise offer account BenefitSync's offers feed (connectorKind BENEFITSYNC)
+  offerAccountId String?
+  remoteMemberId String    @db.VarChar(64)
+  remoteLinkId   String    @db.VarChar(64)
+  provider       String    @db.VarChar(40)
+  /// API | EMAIL | AGENT
+  tier           String    @db.VarChar(8)
+  status         String    @default("PENDING_CONSENT") @db.VarChar(20)
+  /// what the member allowed on BenefitSync's page (ADD_OFFERS)
+  permissions    String[]  @default([])
+  notice         String?   @db.VarChar(300)
+  actionUrl      String?   @db.VarChar(600)
+  lastEventAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, remoteLinkId])
+  @@index([remoteMemberId])
+}
+
+/// A wallet card known to BenefitSync (its benefits are tracked there).
+model BenefitSyncCard {
+  id            String   @id @default(uuid())
+  userId        String
+  walletCardId  String   @unique
+  remoteCardId  String   @db.VarChar(64)
+  remoteMemberId String  @db.VarChar(64)
+  createdAt     DateTime @default(now())
+
+  @@index([remoteCardId])
+  @@index([userId])
+}
+

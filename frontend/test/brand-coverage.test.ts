@@ -7,7 +7,7 @@ import { BRANDS, resolveBrand } from '@/lib/brands';
  * generated monogram when no logo may be used). The names come from the seed data (backend/scripts/export-brand-names.ts).
  */
 // placeholders for "some other program of this kind": they have no single brand by design
-const GENERIC = ['CASINO_PROGRAM', 'CRUISE_PROGRAM', 'DINING_PROGRAM', 'RENTAL_PROGRAM', 'RETAIL_REWARDS', 'SHOP_PORTAL', 'BRAND_POINTS'];
+const GENERIC = ['CASINO_PROGRAM', 'CRUISE_PROGRAM', 'DINING_PROGRAM', 'RENTAL_PROGRAM', 'RETAIL_REWARDS', 'SHOP_PORTAL', 'BRAND_POINTS', 'GAS_PROGRAM', 'ENTERTAINMENT_PROGRAM', 'MERCHANT_PROGRAM'];
 
 describe('brand coverage of the catalog', () => {
   it('every issuer resolves to a bank brand', () => {

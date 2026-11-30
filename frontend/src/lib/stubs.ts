@@ -19,51 +19,6 @@ export const STUBS: Record<string, StubInfo> = {
     description: 'Upcoming annual fees, what each card returned last year, and a keep / downgrade / cancel recommendation before each renewal.',
     related: [{ href: '/chief-of-staff#fees', label: 'Chief of Staff fee review' }, { href: '/portfolio', label: 'Portfolio' }],
   },
-  '/loyalty/hotels': {
-    title: 'Hotel programs',
-    description: 'Hotel points, elite nights and free-night certificates by program, in one view.',
-    related: [{ href: '/loyalty?tab=points', label: 'Points balances' }, { href: '/certificates', label: 'Certificates' }],
-  },
-  '/loyalty/bank-rewards': {
-    title: 'Bank rewards',
-    description: 'Transferable bank currencies (Ultimate Rewards, Membership Rewards, ThankYou, Capital One, Bilt) with balances and transfer partners.',
-    related: [{ href: '/loyalty?tab=points', label: 'Points balances' }, { href: '/loyalty?tab=transfers', label: 'Transfer bonuses' }],
-  },
-  '/loyalty/directory': {
-    title: 'Program directory',
-    description: 'Every loyalty program PointWise knows: expiry policy, point value and how to earn and burn.',
-    related: [{ href: '/loyalty', label: 'Loyalty overview' }],
-  },
-  '/certificates/free-nights': {
-    title: 'Free night certificates',
-    description: 'Hotel free-night awards with their point caps, expiry dates and where they are worth the most.',
-    related: [{ href: '/loyalty?tab=certificates', label: 'All certificates' }],
-  },
-  '/certificates/companion': {
-    title: 'Companion certificates',
-    description: 'Airline companion fares, their rules and the routes where they save the most.',
-    related: [{ href: '/loyalty?tab=certificates', label: 'All certificates' }],
-  },
-  '/certificates/upgrades': {
-    title: 'Upgrade certificates',
-    description: 'Upgrade awards, eligible fares and expiry dates.',
-    related: [{ href: '/loyalty?tab=certificates', label: 'All certificates' }],
-  },
-  '/certificates/travel-credits': {
-    title: 'Travel credits',
-    description: 'Airline vouchers, future-flight credits and travel-portal credits with their expiry dates.',
-    related: [{ href: '/benefits', label: 'Benefits' }],
-  },
-  '/certificates/expirations': {
-    title: 'Certificate deadlines',
-    description: 'Every certificate and credit by expiry date, with reminders.',
-    related: [{ href: '/loyalty?tab=expirations', label: 'Points expirations' }, { href: '/action-center', label: 'Action Center' }],
-  },
-  '/certificates/opportunities': {
-    title: 'Redemption opportunities',
-    description: 'Where each certificate is worth the most right now.',
-    related: [{ href: '/loyalty?tab=certificates', label: 'Certificate opportunities' }],
-  },
   '/planning/goals': {
     title: 'Goals',
     description: 'Points and savings goals for trips and purchases, with progress.',
@@ -73,11 +28,6 @@ export const STUBS: Record<string, StubInfo> = {
     title: 'Opportunity center',
     description: 'Shopping, travel and card opportunities ranked by value.',
     related: [{ href: '/offers/intel', label: 'Offer intelligence' }, { href: '/action-center', label: 'Action Center' }],
-  },
-  '/analytics/value-created': {
-    title: 'Value created',
-    description: 'A single score for the value PointWise has helped you capture: offers, credits, points and avoided fees.',
-    related: [{ href: '/offers/savings', label: 'Savings' }],
   },
   '/analytics/household': {
     title: 'Household performance',
@@ -128,10 +78,5 @@ export const STUBS: Record<string, StubInfo> = {
     title: 'Household permissions',
     description: 'What each member can see and do.',
     related: [{ href: '/household', label: 'Members' }],
-  },
-  '/settings/integrations': {
-    title: 'Integrations',
-    description: 'Connected data sources, imports and their sync state.',
-    related: [{ href: '/import', label: 'Import' }, { href: '/offers/automation?tab=sync', label: 'Sync status' }, { href: '/settings', label: 'Settings' }],
   },
 };

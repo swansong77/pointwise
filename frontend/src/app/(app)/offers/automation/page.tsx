@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
 import { Suspense, useState } from 'react';
 import { useTabParam } from '@/lib/use-tab-param';
@@ -301,23 +302,19 @@ function SyncPanel() {
 // ─────────────────────────── accounts ───────────────────────────
 
 interface IssuerRow { id: string; name: string }
-interface FlowInfo { switchOn: boolean; flows: Array<{ issuers: string[]; termsNote: string }> }
 
 function AccountForm({ onDone }: { onDone: () => void }) {
   const issuers = useAuthedQuery<IssuerRow[]>(['catalog', 'issuers'], '/issuers');
   const wallet = useWallet();
-  const info = useAuthedQuery<FlowInfo>([...KEY, 'connectors'], '/offer-automation/connectors');
-  const [f, setF] = useState({ issuerId: '', holderLabel: '', connectorKind: 'EXTENSION', username: '', password: '', mfaMethod: 'NONE', syncHour: 2, optIn: false, ack: false, cards: [] as string[] });
-  const create = useApiMutation<typeof f>((v) => ({ path: '/offer-automation/accounts', method: 'POST', body: { issuerId: v.issuerId, holderLabel: v.holderLabel, connectorKind: v.connectorKind, ...(v.connectorKind === 'MOCK' || v.connectorKind === 'ISSUER_LOGIN' ? { username: v.username, password: v.password, automationOptIn: v.optIn, ackTermsRisk: v.ack } : {}), mfaMethod: v.mfaMethod, syncHour: v.syncHour, walletCardIds: v.cards } }), REFRESH);
-  const login = f.connectorKind === 'MOCK' || f.connectorKind === 'ISSUER_LOGIN';
-  const issuerName = issuers.data?.find((i) => i.id === f.issuerId)?.name ?? '';
-  const note = info.data?.flows.find((fl) => fl.issuers.some((n) => n.toLowerCase() === issuerName.toLowerCase()))?.termsNote;
+  const [f, setF] = useState({ issuerId: '', holderLabel: '', connectorKind: 'EXTENSION', syncHour: 2, optIn: false, ack: false, cards: [] as string[] });
+  const create = useApiMutation<typeof f>((v) => ({ path: '/offer-automation/accounts', method: 'POST', body: { issuerId: v.issuerId, holderLabel: v.holderLabel, connectorKind: v.connectorKind, ...(v.connectorKind === 'MOCK' ? { automationOptIn: v.optIn, ackTermsRisk: v.ack } : {}), syncHour: v.syncHour, walletCardIds: v.cards } }), REFRESH);
+  const demo = f.connectorKind === 'MOCK';
   return (
     <form
       className="grid gap-3 sm:grid-cols-2"
       onSubmit={(e) => {
         e.preventDefault();
-        create.mutate(f, { onSuccess: () => { setF({ ...f, holderLabel: '', username: '', password: '', cards: [] }); onDone(); } });
+        create.mutate(f, { onSuccess: () => { setF({ ...f, holderLabel: '', cards: [] }); onDone(); } });
       }}
       data-testid="account-form"
     >
@@ -334,7 +331,7 @@ function AccountForm({ onDone }: { onDone: () => void }) {
       </Field>
       <Field label="How PointWise Gets the Offers" htmlFor="oa-kind">
         <Select id="oa-kind" value={f.connectorKind} onChange={(e) => setF({ ...f, connectorKind: e.target.value })}>
-          {(['EXTENSION', 'MANUAL', 'EMAIL', 'ISSUER_LOGIN', 'MOCK'] as const).map((k) => (
+          {(['EXTENSION', 'MANUAL', 'EMAIL', 'MOCK'] as const).map((k) => (
             <option key={k} value={k}>{KIND_LABEL[k]}</option>
           ))}
         </Select>
@@ -342,30 +339,17 @@ function AccountForm({ onDone }: { onDone: () => void }) {
       <Field label="Run Time (Local Hour)" htmlFor="oa-hour" hint="Daily at this hour; default 2 AM">
         <Input id="oa-hour" type="number" min={0} max={23} value={f.syncHour} onChange={(e) => setF({ ...f, syncHour: Number(e.target.value) })} />
       </Field>
-      {login && (
-        <>
-          <Field label="Username" htmlFor="oa-user" hint="Stored encrypted. Never shown again.">
-            <Input id="oa-user" autoComplete="off" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} required />
-          </Field>
-          <Field label="Password" htmlFor="oa-pass" hint="Stored encrypted. Never shown again.">
-            <Input id="oa-pass" type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required />
-          </Field>
-          <Field label="Verification Method" htmlFor="oa-mfa">
-            <Select id="oa-mfa" value={f.mfaMethod} onChange={(e) => setF({ ...f, mfaMethod: e.target.value })}>
-              {['NONE', 'SMS', 'APP', 'AUTHENTICATOR', 'PASSKEY'].map((m) => (
-                <option key={m} value={m}>{m === 'NONE' ? 'None' : m === 'APP' ? 'App Prompt' : m.charAt(0) + m.slice(1).toLowerCase()}</option>
-              ))}
-            </Select>
-          </Field>
-          <div className="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" data-testid="risk-note">
-            <p className="font-medium">Read this before turning on server-side login</p>
-            <p className="mt-1">PointWise would sign in to the issuer on your behalf. Issuers can forbid scripted access and may lock the account. Passkeys cannot be completed by a server. These issuer flows have never been tested against the real sites.{info.data && !info.data.switchOn ? ' This server has issuer logins switched off, so only the demo issuer will run.' : ''}</p>
-            {note && <p className="mt-1">{note}</p>}
-            <label className="mt-2 flex items-center gap-2">
-              <input type="checkbox" checked={f.ack} onChange={(e) => setF({ ...f, ack: e.target.checked, optIn: e.target.checked })} data-testid="ack-risk" /> I have read this and want server-side login for this account.
-            </label>
-          </div>
-        </>
+      <p className="sm:col-span-2 text-sm text-slate-600" data-testid="benefitsync-note">
+        PointWise never signs in to your bank. To have an issuer&apos;s offers read (and the ones you approve added) automatically, connect the issuer through BenefitSync in{' '}
+        <Link className="text-brand-700 underline" href="/settings/integrations">Settings → Integrations</Link>.
+      </p>
+      {demo && (
+        <div className="sm:col-span-2 rounded-lg border border-slate-300 bg-slate-50 p-3 text-sm text-slate-800" data-testid="risk-note">
+          <p>The demo issuer is fictional and needs no sign-in. Turning on automatic reading lets PointWise read it on a schedule.</p>
+          <label className="mt-2 flex items-center gap-2">
+            <input type="checkbox" checked={f.ack} onChange={(e) => setF({ ...f, ack: e.target.checked, optIn: e.target.checked })} data-testid="ack-risk" /> Read this demo account automatically.
+          </label>
+        </div>
       )}
       <fieldset className="sm:col-span-2">
         <legend className="text-sm font-medium text-slate-700">Cards on This Account</legend>
@@ -389,9 +373,7 @@ function AccountForm({ onDone }: { onDone: () => void }) {
 }
 
 function AccountRow({ a }: { a: OfferAccountView }) {
-  const [code, setCode] = useState('');
   const sync = useApiMutation<void>(() => ({ path: '/offer-automation/sync', method: 'POST', body: { accountId: a.id, wait: true } }), REFRESH);
-  const mfa = useApiMutation<void>(() => ({ path: `/offer-automation/accounts/${a.id}/mfa`, method: 'POST', body: { code } }), REFRESH);
   const unlock = useApiMutation<void>(() => ({ path: `/offer-automation/accounts/${a.id}`, method: 'PUT', body: { unlock: true } }), REFRESH);
   const disconnect = useApiMutation<void>(() => ({ path: `/offer-automation/accounts/${a.id}/disconnect`, method: 'POST' }), REFRESH);
   const remove = useApiMutation<void>(() => ({ path: `/offer-automation/accounts/${a.id}`, method: 'DELETE' }), REFRESH);
@@ -404,26 +386,17 @@ function AccountRow({ a }: { a: OfferAccountView }) {
         <span className="text-slate-600">{a.issuer.name}</span>
         <Badge>{KIND_LABEL[a.connectorKind]}</Badge>
         <Badge tone={h.tone}>{h.label}</Badge>
-        {a.connector.unverifiedFlow && <Badge tone="amber">Unverified Flow</Badge>}
-        {a.hasCredential && <span className="text-xs text-slate-500">Login {a.credentialRef} (encrypted)</span>}
+        {a.viaBenefitSync && <Badge tone="brand">Via BenefitSync</Badge>}
         <span className="ml-auto flex flex-wrap gap-2">
           {a.canSync && <Button variant="secondary" className="px-2 py-1 text-xs" loading={sync.isPending} onClick={() => sync.mutate()}>Sync This Account</Button>}
           {a.locked && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => unlock.mutate()}>Unlock</Button>}
-          {a.hasCredential && <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => disconnect.mutate()}>Forget Login</Button>}
+          {a.automationOptIn && a.connectorKind === 'MOCK' && <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => disconnect.mutate()}>Stop Reading</Button>}
           <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => remove.mutate()}>Remove</Button>
         </span>
       </div>
       {!a.canSync && a.cannotSyncBecause && <p className="mt-1 text-xs text-slate-600">{a.cannotSyncBecause}</p>}
       {a.lastError && <p className="mt-1 text-xs text-red-700">{a.lastError}</p>}
-      {a.syncHealth === 'NEEDS_MFA' && (
-        <form className="mt-2 flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); mfa.mutate(); }}>
-          <Field label="Verification Code" htmlFor={`mfa-${a.id}`}>
-            <Input id={`mfa-${a.id}`} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" />
-          </Field>
-          <Button type="submit" loading={mfa.isPending}>Continue Sync</Button>
-        </form>
-      )}
-      <ErrorText error={sync.error ?? mfa.error ?? remove.error} />
+      <ErrorText error={sync.error ?? remove.error} />
     </li>
   );
 }

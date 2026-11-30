@@ -41,7 +41,11 @@ import { CardResearchModule } from './catalog-research/card-research.module';
 import { SpendModule } from './spend/spend.module';
 import { BenefitAuditModule } from './benefit-audit/benefit-audit.module';
 import { LoyaltyModule } from './loyalty/loyalty.module';
+import { LoyaltySyncModule } from './loyaltysync/loyaltysync.module';
+import { BenefitSyncModule } from './benefitsync/benefitsync.module';
 import { LoyaltyAutomationModule } from './loyalty/loyalty-automation.module';
+import { LoyaltyImportModule } from './loyalty/loyalty-import.service';
+import { ValueCreatedModule } from './analytics/value-created.service';
 import { MailboxModule } from './mailbox/mailbox.module';
 import { CaptureModule } from './capture/capture.module';
 import { OpsModule } from './ops/ops.module';
@@ -92,7 +96,11 @@ const rateLimit = Number(process.env.RATE_LIMIT_PER_MIN ?? 100);
     SpendModule,
     BenefitAuditModule,
     LoyaltyModule,
+    LoyaltySyncModule,
+    BenefitSyncModule,
     LoyaltyAutomationModule,
+    LoyaltyImportModule,
+    ValueCreatedModule,
     MailboxModule,
     CaptureModule,
     OpsModule,

@@ -1,0 +1,12 @@
+// LoyaltySync — its own database ("loyaltysync"). Nothing here is shared with PointWise; PointWise is one tenant.
+// Every tenant-owned row carries tenantId and every query filters by it (TenantScope in src/tenancy).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("LS_DATABASE_URL")
+}
+

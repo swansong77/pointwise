@@ -87,7 +87,8 @@ describe('TC-CB-UI: the household page', () => {
   it('shows each site with its status and who has an account, and records a change per member', async () => {
     stub(handler);
     wrap(<CashbackPage />);
-    const rakuten = await screen.findByText('Rakuten');
+    // the balances form lists the sites too, so look inside the sites panel
+    const rakuten = await within(await screen.findByTestId('cashback-sites')).findByText('Rakuten');
     const row = rakuten.closest('[data-testid="cashback-site"]') as HTMLElement;
     expect(within(row).getByText('Answering')).toBeTruthy();
     expect((within(row).getByLabelText('Riley has an account on Rakuten') as HTMLInputElement).checked).toBe(true);
@@ -95,7 +96,7 @@ describe('TC-CB-UI: the household page', () => {
     fireEvent.click(within(row).getByLabelText('Jo has an account on Rakuten'));
     await waitFor(() => expect(sent('PUT', '/cashback/accounts/rakuten')).toBeTruthy());
     expect(JSON.parse(sent('PUT', '/cashback/accounts/rakuten')!.body as string)).toEqual({ has: true, profileId: 'p1' });
-    const sw = screen.getByText('Swagbucks').closest('[data-testid="cashback-site"]') as HTMLElement;
+    const sw = within(screen.getByTestId('cashback-sites')).getByText('Swagbucks').closest('[data-testid="cashback-site"]') as HTMLElement;
     expect(sw.textContent).toContain('Points');
     expect(sw.textContent).toContain('0 rates on file');
     expect(screen.getByText(/never asks for or stores a username or password/)).toBeTruthy();
@@ -104,7 +105,7 @@ describe('TC-CB-UI: the household page', () => {
   it('looks up the best site for a store and amount', async () => {
     stub(handler);
     wrap(<CashbackPage />);
-    await screen.findByText('Rakuten');
+    await within(await screen.findByTestId('cashback-sites')).findByText('Rakuten');
     fireEvent.change(screen.getByLabelText('Store'), { target: { value: 'Target' } });
     fireEvent.change(screen.getByLabelText('Amount ($)'), { target: { value: '300' } });
     fireEvent.click(screen.getByRole('button', { name: 'Find the best site' }));

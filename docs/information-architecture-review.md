@@ -89,10 +89,8 @@ Each one says what it will do and links to existing pages; the text is in `front
 |---|---|---|
 | `/cards/credits` | Cards & Benefits | Benefit periods and usage; partly in Benefits and Reconcile |
 | `/cards/annual-fees` | Cards & Benefits | Renewals (`/dashboard`) and the fee review (`ChiefFees`) |
-| `/loyalty/hotels`, `/loyalty/bank-rewards`, `/loyalty/directory` | Loyalty | Loyalty accounts filtered by program kind, and the program registry (`/loyalty/programs`) |
-| `/certificates/{free-nights,companion,upgrades,travel-credits,expirations,opportunities}` | Certificates | `/loyalty/certificates` filtered by category; travel credits need a new model |
 | `/planning/goals`, `/planning/opportunities` | Planning | Copilot goals; offer intel opportunities |
-| `/analytics/{value-created,household,offers,rewards,spending,forecasting}` | Analytics | Savings, spending, valuation and forecast endpoints, and a value-created score |
+| `/analytics/{household,offers,rewards,spending,forecasting}` | Analytics | Savings, spending, valuation and forecast endpoints, and a value-created score |
 | `/copilot/{recommendations,reports,agents}` | AI Copilot | Chief actions, briefings and board report, automation job status |
 | `/household/dashboard`, `/household/permissions` | Household | `ChiefHousehold` and member visibility settings |
 | `/settings/integrations` | Settings | Import sources and sync status |
@@ -114,3 +112,23 @@ Each one says what it will do and links to existing pages; the text is in `front
 - **Agents.** The only agent configuration is the admin AI "Assistants" tab. A user-facing Agent Center is a stub.
 - **Analytics sub-reports.** Only the hub has real numbers. The sub-reports are stubs until the backend analytics module exposes them.
 - **Audit Logs as its own tab.** It's a panel on `/admin`, so it isn't separately linkable yet.
+
+## 6. Update (2026-11-29): Loyalty Membership Tracker
+
+These coming-soon pages are now real ([loyalty-tracker-spreadsheet.md](loyalty-tracker-spreadsheet.md)):
+
+| Route | What it shows |
+|---|---|
+| `/loyalty/hotels`, `/loyalty/bank-rewards` | Household hotel points and bank points by program, with each member's share |
+| `/loyalty/directory` | Every program and bank currency, with its expiry policy and planning value |
+| `/certificates/{free-nights,companion,upgrades,travel-credits}` | Certificates of one kind: reserve, mark used, add |
+| `/certificates/expirations` | The expiration dashboard (30 / 60 / 90 / 180 days, colour bands) |
+| `/certificates/opportunities` | Where each certificate is worth the most, the most urgent first |
+| `/analytics/value-created` | Value Created: lifetime, this year, this month, household and per member |
+
+Also new on existing pages: the household summary on the Loyalty overview, cash-back balances on Shopping Programs, the redemption planner on Planning, and the tracker import and export on Import.
+
+
+## 7. Update (2026-11-29): LoyaltySync
+
+`/settings/integrations` is no longer a coming-soon page. It lists LoyaltySync connections (state, notices and "Act on it" links, Sync now, Resume and Disconnect) and starts new ones on LoyaltySync's own consent page. When LoyaltySync is not configured, it says so and points to the other sources. See [loyaltysync-architecture.md](loyaltysync-architecture.md).

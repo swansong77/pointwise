@@ -1,42 +1,44 @@
-import { createHash, randomBytes } from 'crypto';
 import { InvItem } from '../domain/offer-snapshot-diff';
-import { ConnectorContext, ConnectorError, Credentials, EnrollRequest, EnrollResponse, InventoryResult, LoginResult, OfferConnector, SessionBlob } from './connector';
+import { ConnectorContext, ConnectorError, EnrollRequest, EnrollResponse, InventoryResult, OfferConnector } from './connector';
 
 /**
- * A mock issuer for tests and demos: an in-memory site with accounts, MFA, offers and enrollment. It behaves like a
- * real issuer would (sessions that expire, MFA codes, offers that change) so the whole pipeline can be exercised
- * without touching any real bank.
+ * A mock issuer for tests and demos: an in-memory list of offers per account, read and added WITHOUT any sign-in
+ * (PointWise never signs in to an issuer; real automation lives in BenefitSync). Offers change between reads like a
+ * real issuer's would, so the whole inventory pipeline can be exercised without touching any bank.
  *
- * Special usernames drive failures: "badpass" fails login, "locked" is locked, "mfa" needs the code 123456,
- * "flaky" times out the first inventory read, "enrollfail" fails every enrollment, "partial" clicks but does not
- * confirm. Any other username works with any password that is not "wrong".
+ * Each account has its own state (so two accounts with the same label never see each other's adds). Tests seed by the
+ * account's holder label, which also picks the behaviour: "flaky" times out the first read, "enrollfail" fails every
+ * add, "partial" accepts the add but does not show it as added. Anything else works.
  */
-export const MOCK_MFA_CODE = '123456';
-
 interface MockSite {
+  label: string;
   offers: Array<InvItem>;
   cards: Array<{ cardKey: string; label: string; lastFour: string | null }>;
   flakyDone: boolean;
 }
 
+/** by account id */
 const sites = new Map<string, MockSite>();
-const tokens = new Map<string, { username: string; mfaPending: boolean; expiresAt: number }>();
-
+/** what a new account with this label starts with */
+const templates = new Map<string, Pick<MockSite, 'offers' | 'cards'>>();
 const day = (n: number) => new Date(Date.now() + n * 86_400_000);
 
 /** Resets the mock world; tests call this in beforeEach. */
 export function resetMock(): void {
   sites.clear();
-  tokens.clear();
+  templates.clear();
 }
 
-/** Sets what a mock user's issuer account shows. */
-export function setMockOffers(username: string, offers: InvItem[], cards: MockSite['cards'] = [{ cardKey: '', label: 'Card', lastFour: null }]): void {
-  sites.set(username, { offers: offers.map((o) => ({ ...o })), cards, flakyDone: false });
+/** Sets what accounts with this holder label show (existing ones and new ones). */
+export function setMockOffers(label: string, offers: InvItem[], cards: MockSite['cards'] = [{ cardKey: '', label: 'Card', lastFour: null }]): void {
+  templates.set(label, { offers: offers.map((o) => ({ ...o })), cards });
+  for (const s of sites.values()) if (s.label === label) Object.assign(s, { offers: offers.map((o) => ({ ...o })), cards });
 }
 
-export function getMockOffers(username: string): InvItem[] {
-  return sites.get(username)?.offers ?? [];
+/** The current offers of the (latest) account with this label. */
+export function getMockOffers(label: string): InvItem[] {
+  const live = [...sites.values()].filter((s) => s.label === label);
+  return live.length ? live[live.length - 1].offers : (templates.get(label)?.offers ?? []);
 }
 
 /** A small default catalogue so a fresh mock account has something to find. */
@@ -49,31 +51,14 @@ export function defaultMockOffers(cardKey = ''): InvItem[] {
   ];
 }
 
-const newToken = () => randomBytes(12).toString('hex');
-
-function open(username: string): MockSite {
-  let s = sites.get(username);
+function open(ctx: ConnectorContext): MockSite {
+  let s = sites.get(ctx.accountId);
   if (!s) {
-    s = { offers: defaultMockOffers(), cards: [{ cardKey: '', label: 'Card', lastFour: null }], flakyDone: false };
-    sites.set(username, s);
+    const t = templates.get(ctx.accountLabel);
+    s = { label: ctx.accountLabel, offers: (t?.offers ?? defaultMockOffers()).map((o) => ({ ...o })), cards: t?.cards ?? [{ cardKey: '', label: 'Card', lastFour: null }], flakyDone: false };
+    sites.set(ctx.accountId, s);
   }
   return s;
-}
-
-function sessionFor(token: string) {
-  const t = tokens.get(token);
-  if (!t) throw new ConnectorError('SESSION_TIMEOUT', 'The session has expired.');
-  if (t.expiresAt < Date.now()) {
-    tokens.delete(token);
-    throw new ConnectorError('SESSION_TIMEOUT', 'The session has expired.');
-  }
-  if (t.mfaPending) throw new ConnectorError('MFA_REQUIRED', 'Waiting for the verification code.');
-  return t;
-}
-
-/** Test hook: end a session on the "issuer" side. */
-export function expireMockSessions(): void {
-  tokens.clear();
 }
 
 export class MockConnector implements OfferConnector {
@@ -82,57 +67,22 @@ export class MockConnector implements OfferConnector {
   verified = true;
   canEnroll = true;
 
-  async login(creds: Credentials, _ctx: ConnectorContext, deviceTrust?: string): Promise<LoginResult> {
-    if (creds.username === 'locked') return { ok: false, kind: 'LOCKED', message: 'The issuer has locked this login.' };
-    if (creds.username === 'badpass' || creds.password === 'wrong') return { ok: false, kind: 'BAD_CREDENTIALS', message: 'The issuer rejected the username or password.' };
-    const token = newToken();
-    const trusted = deviceTrust === trustFor(creds.username);
-    const needsMfa = creds.username === 'mfa' && !trusted;
-    tokens.set(token, { username: creds.username, mfaPending: needsMfa, expiresAt: Date.now() + 30 * 60_000 });
-    const session: SessionBlob = { token, expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), pendingMfa: needsMfa };
-    if (needsMfa) return { ok: false, needsMfa: true, method: 'SMS', session };
-    return { ok: true, session };
-  }
-
-  async submitMfa(session: SessionBlob, code: string): Promise<LoginResult> {
-    const t = tokens.get(session.token);
-    if (!t) return { ok: false, kind: 'SESSION_TIMEOUT', message: 'The verification window has closed. Start again.' };
-    if (code !== MOCK_MFA_CODE) return { ok: false, kind: 'MFA_FAILED', message: 'That code was not accepted.' };
-    t.mfaPending = false;
-    return { ok: true, session: { token: session.token, expiresAt: session.expiresAt, deviceTrust: trustFor(t.username) } };
-  }
-
-  async fetchInventory(session: SessionBlob): Promise<InventoryResult> {
-    const t = sessionFor(session.token);
-    const site = open(t.username);
-    if (t.username === 'flaky' && !site.flakyDone) {
+  async fetchInventory(ctx: ConnectorContext): Promise<InventoryResult> {
+    const site = open(ctx);
+    if (ctx.accountLabel === 'flaky' && !site.flakyDone) {
       site.flakyDone = true;
       throw new ConnectorError('NETWORK', 'The issuer site timed out.');
     }
     return { items: site.offers.map((o) => ({ ...o })), cards: site.cards };
   }
 
-  async fetchEnrollments(session: SessionBlob) {
-    const t = sessionFor(session.token);
-    return open(t.username)
-      .offers.filter((o) => o.enrolled)
-      .map((o) => ({ externalId: o.externalId, cardKey: o.cardKey }));
-  }
-
-  async enroll(session: SessionBlob, req: EnrollRequest): Promise<EnrollResponse> {
+  async enroll(req: EnrollRequest, ctx: ConnectorContext): Promise<EnrollResponse> {
     const base = { externalId: req.externalId, cardKey: req.cardKey };
-    let t;
-    try {
-      t = sessionFor(session.token);
-    } catch (e) {
-      const kind = (e as ConnectorError).kind;
-      return { ...base, outcome: kind === 'MFA_REQUIRED' ? 'MFA_FAILURE' : 'SESSION_TIMEOUT', message: (e as Error).message };
-    }
-    const offer = open(t.username).offers.find((o) => o.externalId === req.externalId && o.cardKey === req.cardKey);
+    const offer = open(ctx).offers.find((o) => o.externalId === req.externalId && o.cardKey === req.cardKey);
     if (!offer) return { ...base, outcome: 'FAILURE', message: 'The offer is no longer shown.' };
     if (offer.enrolled) return { ...base, outcome: 'ALREADY_ADDED' };
-    if (t.username === 'enrollfail') return { ...base, outcome: 'FAILURE', message: 'The issuer refused the request.' };
-    if (t.username === 'partial') return { ...base, outcome: 'PARTIAL', message: 'The button was pressed but the offer is not shown as added.' };
+    if (ctx.accountLabel === 'enrollfail') return { ...base, outcome: 'FAILURE', message: 'The issuer refused the request.' };
+    if (ctx.accountLabel === 'partial') return { ...base, outcome: 'PARTIAL', message: 'The button was pressed but the offer is not shown as added.' };
     offer.enrolled = true;
     return { ...base, outcome: 'SUCCESS' };
   }
@@ -141,5 +91,3 @@ export class MockConnector implements OfferConnector {
     return { ok: true, message: 'The mock issuer is up.' };
   }
 }
-
-const trustFor = (username: string) => createHash('sha256').update(`trust:${username}`).digest('hex').slice(0, 16);

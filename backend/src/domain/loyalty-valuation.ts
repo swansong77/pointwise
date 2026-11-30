@@ -11,7 +11,7 @@
  *  annualNet recurring annual value (status + memberships) less membership renewal costs
  */
 import { daysBetween, ExpiryPrediction } from './loyalty-expiration';
-import { Cert, certState, Elite, EliteView, Member } from './loyalty-assets';
+import { Cert, certState, certValueCents, Elite, EliteView, isLive, Member } from './loyalty-assets';
 
 export interface ValuedAccount {
   id: string;
@@ -104,9 +104,9 @@ export function valueAssets(i: ValuationInput): Valuation {
 
   for (const c of i.certificates) {
     const view = certState(c, now);
-    const v = c.potentialValueCents * Math.max(1, c.quantity);
+    const v = certValueCents(c);
     const x = mem(c.memberId, c.member);
-    if (view.effectiveStatus === 'AVAILABLE') {
+    if (isLive(view)) {
       cat.certificates += v;
       x.currentCents += v;
       if (view.daysLeft != null && view.daysLeft <= 90) {
@@ -166,7 +166,7 @@ export function valueAssets(i: ValuationInput): Valuation {
 
 // ───────────── expiration forecast ─────────────
 
-export type AssetType = 'POINTS' | 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'STATUS' | 'MEMBERSHIP' | 'CREDIT';
+export type AssetType = 'POINTS' | 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER' | 'STATUS' | 'MEMBERSHIP' | 'CREDIT';
 
 export interface ForecastItem {
   type: AssetType;

@@ -1,3 +1,4 @@
+import { ValueCreatedModule } from '../analytics/value-created.service';
 import { Body, Controller, Delete, Get, HttpCode, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsNumber, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -170,7 +171,7 @@ export class CopilotController {
 }
 
 @Module({
-  imports: [AiCoreModule, SearchModule, StrategyCoreModule, PortfolioModule, WalletModule, OffersModule, LoyaltyCoreModule, LoyaltyAutomationCoreModule, NotificationsModule],
+  imports: [AiCoreModule, SearchModule, StrategyCoreModule, PortfolioModule, WalletModule, OffersModule, LoyaltyCoreModule, LoyaltyAutomationCoreModule, NotificationsModule, ValueCreatedModule],
   controllers: [CopilotController, ChiefController],
   providers: [CopilotService, WhatIfService, GoalsService, MemoryService, BriefingService, DashboardService, ChiefService, PortfolioSignalsService, BoardService, HouseholdChiefService, RoadmapService, LifeEventsService],
   exports: [CopilotService, BriefingService, ChiefService, GoalsService, MemoryService, WhatIfService, PortfolioSignalsService, BoardService, HouseholdChiefService, RoadmapService, LifeEventsService],

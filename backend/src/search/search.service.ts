@@ -61,6 +61,9 @@ const usd = (c: number) => '$' + (c / 100).toLocaleString('en-US', { maximumFrac
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : '');
 
 /** Everything the search bar knows about one household, rebuilt every few seconds (names) to half a minute (the index). */
+/** Each certificate kind's own page in the Certificates section. */
+const CERT_PAGE: Record<string, string> = { FREE_NIGHT: '/certificates/free-nights', COMPANION: '/certificates/companion', UPGRADE: '/certificates/upgrades', TRAVEL_CREDIT: '/certificates/travel-credits' };
+
 @Injectable()
 export class SearchService {
   private readonly userDocs = new Memo<SearchDoc[]>(USER_TTL_MS);
@@ -118,7 +121,7 @@ export class SearchService {
   /** The household's own things: cards, offers, benefits, certificates, accounts, members, plans, notifications, recent transactions. */
   async docsFor(userId: string): Promise<SearchDoc[]> {
     return this.userDocs.get(userId, async () => {
-      const [wallet, offers, benefits, certs, accounts, members, plans, trips, notes, txns, statuses] = await Promise.all([
+      const [wallet, offers, benefits, certs, accounts, members, plans, trips, notes, txns, statuses, memberships, cashback] = await Promise.all([
         this.prisma.walletCard.findMany({ where: { wallet: { userId } }, select: { id: true, nickname: true, lastFour: true, status: true, profile: { select: { nickname: true } }, card: { select: { name: true, issuer: { select: { name: true } } } } } }),
         this.inventory.rows(userId),
         this.benefits.list(userId, {}),
@@ -129,15 +132,19 @@ export class SearchService {
         this.prisma.awardTrip.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 15, select: { id: true, destination: true, dateFrom: true, cabin: true } }),
         this.prisma.notification.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 25, select: { id: true, title: true, body: true, link: true } }),
         this.prisma.transaction.findMany({ where: { userId, kind: 'PURCHASE' }, orderBy: { occurredAt: 'desc' }, take: 200, select: { id: true, description: true, amountCents: true, occurredAt: true } }),
-        this.prisma.eliteStatus.findMany({ where: { userId }, select: { id: true, programName: true, level: true, profile: { select: { nickname: true } } } }),
+        this.prisma.eliteStatus.findMany({ where: { userId }, select: { id: true, programName: true, level: true, kind: true, lifetime: true, profile: { select: { nickname: true } } } }),
+        this.prisma.membership.findMany({ where: { userId }, select: { id: true, name: true, kind: true, expiresAt: true, profile: { select: { nickname: true } } } }),
+        this.prisma.userCashbackAccount.findMany({ where: { userId }, select: { id: true, balanceCents: true, pendingCents: true, site: { select: { name: true } }, profile: { select: { nickname: true } } } }),
       ]);
       const docs: SearchDoc[] = [];
       for (const w of wallet) docs.push({ type: 'WALLET_CARD', id: w.id, title: w.nickname || w.card.name, subtitle: [w.card.issuer.name, w.profile?.nickname, w.lastFour ? '••' + w.lastFour : null, w.status.toLowerCase()].filter(Boolean).join(' · '), keywords: [w.card.name, w.card.issuer.name], href: '/wallet/' + w.id, weight: 1 });
       for (const o of offers) docs.push({ type: 'OFFER', id: o.id, title: offerLabel(o.merchant?.name ?? o.merchantText, o), subtitle: [o.cardholder, o.card, LIFECYCLE_LABEL[o.state], o.endsAt ? 'ends ' + day(o.endsAt) : null].filter(Boolean).join(' · '), keywords: [o.merchant?.name ?? o.merchantText, o.issuer ?? '', o.card ?? '', 'offer'], href: o.walletCardId ? '/wallet/' + o.walletCardId : '/offers/inventory', weight: 0.9 });
       for (const b of benefits) docs.push({ type: 'BENEFIT', id: b.id, title: b.name, subtitle: [b.walletCard.name, usd(b.currentPeriod.remainingCents) + ' left'].join(' · '), keywords: [b.kind, 'benefit', 'credit'], href: '/benefits', weight: 0.8 });
-      for (const c of certs) docs.push({ type: 'CERTIFICATE', id: c.id, title: c.name, subtitle: [c.profile.nickname, c.status.toLowerCase(), c.expiresAt ? 'expires ' + day(c.expiresAt) : null].filter(Boolean).join(' · '), keywords: [c.program?.name ?? '', c.category, 'certificate'], href: '/loyalty', weight: 0.9 });
-      for (const a of accounts) docs.push({ type: 'LOYALTY', id: a.id, title: a.programName, subtitle: a.member + ' · ' + a.balance.toLocaleString('en-US') + ' ' + a.unit, keywords: ['points', 'miles', 'balance'], href: '/loyalty', weight: 0.9 });
-      for (const s of statuses) docs.push({ type: 'LOYALTY', id: s.id, title: (s.programName + ' ' + (s.level ?? '')).trim(), subtitle: s.profile.nickname + ' · elite status', keywords: ['elite', 'status'], href: '/loyalty', weight: 0.8 });
+      for (const c of certs) docs.push({ type: 'CERTIFICATE', id: c.id, title: c.name, subtitle: [c.profile.nickname, c.status.toLowerCase(), c.expiresAt ? 'expires ' + day(c.expiresAt) : null].filter(Boolean).join(' · '), keywords: [c.program?.name ?? '', c.category, ...(c.category === 'TRAVEL_CREDIT' ? ['travel credit', 'voucher'] : ['certificate'])], href: CERT_PAGE[c.category] ?? '/certificates', weight: 0.9 });
+      for (const a of accounts) docs.push({ type: 'LOYALTY', id: a.id, title: a.programName, subtitle: a.member + ' · ' + a.balance.toLocaleString('en-US') + ' ' + a.unit, keywords: ['points', 'miles', 'balance', a.isBankCurrency ? 'bank' : String(a.kind).toLowerCase().replace('_', ' ')], href: a.isBankCurrency ? '/loyalty/bank-rewards' : a.kind === 'HOTEL' ? '/loyalty/hotels' : '/loyalty?tab=points', weight: 0.9 });
+      for (const s of statuses) docs.push({ type: 'LOYALTY', id: s.id, title: (s.programName + ' ' + (s.level ?? '')).trim(), subtitle: s.profile.nickname + ' · ' + (s.lifetime ? 'lifetime status' : 'elite status'), keywords: ['elite', 'status', String(s.kind).toLowerCase()], href: '/loyalty?tab=status', weight: 0.8 });
+      for (const m of memberships) docs.push({ type: 'MEMBERSHIP', id: m.id, title: m.name, subtitle: [m.profile.nickname, m.expiresAt ? 'expires ' + day(m.expiresAt) : null].filter(Boolean).join(' · '), keywords: ['membership', String(m.kind).toLowerCase().replace('_', ' ')], href: '/loyalty?tab=status', weight: 0.8 });
+      for (const c of cashback) if (c.balanceCents + c.pendingCents > 0) docs.push({ type: 'LOYALTY', id: c.id, title: c.site.name + ' cash back', subtitle: c.profile.nickname + ' · ' + usd(c.balanceCents) + (c.pendingCents ? ' + ' + usd(c.pendingCents) + ' pending' : ''), keywords: ['cash back', 'cashback', 'balance'], href: '/cashback', weight: 0.8 });
       for (const m of members) docs.push({ type: 'MEMBER', id: m.id, title: m.nickname, subtitle: String(m.relationship).toLowerCase(), keywords: [String(m.relationship)], href: '/household', weight: 0.8 });
       for (const p of plans) docs.push({ type: 'PLAN', id: p.id, title: p.item ? p.item + ' · ' + p.merchantText : p.merchantText, subtitle: usd(p.amountCents) + ' · ' + p.status.toLowerCase(), keywords: ['plan', 'shopping'], href: '/offers/plan', weight: 0.8 });
       for (const t of trips) docs.push({ type: 'TRIP', id: t.id, title: 'Trip to ' + t.destination, subtitle: [day(t.dateFrom), t.cabin?.toLowerCase()].filter(Boolean).join(' · '), keywords: ['travel', 'trip', 'award'], href: '/loyalty', weight: 0.8 });

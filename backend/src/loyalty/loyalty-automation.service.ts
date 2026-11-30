@@ -44,7 +44,7 @@ export class LoyaltyAutomationService {
     const rows: Array<Record<string, any>> = [];
     for (const a of accts) {
       const risky = statuses.some((s) => s.current && s.program === a.programName && s.member === a.member && (s.view.risk === 'HIGH' || s.view.risk === 'MEDIUM'));
-      const certSoon = certs.some((c) => c.view.effectiveStatus === 'AVAILABLE' && c.view.daysLeft != null && c.view.daysLeft <= 60 && (c.accountId === a.id || (!c.accountId && c.program === a.programName && c.member === a.member)));
+      const certSoon = certs.some((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED') && c.view.daysLeft != null && c.view.daysLeft <= 60 && (c.accountId === a.id || (!c.accountId && c.program === a.programName && c.member === a.member)));
       const bonus = a.isBankCurrency && routes.some((r) => r.currency === a.programCode && !!r.activeBonusPercent);
       const { priority, reasons } = refreshPriority({ balance: a.balance, lastObservedAt: a.lastObservedAt, lastSuccessAt: a.lastSuccessfulRefreshAt, sourceType: a.balanceSource, reliability: a.balanceReliability ?? 0, daysToExpiry: a.prediction.daysLeft, pendingObservations: pendingBy.get(a.id) ?? 0, transferBonusActive: bonus, statusAtRisk: risky, certificateExpiringSoon: certSoon, now });
       const next = nextRefreshAt(priority, a.lastSuccessfulRefreshAt ?? a.lastObservedAt, now);
@@ -92,7 +92,7 @@ export class LoyaltyAutomationService {
     ]);
     const items: Array<ScoredItem & { program: string; member: string; health: ReturnType<typeof accountHealth> }> = [];
     for (const a of accts) {
-      const myCerts = certs.filter((c) => c.view.effectiveStatus === 'AVAILABLE' && (c.accountId === a.id || (!c.accountId && c.program === a.programName && c.member === a.member)));
+      const myCerts = certs.filter((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED') && (c.accountId === a.id || (!c.accountId && c.program === a.programName && c.member === a.member)));
       const st = statuses.find((s) => s.current && s.program === a.programName && s.member === a.member);
       const priority: Priority = a.refreshPriority;
       const h = accountHealth({
@@ -112,7 +112,7 @@ export class LoyaltyAutomationService {
     }
     const byProgram = new Map<string, typeof items>();
     for (const i of items) byProgram.set(i.program, [...(byProgram.get(i.program) ?? []), i]);
-    const available = certs.filter((c) => c.view.effectiveStatus === 'AVAILABLE');
+    const available = certs.filter((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED'));
     const household = householdHealth(items, {
       certificatesExpiring: available.filter((c) => c.view.daysLeft != null && c.view.daysLeft <= 90).length,
       certificatesTotal: available.length,
@@ -148,11 +148,11 @@ export class LoyaltyAutomationService {
   async audit(userId: string, credits: CreditInfo[] = [], now = new Date()) {
     const [exp, certs, valuation, statuses, fresh, changes] = await Promise.all([this.loyalty.expirations(userId, now), this.loyalty.certificates(userId, undefined, now), this.loyalty.valuation(userId, credits, now), this.loyalty.statuses(userId, now), this.refreshStatus(userId, now), this.recentChanges(userId, 30, now)]);
     const dated = exp.items.filter((i) => i.prediction.expiresAt && i.prediction.atRiskPoints > 0).sort((a, b) => (a.prediction.daysLeft ?? 9e9) - (b.prediction.daysLeft ?? 9e9));
-    const unused = certs.filter((c) => c.category === 'FREE_NIGHT' && c.view.effectiveStatus === 'AVAILABLE');
+    const unused = certs.filter((c) => c.category === 'FREE_NIGHT' && (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED'));
     const atRiskStatus = statuses.filter((s) => s.current && (s.view.risk === 'HIGH' || s.view.risk === 'MEDIUM'));
     const redeemFirst = [
       ...dated.slice(0, 3).map((i) => ({ kind: 'POINTS', label: `${i.balance.toLocaleString('en-US')} ${i.program} ${i.unit}`, member: i.member, daysLeft: i.prediction.daysLeft, valueCents: i.valueCents })),
-      ...certs.filter((c) => c.view.effectiveStatus === 'AVAILABLE' && c.view.daysLeft != null).sort((a, b) => (a.view.daysLeft ?? 0) - (b.view.daysLeft ?? 0)).slice(0, 3).map((c) => ({ kind: c.category, label: c.name, member: c.member, daysLeft: c.view.daysLeft, valueCents: c.potentialValueCents })),
+      ...certs.filter((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED') && c.view.daysLeft != null).sort((a, b) => (a.view.daysLeft ?? 0) - (b.view.daysLeft ?? 0)).slice(0, 3).map((c) => ({ kind: c.category, label: c.name, member: c.member, daysLeft: c.view.daysLeft, valueCents: c.potentialValueCents })),
     ].sort((a, b) => (a.daysLeft ?? 9e9) - (b.daysLeft ?? 9e9)).slice(0, 5);
     const stale = fresh.accounts.filter((a) => a.freshness === 'STALE' || a.freshness === 'NEVER');
     const mostAtRisk = [...exp.items].filter((i) => i.prediction.atRiskPoints > 0 && i.prediction.level !== 'NONE').sort((a, b) => b.prediction.atRiskPoints * b.valueCents - a.prediction.atRiskPoints * a.valueCents).slice(0, 3);

@@ -84,11 +84,11 @@ beforeAll(async () => {
   await prisma.aiSettings.upsert({ where: { userId: a.userId }, update: { consentedAt: new Date(), monthlyTokenBudget: 5000 }, create: { userId: a.userId, consentedAt: new Date(), monthlyTokenBudget: 5000 } });
   await prisma.bankConnection.create({ data: { userId: a.userId, provider: 'PLAID', itemId: `item-${Date.now()}`, accessTokenEnc: encryptSecret('plaid-access-token-1') } });
   await prisma.mailbox.create({ data: { userId: a.userId, label: 'Mail', kind: 'IMAP', username: 'someone@example.test', secretEnc: encryptSecret('imap-password-1') } });
-  // offer automation: an account with a login, a synced inventory, a rule and a policy
+  // offer automation: an account (no login: PointWise holds no issuer credentials), a synced inventory, a rule and a policy
   const issuer = await prisma.issuer.findFirstOrThrow();
-  const acct = await post('/offer-automation/accounts', { issuerId: issuer.id, holderLabel: 'Alex Gold', connectorKind: 'MOCK', username: 'alex', password: MOCK_PASSWORD, automationOptIn: true, ackTermsRisk: true, walletCardIds: [cardA] }, a.token).expect(201);
+  const acct = await post('/offer-automation/accounts', { issuerId: issuer.id, holderLabel: 'Alex Gold', connectorKind: 'MOCK', automationOptIn: true, ackTermsRisk: true, walletCardIds: [cardA] }, a.token).expect(201);
   resetMock();
-  setMockOffers('alex', defaultMockOffers(cardA), [{ cardKey: cardA, label: 'Card', lastFour: '4242' }]);
+  setMockOffers('Alex Gold', defaultMockOffers(cardA), [{ cardKey: cardA, label: 'Card', lastFour: '4242' }]);
   await post('/offer-automation/sync', { accountId: acct.body.id, wait: true }, a.token).expect(201);
   await post('/offer-automation/rules', { label: 'No gambling', kind: 'NEVER', matcher: 'CATEGORY', matcherValue: 'gambling' }, a.token).expect(201);
   await api(app).put(`${V}/offer-automation/policy`).set(bearer(a.token)).send({ mode: 'AUTO', autoFilter: { categories: ['travel'] } }).expect(200);
@@ -119,7 +119,8 @@ describe('member data export', () => {
     expect(bundle.models.EnrollmentPolicy[0].mode).toBe('AUTO');
     for (const bad of [MOCK_PASSWORD, 'MEMBER-9999', 'plaid-access-token-1', 'imap-password-1', 'passwordHash', 'accessTokenEnc', 'credentialEnc', 'secretEnc', 'sessionEnc', 'tokenHash', 'integration-pass-1', a.email]) expect(bundleText).not.toContain(bad);
     expect(bundle.models.AiSettings[0].consentedAt).toBeUndefined();
-    expect(bundle.needsReconnect.map((r: { kind: string }) => r.kind)).toEqual(expect.arrayContaining(['bank', 'mailbox', 'offerLogin', 'aiConsent']));
+    // no issuer login is kept anywhere in PointWise any more (BenefitSync connections are listed when there are any)
+    expect(bundle.needsReconnect.map((r: { kind: string }) => r.kind)).toEqual(expect.arrayContaining(['bank', 'mailbox', 'aiConsent']));
     expect(Object.keys(bundle.catalog)).toEqual(expect.arrayContaining(['CreditCard', 'Issuer']));
     expect(Object.values(bundle.catalog.CreditCard)).toContainEqual({ slug: 'contoso-gold' });
     expect((await prisma.auditLog.count({ where: { actorId: a.userId, action: 'user.data-export' } }))).toBeGreaterThan(0);
@@ -175,7 +176,7 @@ describe('member data import', () => {
     expect((await prisma.notificationPreference.findUniqueOrThrow({ where: { userId: b.userId } })).expiringDays).toBe(21);
     const ai = await prisma.aiSettings.findUniqueOrThrow({ where: { userId: b.userId } });
     expect([ai.monthlyTokenBudget, ai.consentedAt]).toEqual([5000, null]);
-    expect([acctB.credentialEnc, acctB.automationOptIn, acctB.syncHealth]).toEqual([null, false, 'DISABLED']);
+    expect([acctB.automationOptIn, acctB.syncHealth]).toEqual([false, 'DISABLED']);
     expect((await prisma.enrollmentPolicy.findUniqueOrThrow({ where: { userId: b.userId } })).mode).toBe('AUTO');
     // what is not restored by design
     expect(await prisma.bankConnection.count({ where: { userId: b.userId } })).toBe(0);
@@ -216,7 +217,7 @@ describe('member data import', () => {
       row.passwordHash = 'x';
       row.tokenHash = 'y';
     }
-    for (const row of bundle.models.OfferAccount) Object.assign(row, { credentialEnc: encryptSecret('planted'), automationOptIn: true, syncHealth: 'HEALTHY' });
+    for (const row of bundle.models.OfferAccount) Object.assign(row, { automationOptIn: true, syncHealth: 'HEALTHY' });
     bundle.models.WalletCard[0].walletId = (await prisma.wallet.findFirstOrThrow({ where: { userId: a.userId } })).id;
     const beforeA = await rowCount(a.userId);
     const r = await upload('/me/data-import', c.token, JSON.stringify(bundle), { mode: 'merge', dryRun: 'false' }).expect(201);
@@ -226,7 +227,7 @@ describe('member data import', () => {
     expect(await prisma.walletCard.count({ where: { wallet: { userId: c.userId } } })).toBe(2);
     expect((await prisma.user.findUniqueOrThrow({ where: { id: c.userId } })).role).toBe('USER');
     const acct = await prisma.offerAccount.findFirstOrThrow({ where: { userId: c.userId } });
-    expect([acct.credentialEnc, acct.automationOptIn, acct.syncHealth]).toEqual([null, false, 'DISABLED']);
+    expect([acct.automationOptIn, acct.syncHealth]).toEqual([false, 'DISABLED']);
     expect(await prisma.offerAccount.count({ where: { userId: a.userId } })).toBe(1);
   });
 
@@ -345,7 +346,6 @@ describe('system backup and restore', () => {
     expect(decryptSecret(bank.accessTokenEnc)).toBe('plaid-access-token-1');
     expect(decryptSecret((await prisma.mailbox.findFirstOrThrow({ where: { userId: a.userId } })).secretEnc)).toBe('imap-password-1');
     expect(decryptSecret((await prisma.loyaltyAccount.findFirstOrThrow({ where: { userId: a.userId } })).accountNumberEnc!)).toBe('MEMBER-9999');
-    expect(decryptSecret((await prisma.offerAccount.findFirstOrThrow({ where: { userId: a.userId } })).credentialEnc!)).toContain('alex');
     expect(decryptSecret((await prisma.aiProvider.findFirstOrThrow({ where: { apiKeyEnc: { not: null } } })).apiKeyEnc!)).toBe('provider-key-1');
     expect(() => decryptSecret(bank.accessTokenEnc, ORIGINAL_KEY)).toThrow();
     // the migration checks agree

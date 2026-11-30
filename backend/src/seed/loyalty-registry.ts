@@ -7,7 +7,7 @@ import { PrismaClient } from "@prisma/client";
  * Members can override the expiry date per account, and admins can correct a program. Valuations (¢ per point)
  * are planning estimates, not published prices.
  */
-type Kind = "AIRLINE" | "HOTEL" | "SHOPPING" | "DINING" | "CRUISE" | "RENTAL_CAR" | "CASINO" | "RETAIL" | "OTHER";
+type Kind = "AIRLINE" | "HOTEL" | "SHOPPING" | "DINING" | "CRUISE" | "RENTAL_CAR" | "CASINO" | "RETAIL" | "GAS" | "ENTERTAINMENT" | "MERCHANT" | "OTHER";
 type Policy = "NEVER" | "ACTIVITY" | "FIXED" | "WHILE_CARD_OPEN" | "UNKNOWN";
 
 export interface RegistryProgram {
@@ -60,6 +60,27 @@ export const REGISTRY_PROGRAMS: RegistryProgram[] = [
   { code: "RENTAL_PROGRAM", name: "Rental car program (other)", kind: "RENTAL_CAR", cpp: 1.0, policy: "UNKNOWN" },
   { code: "CASINO_PROGRAM", name: "Casino rewards (other)", kind: "CASINO", cpp: 1.0, policy: "UNKNOWN" },
   { code: "RETAIL_REWARDS", name: "Retail rewards (other)", kind: "RETAIL", cpp: 1.0, policy: "UNKNOWN" },
+  // rental cars
+  { code: "HERTZ_GOLD", name: "Hertz Gold Plus Rewards", kind: "RENTAL_CAR", cpp: 0.7, policy: "ACTIVITY", months: 18, resets: ANY },
+  { code: "NATIONAL_EC", name: "National Emerald Club", kind: "RENTAL_CAR", cpp: 1.0, policy: "UNKNOWN", note: "Earns rental credits rather than points." },
+  { code: "AVIS_PREFERRED", name: "Avis Preferred", kind: "RENTAL_CAR", cpp: 0.6, policy: "UNKNOWN" },
+  // merchant rewards; cash programs keep the balance in cents (one unit = 1¢), so $12.34 is 1,234
+  { code: "SBUX_REWARDS", name: "Starbucks Rewards", kind: "MERCHANT", cpp: 3.0, policy: "FIXED", months: 6, note: "Stars expire about six months after the month they were earned." },
+  { code: "WALMART_REWARDS", name: "Walmart Rewards", kind: "MERCHANT", cpp: 1, policy: "UNKNOWN", note: "Walmart Cash, in cents." },
+  { code: "TARGET_CIRCLE", name: "Target Circle", kind: "MERCHANT", cpp: 1, policy: "UNKNOWN", note: "Target Circle earnings, in cents." },
+  { code: "WALGREENS_CASH", name: "Walgreens myWalgreens", kind: "MERCHANT", cpp: 1, policy: "UNKNOWN", note: "Walgreens Cash rewards, in cents." },
+  { code: "CVS_EXTRACARE", name: "CVS ExtraCare", kind: "MERCHANT", cpp: 1, policy: "FIXED", months: 1, note: "ExtraBucks, in cents; each coupon has its own expiry date." },
+  { code: "KROGER_REWARDS", name: "Kroger Rewards", kind: "MERCHANT", cpp: 1.0, policy: "UNKNOWN", note: "Fuel points and grocery points." },
+  { code: "PAYPAL_REWARDS", name: "PayPal Rewards", kind: "MERCHANT", cpp: 1.0, policy: "UNKNOWN" },
+  // gas
+  { code: "SHELL_FUEL", name: "Shell Fuel Rewards", kind: "GAS", cpp: 1, policy: "UNKNOWN", note: "Savings in cents (cents off per gallon)." },
+  { code: "BPME_REWARDS", name: "BPme Rewards", kind: "GAS", cpp: 1, policy: "UNKNOWN", note: "Savings in cents (cents off per gallon)." },
+  { code: "GAS_PROGRAM", name: "Gas rewards (other)", kind: "GAS", cpp: 1.0, policy: "UNKNOWN" },
+  // entertainment
+  { code: "AMC_STUBS", name: "AMC Stubs", kind: "ENTERTAINMENT", cpp: 1.0, policy: "UNKNOWN" },
+  { code: "REGAL_CROWN", name: "Regal Crown Club", kind: "ENTERTAINMENT", cpp: 0.1, policy: "UNKNOWN" },
+  { code: "ENTERTAINMENT_PROGRAM", name: "Entertainment rewards (other)", kind: "ENTERTAINMENT", cpp: 1.0, policy: "UNKNOWN" },
+  { code: "MERCHANT_PROGRAM", name: "Merchant rewards (other)", kind: "MERCHANT", cpp: 1.0, policy: "UNKNOWN" },
 ];
 
 export interface RegistryCurrency {

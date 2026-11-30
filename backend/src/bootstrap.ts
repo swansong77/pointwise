@@ -25,6 +25,8 @@ export function configureApp(
     .set("trust proxy", process.env.TRUST_PROXY ?? "loopback, uniquelocal");
   // byte-exact bodies where a signature / MIME message is verified (before Nest's JSON parser)
   app.use("/api/v1/inbound/email", raw({ type: () => true, limit: "15mb" }));
+  app.use("/api/v1/integrations/loyaltysync/webhook", raw({ type: () => true, limit: "1mb" }));
+  app.use("/api/v1/integrations/benefitsync/webhook", raw({ type: () => true, limit: "1mb" }));
   app.use(
     "/api/v1/connections/plaid/webhook",
     raw({ type: () => true, limit: "1mb" }),

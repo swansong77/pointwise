@@ -1,0 +1,762 @@
+/**
+ * Loyalty Membership Tracker import (docs/loyalty-tracker-spreadsheet.md): pure parsing of the four sheets —
+ * Loyalty_Programs, Certificates, Elite Status and Cashback — from an .xlsx workbook, a .csv file or a published Google
+ * Sheet. No database access here: matching against the catalog and the member's existing data takes plain lists.
+ *
+ * Rules
+ * - Header rows are found by name (any of several aliases) in the first 25 rows, so title rows above them are fine.
+ * - A combined CSV may hold every sheet, with a "Sheet" column saying which one each row belongs to.
+ * - Account numbers keep only their last 4 characters; the full number is never stored from an import.
+ * - "Estimated Value" on a certificate row is the value of the whole row (all of its quantity).
+ * - A balance written as money ("$12.34") on a cash program is converted to cents.
+ */
+import { Cell, ImportIssue, norm, parseCsv, parseMoney, parseOpenDate, Sheet, tokenSimilarity } from './import';
+
+export type LoyaltySheetKind = 'PROGRAMS' | 'CERTIFICATES' | 'STATUS' | 'CASHBACK';
+export type ProgramType =
+  | 'AIRLINE' | 'HOTEL' | 'CARD_REWARDS' | 'CASHBACK' | 'MERCHANT' | 'DINING' | 'CRUISE' | 'RENTAL_CAR' | 'SHOPPING' | 'GAS' | 'ENTERTAINMENT' | 'OTHER';
+export type CertCategory = 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER';
+export type CertStatus = 'AVAILABLE' | 'RESERVED' | 'USED' | 'EXPIRED';
+export type StatusKind = 'AIRLINE' | 'HOTEL' | 'RENTAL_CAR' | 'CRUISE' | 'CARD';
+export type Relationship = 'SELF' | 'SPOUSE' | 'PARTNER' | 'CHILD' | 'PARENT' | 'BUSINESS_PARTNER' | 'OTHER';
+
+/** The spreadsheet's program types, and what each becomes in PointWise. */
+export const PROGRAM_TYPES: Array<{ label: string; type: ProgramType; kind: string }> = [
+  { label: 'Airline', type: 'AIRLINE', kind: 'AIRLINE' },
+  { label: 'Hotel', type: 'HOTEL', kind: 'HOTEL' },
+  { label: 'Credit Card Rewards', type: 'CARD_REWARDS', kind: 'OTHER' },
+  { label: 'Cashback', type: 'CASHBACK', kind: 'SHOPPING' },
+  { label: 'Merchant Rewards', type: 'MERCHANT', kind: 'MERCHANT' },
+  { label: 'Dining Program', type: 'DINING', kind: 'DINING' },
+  { label: 'Cruise Line', type: 'CRUISE', kind: 'CRUISE' },
+  { label: 'Rental Car', type: 'RENTAL_CAR', kind: 'RENTAL_CAR' },
+  { label: 'Shopping Portal', type: 'SHOPPING', kind: 'SHOPPING' },
+  { label: 'Gas Rewards', type: 'GAS', kind: 'GAS' },
+  { label: 'Entertainment Rewards', type: 'ENTERTAINMENT', kind: 'ENTERTAINMENT' },
+  { label: 'Other', type: 'OTHER', kind: 'OTHER' },
+];
+/** Registry programs whose balance is money (kept in cents, one unit = 1¢), so "12.34" in a sheet means $12.34. */
+export const CASH_PROGRAMS = new Set(['WALMART_REWARDS', 'TARGET_CIRCLE', 'WALGREENS_CASH', 'CVS_EXTRACARE', 'SHELL_FUEL', 'BPME_REWARDS']);
+
+export const CERT_STATUSES: CertStatus[] = ['AVAILABLE', 'RESERVED', 'USED', 'EXPIRED'];
+export const RELATIONSHIP_LABELS: Array<[Relationship, string]> = [
+  ['SELF', 'Me'],
+  ['SPOUSE', 'Spouse'],
+  ['PARTNER', 'Partner'],
+  ['CHILD', 'Child'],
+  ['PARENT', 'Parent'],
+  ['BUSINESS_PARTNER', 'Business Partner'],
+  ['OTHER', 'Other'],
+];
+
+// ───────────── parsed rows ─────────────
+
+interface RowRef {
+  sheet: string;
+  rowNumber: number;
+  owner: string;
+  /** a relationship the row states ("Spouse"), used when the owner becomes a new household member */
+  relationship: Relationship | null;
+}
+
+export interface ParsedProgram extends RowRef {
+  type: ProgramType;
+  programName: string;
+  accountLast4: string | null;
+  statusLevel: string | null;
+  balance: number;
+  /** the balance read as money, for cash-back sites and cash programs */
+  cashCents: number | null;
+  centsPerPoint: number | null;
+  estimatedValueCents: number | null;
+  lastUpdated: Date | null;
+  expiresAt: Date | null;
+  statusExpiresAt: Date | null;
+  active: boolean;
+}
+
+export interface ParsedCertificate extends RowRef {
+  program: string;
+  name: string;
+  category: CertCategory;
+  subtype: string | null;
+  pointCap: number | null;
+  quantity: number;
+  issuedAt: Date | null;
+  expiresAt: Date | null;
+  /** the whole row's value */
+  valueCents: number | null;
+  restrictions: string | null;
+  status: CertStatus;
+  notes: string | null;
+}
+
+export interface ParsedStatus extends RowRef {
+  program: string;
+  kind: StatusKind;
+  level: string;
+  earnedAt: Date | null;
+  expiresAt: Date | null;
+  lifetime: boolean;
+  progress: number;
+  required: number;
+  metric: string | null;
+  valueCents: number;
+  benefits: string[];
+}
+
+export interface ParsedCashback extends RowRef {
+  merchant: string;
+  balanceCents: number;
+  pendingCents: number;
+  lifetimeCents: number | null;
+  expiresAt: Date | null;
+}
+
+export interface ParsedLoyaltyWorkbook {
+  programs: ParsedProgram[];
+  certificates: ParsedCertificate[];
+  statuses: ParsedStatus[];
+  cashback: ParsedCashback[];
+  issues: ImportIssue[];
+  /** every owner named, in order of first appearance */
+  owners: string[];
+  sheetsRead: Array<{ name: string; kind: LoyaltySheetKind; rows: number }>;
+}
+
+// ───────────── headers ─────────────
+
+type Field =
+  | 'sheet' | 'type' | 'program' | 'owner' | 'member' | 'account' | 'tier' | 'balance' | 'cpp' | 'value' | 'updated' | 'expires' | 'statusExpires' | 'active'
+  | 'certType' | 'quantity' | 'issued' | 'restrictions' | 'status' | 'notes'
+  | 'level' | 'earned' | 'lifetime' | 'progress' | 'benefits'
+  | 'merchant' | 'pending' | 'lifetimeEarned';
+
+const ALIASES: Record<Field, string[]> = {
+  sheet: ['sheet', 'tab', 'record type'],
+  type: ['program type', 'type', 'category'],
+  program: ['program name', 'program', 'loyalty program'],
+  owner: ['account owner', 'owner', 'name', 'person'],
+  member: ['household member', 'member', 'relationship'],
+  account: ['account number', 'account', 'member number', 'membership number', 'account no', 'account last 4'],
+  tier: ['status tier', 'tier', 'status level', 'elite tier'],
+  balance: ['points balance', 'balance', 'points', 'miles', 'cash balance'],
+  cpp: ['point value cpp', 'point value', 'cpp', 'cents per point', 'value per point'],
+  value: ['estimated value', 'value', 'est value', 'estimated value usd'],
+  updated: ['last updated', 'updated', 'as of', 'balance date'],
+  expires: ['expiration date', 'expires', 'expiry', 'expiry date', 'expiration', 'points expire'],
+  statusExpires: ['status expiration', 'status expires', 'tier expiration', 'status expiry'],
+  active: ['active', 'is active', 'open'],
+  certType: ['certificate type', 'certificate', 'type', 'award'],
+  quantity: ['quantity', 'qty', 'count', 'number'],
+  issued: ['issue date', 'issued', 'issued on', 'date issued'],
+  restrictions: ['restrictions', 'rules', 'terms', 'conditions'],
+  status: ['status', 'state'],
+  notes: ['notes', 'note', 'comments'],
+  level: ['status level', 'level', 'tier', 'status'],
+  earned: ['earned date', 'earned', 'earned on', 'qualified'],
+  lifetime: ['lifetime status', 'lifetime', 'lifetime elite'],
+  progress: ['progress to next level', 'progress', 'progress to next tier', 'qualification progress'],
+  benefits: ['benefits', 'perks'],
+  merchant: ['merchant', 'site', 'cashback site', 'portal', 'program name', 'program'],
+  pending: ['pending', 'pending balance', 'pending cash back'],
+  lifetimeEarned: ['lifetime earned', 'lifetime cash back', 'total earned', 'lifetime'],
+};
+
+const LAYOUT: Record<LoyaltySheetKind, { required: Field[]; optional: Field[] }> = {
+  PROGRAMS: { required: ['program', 'balance'], optional: ['sheet', 'type', 'owner', 'member', 'account', 'tier', 'cpp', 'value', 'updated', 'expires', 'statusExpires', 'active', 'notes'] },
+  CERTIFICATES: { required: ['certType', 'expires'], optional: ['sheet', 'owner', 'member', 'program', 'quantity', 'issued', 'value', 'restrictions', 'status', 'notes'] },
+  STATUS: { required: ['program', 'level'], optional: ['sheet', 'owner', 'member', 'earned', 'expires', 'lifetime', 'progress', 'value', 'benefits', 'notes'] },
+  CASHBACK: { required: ['merchant', 'balance'], optional: ['sheet', 'owner', 'member', 'pending', 'lifetimeEarned', 'expires', 'value', 'notes'] },
+};
+
+type Cols = Partial<Record<Field, number>>;
+
+/** The header row and the column of each field, or null when the required columns are not there. */
+export function findLoyaltyHeader(rows: Cell[][], kind: LoyaltySheetKind, scanRows = 25): { row: number; cols: Cols } | null {
+  const { required, optional } = LAYOUT[kind];
+  for (let r = 0; r < Math.min(rows.length, scanRows); r++) {
+    const cells = (rows[r] ?? []).map(norm);
+    const cols: Cols = {};
+    const taken = new Set<number>();
+    // required first, so a generic alias ("type") cannot steal a column a required field needs
+    for (const f of [...required, ...optional]) {
+      for (const alias of ALIASES[f]) {
+        const idx = cells.findIndex((c, i) => c === alias && !taken.has(i));
+        if (idx >= 0) {
+          cols[f] = idx;
+          taken.add(idx);
+          break;
+        }
+      }
+    }
+    if (required.every((f) => cols[f] !== undefined)) return { row: r, cols };
+  }
+  return null;
+}
+
+/** Which tracker sheet a sheet name means, if the name says. */
+export function sheetKindByName(name: string): LoyaltySheetKind | null {
+  const n = norm(name);
+  if (/certificat|free night|companion/.test(n)) return 'CERTIFICATES';
+  if (/elite|status/.test(n)) return 'STATUS';
+  if (/cash ?back|portal/.test(n)) return 'CASHBACK';
+  if (/loyalty|program|points|balance|membership/.test(n)) return 'PROGRAMS';
+  return null;
+}
+
+// ───────────── cell helpers ─────────────
+
+const text = (v: Cell): string | null => {
+  if (v == null) return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  const s = String(v).trim();
+  return s === '' ? null : s;
+};
+const at = (row: Cell[], cols: Cols, f: Field): Cell => (cols[f] === undefined ? null : row[cols[f] as number]);
+const dateOf = (v: Cell): Date | null => parseOpenDate(v)?.date ?? null;
+const isBlank = (row: Cell[]) => row.every((c) => text(c) == null);
+
+/** "125,000" / 125000 / "125k" → 125000. Null when blank or not a number. */
+export function parsePoints(v: Cell): number | null {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v) : null;
+  const s = String(v).trim().toLowerCase().replace(/,/g, '');
+  const m = /^(-?\d+(?:\.\d+)?)\s*(k|m)?\b/.exec(s.replace(/^\$/, ''));
+  if (!m) return null;
+  const mult = m[2] === 'k' ? 1_000 : m[2] === 'm' ? 1_000_000 : 1;
+  return Math.round(Number(m[1]) * mult);
+}
+
+/** "1.5", "1.5¢", "1.5 cpp", "$0.015" → cents per point. */
+export function parseCpp(v: Cell): number | null {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? (v < 0.1 ? v * 100 : v) : null;
+  const s = String(v).trim().toLowerCase();
+  const dollars = /^\$\s*(\d*\.?\d+)/.exec(s);
+  if (dollars) return Number(dollars[1]) * 100;
+  const m = /(\d*\.?\d+)/.exec(s);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return n < 0.1 && !/¢|cent|cpp/.test(s) ? n * 100 : n;
+}
+
+const YES = /^(y|yes|true|1|active|open|x|✓|✔)$/i;
+const NO = /^(n|no|false|0|inactive|closed|cancell?ed)$/i;
+export function parseBool(v: Cell, fallback: boolean): boolean {
+  if (typeof v === 'boolean') return v;
+  const t = text(v);
+  if (t == null) return fallback;
+  if (YES.test(t)) return true;
+  if (NO.test(t)) return false;
+  return fallback;
+}
+
+export function relationshipOf(v: string | null): Relationship | null {
+  if (!v) return null;
+  const n = norm(v);
+  if (/^(me|myself|self|mine|primary)$/.test(n)) return 'SELF';
+  if (/\b(spouse|wife|husband)\b/.test(n)) return 'SPOUSE';
+  if (/\bbusiness partner\b/.test(n)) return 'BUSINESS_PARTNER';
+  if (/\bpartner\b/.test(n)) return 'PARTNER';
+  if (/\b(child|son|daughter|kid)s?\b/.test(n)) return 'CHILD';
+  if (/\b(parent|mother|father|mom|dad)\b/.test(n)) return 'PARENT';
+  return null;
+}
+
+export function programTypeOf(v: Cell): ProgramType | null {
+  const t = text(v);
+  if (!t) return null;
+  const n = norm(t);
+  const exact = PROGRAM_TYPES.find((p) => norm(p.label) === n);
+  if (exact) return exact.type;
+  if (/airline|air|flight|miles/.test(n)) return 'AIRLINE';
+  if (/hotel|resort/.test(n)) return 'HOTEL';
+  if (/card|bank|transferable/.test(n)) return 'CARD_REWARDS';
+  if (/cash ?back/.test(n)) return 'CASHBACK';
+  if (/merchant|retail|store|pharmacy|grocery|coffee/.test(n)) return 'MERCHANT';
+  if (/dining|restaurant/.test(n)) return 'DINING';
+  if (/cruise/.test(n)) return 'CRUISE';
+  if (/rental|car/.test(n)) return 'RENTAL_CAR';
+  if (/shopping|portal/.test(n)) return 'SHOPPING';
+  if (/gas|fuel/.test(n)) return 'GAS';
+  if (/entertainment|movie|theat/.test(n)) return 'ENTERTAINMENT';
+  return 'OTHER';
+}
+
+export function certCategoryOf(name: string): CertCategory {
+  const n = norm(name);
+  if (/companion/.test(n)) return 'COMPANION';
+  if (/upgrade|suite/.test(n)) return 'UPGRADE';
+  if (/free night|anniversary night|night award|night reward|night cert|\bcat(egory)? \d|\bfna\b|\bfnc\b/.test(n)) return 'FREE_NIGHT';
+  if (/travel ?bank|travel credit|voucher|future flight|flight credit|e ?credit|credit/.test(n)) return 'TRAVEL_CREDIT';
+  return 'OTHER';
+}
+
+/** "Marriott Free Night Award 35K" → 35000; "Hyatt Cat 1-4" → null (a category cap, kept as the subtype). */
+export function pointCapOf(name: string): number | null {
+  const m = /\b(\d{2,3})\s*k\b/i.exec(name);
+  return m ? Number(m[1]) * 1000 : null;
+}
+export function certSubtypeOf(name: string): string | null {
+  const m = /\bcat(?:egory)?\.?\s*(\d(?:\s*[-–]\s*\d)?)/i.exec(name);
+  return m ? `Category ${m[1].replace(/\s+/g, '')}` : null;
+}
+
+export function certStatusOf(v: Cell): { status: CertStatus; known: boolean } {
+  const t = norm(text(v) ?? '');
+  if (!t) return { status: 'AVAILABLE', known: true };
+  const hit = CERT_STATUSES.find((s) => t === s.toLowerCase() || t.startsWith(s.toLowerCase()));
+  if (hit) return { status: hit, known: true };
+  if (/^(unused|active|open|valid)$/.test(t)) return { status: 'AVAILABLE', known: true };
+  if (/^(booked|held|on hold|planned)$/.test(t)) return { status: 'RESERVED', known: true };
+  if (/^(redeemed|done|spent)$/.test(t)) return { status: 'USED', known: true };
+  return { status: 'AVAILABLE', known: false };
+}
+
+const AIRLINE_RE = /airline|airways|air lines|aadvantage|mileageplus|skymiles|rapid rewards|southwest|truebluet?|jetblue|alaska|mileage plan|aeroplan|avios|flying|krisflyer|skywards|hawaiian|delta|united|american/i;
+const HOTEL_RE = /hotel|hilton|marriott|bonvoy|hyatt|ihg|wyndham|choice|best western|accor|globalist|explorist|titanium/i;
+const RENTAL_RE = /hertz|national|avis|enterprise|sixt|budget|emerald|presidents? (circle|club)|rental/i;
+const CRUISE_RE = /cruise|royal caribbean|carnival|norwegian|celebrity|princess/i;
+export function statusKindOf(program: string, level: string): StatusKind {
+  const s = `${program} ${level}`;
+  if (RENTAL_RE.test(s)) return 'RENTAL_CAR';
+  if (CRUISE_RE.test(s)) return 'CRUISE';
+  if (HOTEL_RE.test(s)) return 'HOTEL';
+  if (AIRLINE_RE.test(s)) return 'AIRLINE';
+  return 'CARD';
+}
+
+/** "45/60 nights" → progress 45 of 60 (nights); "75%" → 75 of 100 (percent); "30,000 of 50,000 PQP" likewise. */
+export function parseProgress(v: Cell): { progress: number; required: number; metric: string | null } | null {
+  const t = text(v);
+  if (!t) return null;
+  const s = t.replace(/,/g, '');
+  const pct = /^(\d+(?:\.\d+)?)\s*%$/.exec(s);
+  if (pct) return { progress: Math.round(Number(pct[1])), required: 100, metric: 'percent' };
+  if (typeof v === 'number' && v > 0 && v <= 1) return { progress: Math.round(v * 100), required: 100, metric: 'percent' };
+  const frac = /(\d+(?:\.\d+)?)\s*(?:\/|of|out of)\s*(\d+(?:\.\d+)?)\s*([a-z][a-z ]*)?/i.exec(s);
+  if (frac) return { progress: Math.round(Number(frac[1])), required: Math.round(Number(frac[2])), metric: frac[3]?.trim().toLowerCase() || null };
+  return null;
+}
+
+/** Keep only the last 4 characters of an account number. */
+export function accountLast4(v: Cell): string | null {
+  const t = text(typeof v === 'number' ? String(Math.trunc(v)) : v);
+  if (!t) return null;
+  const clean = t.replace(/[^a-z0-9]/gi, '');
+  return clean ? clean.slice(-4).toUpperCase() : null;
+}
+
+// ───────────── sheet parsers ─────────────
+
+interface Ctx {
+  sheet: string;
+  issues: ImportIssue[];
+  defaultOwner: string;
+}
+const issue = (c: Ctx, row: number, message: string, severity: 'ERROR' | 'WARNING' = 'ERROR') => c.issues.push({ sheet: c.sheet, row, message, severity });
+
+function owner(row: Cell[], cols: Cols, c: Ctx): { owner: string; relationship: Relationship | null } {
+  const o = text(at(row, cols, 'owner'));
+  const m = text(at(row, cols, 'member'));
+  // "Household Member" may hold a name or a relationship ("Spouse"); "Account Owner" likewise
+  const name = [m, o].find((x) => x && !relationshipOf(x)) ?? m ?? o ?? c.defaultOwner;
+  const relationship = relationshipOf(m) ?? relationshipOf(o);
+  return { owner: name.slice(0, 40), relationship };
+}
+
+function dateCell(row: Cell[], cols: Cols, f: Field, c: Ctx, r: number, label: string): Date | null {
+  const v = at(row, cols, f);
+  if (text(v) == null) return null;
+  const d = dateOf(v);
+  if (!d) issue(c, r, `${label} "${text(v)}" is not a date; it was left out`, 'WARNING');
+  return d;
+}
+
+const MAX_POINTS = 1_000_000_000;
+
+function parsePrograms(rows: Cell[][], start: number, cols: Cols, c: Ctx): ParsedProgram[] {
+  const out: ParsedProgram[] = [];
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i] ?? [];
+    const r = i + 1;
+    if (isBlank(row)) continue;
+    const name = text(at(row, cols, 'program'));
+    if (!name) {
+      issue(c, r, 'Program name is missing');
+      continue;
+    }
+    const type = programTypeOf(at(row, cols, 'type')) ?? 'OTHER';
+    const rawBalance = at(row, cols, 'balance');
+    const cashText = typeof rawBalance === 'string' && /\$/.test(rawBalance);
+    let balance = cashText ? parseMoney(rawBalance) : parsePoints(rawBalance);
+    if (text(rawBalance) == null) balance = 0;
+    if (balance == null) {
+      issue(c, r, `Points balance "${text(rawBalance)}" is not a number`);
+      continue;
+    }
+    if (balance < 0) {
+      issue(c, r, 'Points balance cannot be negative');
+      continue;
+    }
+    if (balance > MAX_POINTS) {
+      issue(c, r, 'Points balance is too large');
+      continue;
+    }
+    const cpp = parseCpp(at(row, cols, 'cpp'));
+    if (cpp != null && cpp > 100) issue(c, r, `Point value ${cpp}¢ looks wrong (over 100¢); it was ignored`, 'WARNING');
+    out.push({
+      sheet: c.sheet,
+      rowNumber: r,
+      ...owner(row, cols, c),
+      type,
+      programName: name.slice(0, 80),
+      accountLast4: accountLast4(at(row, cols, 'account')),
+      statusLevel: text(at(row, cols, 'tier'))?.slice(0, 60) ?? null,
+      balance,
+      cashCents: text(rawBalance) == null ? 0 : parseMoney(rawBalance),
+      centsPerPoint: cashText ? 1 : cpp != null && cpp <= 100 ? cpp : null,
+      estimatedValueCents: parseMoney(at(row, cols, 'value')),
+      lastUpdated: dateCell(row, cols, 'updated', c, r, 'Last updated'),
+      expiresAt: dateCell(row, cols, 'expires', c, r, 'Expiration date'),
+      statusExpiresAt: dateCell(row, cols, 'statusExpires', c, r, 'Status expiration'),
+      active: parseBool(at(row, cols, 'active'), true),
+    });
+  }
+  return out;
+}
+
+function parseCertificates(rows: Cell[][], start: number, cols: Cols, c: Ctx): ParsedCertificate[] {
+  const out: ParsedCertificate[] = [];
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i] ?? [];
+    const r = i + 1;
+    if (isBlank(row)) continue;
+    const name = text(at(row, cols, 'certType'));
+    if (!name) {
+      issue(c, r, 'Certificate type is missing');
+      continue;
+    }
+    const program = text(at(row, cols, 'program')) ?? name;
+    const qtyCell = at(row, cols, 'quantity');
+    const quantity = text(qtyCell) == null ? 1 : parsePoints(qtyCell);
+    if (quantity == null || quantity < 1 || quantity > 99) {
+      issue(c, r, `Quantity "${text(qtyCell)}" must be a whole number from 1 to 99`);
+      continue;
+    }
+    const issuedAt = dateCell(row, cols, 'issued', c, r, 'Issue date');
+    const expiresAt = dateCell(row, cols, 'expires', c, r, 'Expiration date');
+    if (issuedAt && expiresAt && expiresAt < issuedAt) {
+      issue(c, r, 'Expiration date is before the issue date');
+      continue;
+    }
+    const st = certStatusOf(at(row, cols, 'status'));
+    if (!st.known) issue(c, r, `Status "${text(at(row, cols, 'status'))}" is not one of Available, Reserved, Used, Expired; Available was used`, 'WARNING');
+    const valueCents = parseMoney(at(row, cols, 'value'));
+    if (valueCents != null && valueCents < 0) {
+      issue(c, r, 'Estimated value cannot be negative');
+      continue;
+    }
+    out.push({
+      sheet: c.sheet,
+      rowNumber: r,
+      ...owner(row, cols, c),
+      program: program.slice(0, 80),
+      name: name.slice(0, 120),
+      category: certCategoryOf(name),
+      subtype: certSubtypeOf(name),
+      pointCap: pointCapOf(name),
+      quantity,
+      issuedAt,
+      expiresAt,
+      valueCents,
+      restrictions: text(at(row, cols, 'restrictions'))?.slice(0, 500) ?? null,
+      status: st.status,
+      notes: text(at(row, cols, 'notes'))?.slice(0, 300) ?? null,
+    });
+  }
+  return out;
+}
+
+function parseStatuses(rows: Cell[][], start: number, cols: Cols, c: Ctx): ParsedStatus[] {
+  const out: ParsedStatus[] = [];
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i] ?? [];
+    const r = i + 1;
+    if (isBlank(row)) continue;
+    const program = text(at(row, cols, 'program'));
+    const level = text(at(row, cols, 'level'));
+    if (!program || !level) {
+      issue(c, r, !program ? 'Program is missing' : 'Status level is missing');
+      continue;
+    }
+    const pr = parseProgress(at(row, cols, 'progress'));
+    if (text(at(row, cols, 'progress')) != null && !pr) issue(c, r, `Progress "${text(at(row, cols, 'progress'))}" was not understood (use "45/60 nights" or "75%")`, 'WARNING');
+    const lifetime = parseBool(at(row, cols, 'lifetime'), false);
+    out.push({
+      sheet: c.sheet,
+      rowNumber: r,
+      ...owner(row, cols, c),
+      program: program.slice(0, 80),
+      kind: statusKindOf(program, level),
+      level: level.slice(0, 60),
+      earnedAt: dateCell(row, cols, 'earned', c, r, 'Earned date'),
+      expiresAt: lifetime ? null : dateCell(row, cols, 'expires', c, r, 'Expiration date'),
+      lifetime,
+      progress: pr?.progress ?? 0,
+      required: pr?.required ?? 0,
+      metric: pr?.metric ?? null,
+      valueCents: Math.max(0, parseMoney(at(row, cols, 'value')) ?? 0),
+      benefits: (text(at(row, cols, 'benefits')) ?? '')
+        .split(/[;\n,•]/)
+        .map((b) => b.trim())
+        .filter(Boolean)
+        .slice(0, 30)
+        .map((b) => b.slice(0, 120)),
+    });
+  }
+  return out;
+}
+
+function parseCashback(rows: Cell[][], start: number, cols: Cols, c: Ctx): ParsedCashback[] {
+  const out: ParsedCashback[] = [];
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i] ?? [];
+    const r = i + 1;
+    if (isBlank(row)) continue;
+    const merchant = text(at(row, cols, 'merchant'));
+    if (!merchant) {
+      issue(c, r, 'Site or merchant is missing');
+      continue;
+    }
+    const bal = text(at(row, cols, 'balance')) == null ? 0 : parseMoney(at(row, cols, 'balance'));
+    if (bal == null || bal < 0) {
+      issue(c, r, `Balance "${text(at(row, cols, 'balance'))}" must be an amount of money, not negative`);
+      continue;
+    }
+    out.push({
+      sheet: c.sheet,
+      rowNumber: r,
+      ...owner(row, cols, c),
+      merchant: merchant.slice(0, 80),
+      balanceCents: bal,
+      pendingCents: Math.max(0, parseMoney(at(row, cols, 'pending')) ?? 0),
+      lifetimeCents: parseMoney(at(row, cols, 'lifetimeEarned')),
+      expiresAt: dateCell(row, cols, 'expires', c, r, 'Expiration date'),
+    });
+  }
+  return out;
+}
+
+const PARSERS = { PROGRAMS: parsePrograms, CERTIFICATES: parseCertificates, STATUS: parseStatuses, CASHBACK: parseCashback } as const;
+/** on a tie the programs sheet wins: a cash-back site listed there still becomes a cash-back balance */
+const ORDER: LoyaltySheetKind[] = ['PROGRAMS', 'CERTIFICATES', 'STATUS', 'CASHBACK'];
+const SHEET_LABEL: Record<LoyaltySheetKind, string> = { PROGRAMS: 'Loyalty_Programs', CERTIFICATES: 'Certificates', STATUS: 'Elite Status', CASHBACK: 'Cashback' };
+
+/**
+ * Which tracker sheet this is. A sheet named for one ("Certificates") is read as that one when its columns fit;
+ * otherwise (a single Google Sheet tab, a CSV) the kind whose columns match the most headers wins, so a programs sheet
+ * with a "Status Tier" column is not taken for the Elite Status sheet.
+ */
+export function sheetKind(sheet: Sheet): LoyaltySheetKind | null {
+  const byName = sheetKindByName(sheet.name);
+  if (byName && findLoyaltyHeader(sheet.rows, byName)) return byName;
+  let best: { kind: LoyaltySheetKind; cols: number } | null = null;
+  for (const kind of ORDER) {
+    const h = findLoyaltyHeader(sheet.rows, kind);
+    const cols = h ? Object.keys(h.cols).length : 0;
+    if (h && (!best || cols > best.cols)) best = { kind, cols };
+  }
+  return best?.kind ?? null;
+}
+
+/** A combined CSV: split it by its "Sheet" column into one sheet per tracker sheet. */
+function splitCombined(sheet: Sheet): Sheet[] | null {
+  for (let r = 0; r < Math.min(sheet.rows.length, 25); r++) {
+    const cells = (sheet.rows[r] ?? []).map(norm);
+    const idx = cells.findIndex((c) => ALIASES.sheet.includes(c));
+    if (idx < 0) continue;
+    const groups = new Map<string, Cell[][]>();
+    for (let i = r + 1; i < sheet.rows.length; i++) {
+      const row = sheet.rows[i] ?? [];
+      const name = text(row[idx]);
+      if (!name) continue;
+      const g = groups.get(name) ?? Array.from({ length: r + 1 }, (_, k) => (k === r ? sheet.rows[r] : []));
+      // keep the original row numbers so issues point at the right line of the file
+      g[i] = row;
+      groups.set(name, g);
+    }
+    return [...groups.entries()].map(([name, rows]) => ({ name, rows: Array.from({ length: rows.length }, (_, k) => rows[k] ?? []) }));
+  }
+  return null;
+}
+
+/** Parse every tracker sheet found in a workbook or CSV. Sheets that are none of the four are listed as skipped. */
+export function parseLoyaltyWorkbook(input: Sheet[], defaultOwner = 'Me'): ParsedLoyaltyWorkbook {
+  const sheets = input.flatMap((s) => splitCombined(s) ?? [s]);
+  const out: ParsedLoyaltyWorkbook = { programs: [], certificates: [], statuses: [], cashback: [], issues: [], owners: [], sheetsRead: [] };
+  for (const sheet of sheets) {
+    const kind = sheetKind(sheet);
+    let done = false;
+    if (kind) {
+      const h = findLoyaltyHeader(sheet.rows, kind) as { row: number; cols: Cols };
+      const c: Ctx = { sheet: sheet.name, issues: out.issues, defaultOwner };
+      const rows = PARSERS[kind](sheet.rows, h.row + 1, h.cols, c);
+      if (kind === 'PROGRAMS') out.programs.push(...(rows as ParsedProgram[]));
+      if (kind === 'CERTIFICATES') out.certificates.push(...(rows as ParsedCertificate[]));
+      if (kind === 'STATUS') out.statuses.push(...(rows as ParsedStatus[]));
+      if (kind === 'CASHBACK') out.cashback.push(...(rows as ParsedCashback[]));
+      out.sheetsRead.push({ name: sheet.name, kind, rows: rows.length });
+      done = true;
+    }
+    if (!done && !/dashboard|dropdown|option|readme|instruction/i.test(sheet.name)) {
+      out.issues.push({ sheet: sheet.name, row: 1, message: `No ${Object.values(SHEET_LABEL).join(', ')} columns were found on this sheet; it was skipped`, severity: 'WARNING' });
+    }
+  }
+  const seen = new Set<string>();
+  for (const r of [...out.programs, ...out.certificates, ...out.statuses, ...out.cashback]) {
+    if (!seen.has(norm(r.owner))) {
+      seen.add(norm(r.owner));
+      out.owners.push(r.owner);
+    }
+  }
+  return out;
+}
+
+/** Text of a Google Sheet's CSV export or a plain CSV, as sheets. */
+export function sheetsFromCsv(name: string, csv: string, maxRows = 5000): Sheet[] {
+  return [{ name, rows: parseCsv(csv, maxRows) }];
+}
+
+// ───────────── catalog matching ─────────────
+
+export interface CatalogProgram {
+  id: string;
+  code: string;
+  name: string;
+  /** LoyaltyKind for programs; 'CURRENCY' for bank points; 'CASHBACK_SITE' for cash-back sites */
+  kind: string;
+}
+
+/** Names people write for the registry's programs and currencies. */
+const NAME_ALIASES: Record<string, string> = {
+  aadvantage: 'AA_AADVANTAGE', 'american airlines': 'AA_AADVANTAGE', 'american aadvantage': 'AA_AADVANTAGE',
+  mileageplus: 'UA_MILEAGEPLUS', united: 'UA_MILEAGEPLUS', 'united mileageplus': 'UA_MILEAGEPLUS',
+  skymiles: 'DL_SKYMILES', delta: 'DL_SKYMILES', 'delta skymiles': 'DL_SKYMILES',
+  'rapid rewards': 'WN_RAPIDREWARDS', southwest: 'WN_RAPIDREWARDS',
+  trueblue: 'B6_TRUEBLUE', jetblue: 'B6_TRUEBLUE',
+  'mileage plan': 'AS_MILEAGEPLAN', alaska: 'AS_MILEAGEPLAN', 'alaska airlines': 'AS_MILEAGEPLAN', 'atmos rewards': 'AS_MILEAGEPLAN',
+  hawaiian: 'HA_HAWAIIANMILES', hawaiianmiles: 'HA_HAWAIIANMILES',
+  hilton: 'HH_HONORS', 'hilton honors': 'HH_HONORS', marriott: 'MAR_BONVOY', bonvoy: 'MAR_BONVOY', 'marriott bonvoy': 'MAR_BONVOY',
+  ihg: 'IHG_ONE', 'ihg one rewards': 'IHG_ONE', 'ihg rewards': 'IHG_ONE', hyatt: 'WOH_HYATT', 'world of hyatt': 'WOH_HYATT',
+  wyndham: 'WYN_REWARDS', 'wyndham rewards': 'WYN_REWARDS', choice: 'CHOICE_PRIV', 'choice privileges': 'CHOICE_PRIV',
+  'best western': 'BW_REWARDS', 'best western rewards': 'BW_REWARDS',
+  'membership rewards': 'AMEX_MR', 'amex membership rewards': 'AMEX_MR', amex: 'AMEX_MR', 'amex mr': 'AMEX_MR',
+  'ultimate rewards': 'CHASE_UR', 'chase ultimate rewards': 'CHASE_UR', chase: 'CHASE_UR', 'chase ur': 'CHASE_UR',
+  thankyou: 'CITI_TYP', 'thank you': 'CITI_TYP', 'citi thankyou': 'CITI_TYP', 'citi thankyou rewards': 'CITI_TYP', 'thankyou points': 'CITI_TYP', citi: 'CITI_TYP',
+  'capital one miles': 'C1_MILES', 'capital one': 'C1_MILES', 'venture miles': 'C1_MILES',
+  'wells fargo rewards': 'WF_REWARDS', 'wells fargo': 'WF_REWARDS', bilt: 'BILT_POINTS', 'bilt rewards': 'BILT_POINTS',
+  starbucks: 'SBUX_REWARDS', 'starbucks rewards': 'SBUX_REWARDS', walmart: 'WALMART_REWARDS', 'walmart rewards': 'WALMART_REWARDS', 'walmart cash': 'WALMART_REWARDS',
+  target: 'TARGET_CIRCLE', 'target circle': 'TARGET_CIRCLE', walgreens: 'WALGREENS_CASH', 'walgreens rewards': 'WALGREENS_CASH', 'mywalgreens': 'WALGREENS_CASH',
+  cvs: 'CVS_EXTRACARE', 'cvs extracare': 'CVS_EXTRACARE', extracare: 'CVS_EXTRACARE', kroger: 'KROGER_REWARDS', 'kroger rewards': 'KROGER_REWARDS',
+  'shell fuel rewards': 'SHELL_FUEL', shell: 'SHELL_FUEL', bpme: 'BPME_REWARDS', 'bpme rewards': 'BPME_REWARDS', 'paypal rewards': 'PAYPAL_REWARDS',
+  hertz: 'HERTZ_GOLD', 'hertz gold plus rewards': 'HERTZ_GOLD', national: 'NATIONAL_EC', 'national emerald club': 'NATIONAL_EC', avis: 'AVIS_PREFERRED', 'avis preferred': 'AVIS_PREFERRED',
+};
+
+/** Find a registry program, bank currency or cash-back site for a name. Null means it becomes a custom program. */
+export function matchProgram(name: string, type: ProgramType | null, catalog: CatalogProgram[]): { entry: CatalogProgram; score: number } | null {
+  const n = norm(name);
+  const byCode = new Map(catalog.map((c) => [c.code.toUpperCase(), c]));
+  const direct = byCode.get(name.trim().toUpperCase()) ?? byCode.get(NAME_ALIASES[n] ?? '');
+  if (direct) return { entry: direct, score: 1 };
+  const exact = catalog.find((c) => norm(c.name) === n);
+  if (exact) return { entry: exact, score: 1 };
+  const wanted = (c: CatalogProgram) =>
+    !type ||
+    type === 'OTHER' ||
+    (type === 'CARD_REWARDS' ? c.kind === 'CURRENCY' : type === 'CASHBACK' || type === 'SHOPPING' ? c.kind === 'CASHBACK_SITE' || c.kind === 'SHOPPING' : c.kind === PROGRAM_TYPES.find((p) => p.type === type)?.kind);
+  let best: { entry: CatalogProgram; score: number } | null = null;
+  for (const c of catalog.filter(wanted)) {
+    const score = Math.max(tokenSimilarity(name, c.name), n.length >= 4 && norm(c.name).startsWith(n) ? 0.6 : 0);
+    if (score >= 0.5 && (!best || score > best.score)) best = { entry: c, score };
+  }
+  return best;
+}
+
+// ───────────── duplicates ─────────────
+
+export type RowResult = 'NEW' | 'UPDATE' | 'DUPLICATE' | 'ERROR';
+
+export interface ExistingAccount {
+  id: string;
+  owner: string;
+  programKey: string;
+  accountLast4: string | null;
+  balance: number;
+  statusLevel: string | null;
+  expiresAt: Date | null;
+}
+
+const sameDay = (a: Date | null, b: Date | null) => (a == null && b == null) || (!!a && !!b && a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10));
+
+/** An imported account against what the member already tracks: the same owner and program (and last 4, when both have them). */
+export function classifyAccount(
+  p: Pick<ParsedProgram, 'owner' | 'accountLast4' | 'balance' | 'statusLevel' | 'expiresAt'>,
+  programKey: string,
+  existing: ExistingAccount[],
+): { result: RowResult; match: ExistingAccount | null; reason: string } {
+  const candidates = existing.filter((e) => norm(e.owner) === norm(p.owner) && e.programKey === programKey);
+  const match =
+    candidates.find((e) => p.accountLast4 && e.accountLast4 && e.accountLast4.toUpperCase() === p.accountLast4.toUpperCase()) ??
+    (candidates.length === 1 && (!p.accountLast4 || !candidates[0].accountLast4) ? candidates[0] : null);
+  if (!match) {
+    return { result: 'NEW', match: null, reason: candidates.length > 1 ? 'new account (another account of this program has different digits)' : 'new account' };
+  }
+  const same = match.balance === p.balance && (p.statusLevel == null || norm(p.statusLevel) === norm(match.statusLevel ?? '')) && (p.expiresAt == null || sameDay(p.expiresAt, match.expiresAt));
+  return same ? { result: 'DUPLICATE', match, reason: 'already tracked with the same balance' } : { result: 'UPDATE', match, reason: `updates the balance (${match.balance.toLocaleString('en-US')} → ${p.balance.toLocaleString('en-US')})` };
+}
+
+/** Rows in one file that describe the same thing twice: the later row is a duplicate of the first. */
+export function duplicatesWithin<T extends { rowNumber: number; sheet: string }>(rows: T[], key: (r: T) => string): Map<T, T> {
+  const first = new Map<string, T>();
+  const dupes = new Map<T, T>();
+  for (const r of rows) {
+    const k = key(r);
+    const f = first.get(k);
+    if (f) dupes.set(r, f);
+    else first.set(k, r);
+  }
+  return dupes;
+}
+
+export const certKey = (c: Pick<ParsedCertificate, 'owner' | 'name' | 'expiresAt'>) => `${norm(c.owner)}|${norm(c.name)}|${c.expiresAt?.toISOString().slice(0, 10) ?? ''}`;
+export const statusKey = (s: Pick<ParsedStatus, 'owner' | 'program' | 'level'>) => `${norm(s.owner)}|${norm(s.program)}|${norm(s.level)}`;
+export const cashbackKey = (c: Pick<ParsedCashback, 'owner' | 'merchant'>) => `${norm(c.owner)}|${norm(c.merchant)}`;
+export const programRowKey = (p: Pick<ParsedProgram, 'owner' | 'programName' | 'accountLast4'>) => `${norm(p.owner)}|${norm(p.programName)}|${p.accountLast4 ?? ''}`;
+
+// ───────────── Google Sheets ─────────────
+
+/**
+ * A Google Sheets link → the URL of its CSV export. Accepts a sheet link (…/spreadsheets/d/<id>/edit#gid=<gid>) or a
+ * "Publish to the web" CSV link (…/spreadsheets/d/e/<pubId>/pub?output=csv). Anything else is refused, so the server
+ * only ever fetches from Google's spreadsheet host.
+ */
+export function googleSheetCsvUrl(input: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || u.hostname !== 'docs.google.com' || u.username || u.password || u.port) return null;
+  const pub = /^\/spreadsheets\/d\/e\/([A-Za-z0-9_-]{20,200})\/pub$/.exec(u.pathname);
+  if (pub) {
+    const gid = u.searchParams.get('gid');
+    return `https://docs.google.com/spreadsheets/d/e/${pub[1]}/pub?output=csv${gid && /^\d{1,12}$/.test(gid) ? `&gid=${gid}` : ''}`;
+  }
+  const doc = /^\/spreadsheets\/d\/([A-Za-z0-9_-]{20,200})(?:\/[a-z]*)?\/?$/.exec(u.pathname);
+  if (!doc) return null;
+  const gid = u.searchParams.get('gid') ?? /gid=(\d{1,12})/.exec(u.hash)?.[1] ?? null;
+  return `https://docs.google.com/spreadsheets/d/${doc[1]}/export?format=csv${gid && /^\d{1,12}$/.test(gid) ? `&gid=${gid}` : ''}`;
+}

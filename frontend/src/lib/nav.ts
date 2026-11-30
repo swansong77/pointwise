@@ -98,13 +98,13 @@ export const SECTIONS: NavSection[] = [
     tabs: [
       { href: '/loyalty', label: 'Overview', searchLabel: 'Loyalty Assets' },
       { href: '/loyalty?tab=miles', label: 'Airlines', searchLabel: 'Airline Miles' },
-      { href: '/loyalty/hotels', label: 'Hotels', searchLabel: 'Hotel Programs', stub: true },
-      { href: '/loyalty/bank-rewards', label: 'Bank Rewards', stub: true },
+      { href: '/loyalty/hotels', label: 'Hotels', searchLabel: 'Hotel Programs' },
+      { href: '/loyalty/bank-rewards', label: 'Bank Rewards' },
       { href: '/loyalty?tab=points', label: 'Points Balances' },
       { href: '/loyalty?tab=status', label: 'Elite Status' },
       { href: '/loyalty?tab=transfers', label: 'Transfer Bonuses' },
       { href: '/cashback', label: 'Shopping Programs', searchLabel: 'Cash-back sites' },
-      { href: '/loyalty/directory', label: 'Program Directory', stub: true },
+      { href: '/loyalty/directory', label: 'Program Directory' },
     ],
   },
   {
@@ -114,12 +114,12 @@ export const SECTIONS: NavSection[] = [
     href: '/certificates',
     tabs: [
       { href: '/certificates', label: 'Overview', searchLabel: 'Certificates' },
-      { href: '/certificates/free-nights', label: 'Free Nights', stub: true },
-      { href: '/certificates/companion', label: 'Companion', searchLabel: 'Companion Certificates', stub: true },
-      { href: '/certificates/upgrades', label: 'Upgrades', searchLabel: 'Upgrade Certificates', stub: true },
-      { href: '/certificates/travel-credits', label: 'Travel Credits', stub: true },
-      { href: '/certificates/expirations', label: 'Expirations', searchLabel: 'Certificate Deadlines', stub: true },
-      { href: '/certificates/opportunities', label: 'Redemption Opportunities', stub: true },
+      { href: '/certificates/free-nights', label: 'Free Nights' },
+      { href: '/certificates/companion', label: 'Companion', searchLabel: 'Companion Certificates' },
+      { href: '/certificates/upgrades', label: 'Upgrades', searchLabel: 'Upgrade Certificates' },
+      { href: '/certificates/travel-credits', label: 'Travel Credits' },
+      { href: '/certificates/expirations', label: 'Expirations', searchLabel: 'Certificate Deadlines' },
+      { href: '/certificates/opportunities', label: 'Redemption Opportunities' },
     ],
   },
   {
@@ -145,7 +145,7 @@ export const SECTIONS: NavSection[] = [
     href: '/analytics',
     tabs: [
       { href: '/analytics', label: 'Overview', searchLabel: 'Analytics' },
-      { href: '/analytics/value-created', label: 'Value Created', stub: true },
+      { href: '/analytics/value-created', label: 'Value Created' },
       { href: '/analytics/household', label: 'Household', searchLabel: 'Household Performance', stub: true },
       { href: '/analytics/offers', label: 'Offers', searchLabel: 'Offer Analytics', stub: true },
       { href: '/analytics/rewards', label: 'Rewards', searchLabel: 'Rewards Analytics', stub: true },
@@ -187,7 +187,7 @@ export const SECTIONS: NavSection[] = [
     tabs: [
       { href: '/settings', label: 'Settings' },
       { href: '/import', label: 'Import' },
-      { href: '/settings/integrations', label: 'Integrations', stub: true },
+      { href: '/settings/integrations', label: 'Integrations' },
       { href: '/offers/automation?tab=sync', label: 'Sync Status' },
       { href: '/brands', label: 'Brand Logos' },
       { href: '/admin', label: 'Admin', adminOnly: true },

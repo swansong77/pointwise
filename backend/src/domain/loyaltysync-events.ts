@@ -1,0 +1,69 @@
+/**
+ * LoyaltySync → PointWise (pure). Verifies the webhook signature and turns an event into the observations
+ * LoyaltyIngestService.apply already understands. The same signature scheme is in loyaltysync/src/events/signing.ts:
+ *   X-LoyaltySync-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">
+ */
+import { ParsedObservation } from './loyalty-email';
+import { SourceType } from './loyalty-provenance';
+import { SyncEvent, verifySyncSignature } from './sync-events';
+
+/** Kept for callers of the earlier name. */
+export const verifyLoyaltySyncSignature = verifySyncSignature;
+
+export type LsTier = 'API' | 'EMAIL' | 'AGENT';
+
+export type LsEvent = SyncEvent;
+
+export interface MappedEvent {
+  kind: 'OBSERVATIONS' | 'NOTICE' | 'IGNORED';
+  provider: string | null;
+  sourceType: SourceType;
+  reliability: number | null;
+  observations: ParsedObservation[];
+  /** for SyncDisabled / ApprovalRequested */
+  notice: { status: string | null; text: string; actionUrl: string | null } | null;
+  last4: string | null;
+}
+
+/** API tier is an official integration; email reads the member's mail; the agent tier is an aggregator. */
+export const sourceTypeFor = (tier: LsTier | null | undefined): SourceType => (tier === 'API' ? 'OFFICIAL_API' : tier === 'EMAIL' ? 'EMAIL' : 'AGGREGATOR');
+
+const CERT: Record<string, 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER'> = { FREE_NIGHT: 'FREE_NIGHT', COMPANION: 'COMPANION', UPGRADE: 'UPGRADE', TRAVEL_CREDIT: 'TRAVEL_CREDIT', ECREDIT: 'TRAVEL_CREDIT', TRAVEL_BANK: 'TRAVEL_CREDIT', OTHER: 'OTHER' };
+const asDate = (v: unknown): Date | null => {
+  if (v === null || v === undefined || v === '') return null;
+  const d = new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+const DATE_FIELDS = new Set(['expiresAt', 'statusDeadline']);
+const NUM_FIELDS = new Set(['balance', 'pendingBalance', 'lifetimePoints']);
+
+export function mapLoyaltySyncEvent(e: LsEvent): MappedEvent {
+  const subject = e.subject ?? (e.account ? { provider: e.account.provider, last4: e.account.last4 } : null);
+  const base: MappedEvent = { kind: 'IGNORED', provider: subject?.provider ?? e.observations[0]?.provider ?? null, sourceType: sourceTypeFor(e.link?.tier ?? null), reliability: e.reliability, observations: [], notice: null, last4: subject?.last4 ?? null };
+  if (e.type === 'SyncDisabled' || e.type === 'ApprovalRequested') {
+    const d = e.detail as { status?: string; message?: string; prompt?: string; kind?: string; approveUrl?: string };
+    return { ...base, kind: 'NOTICE', notice: { status: e.type === 'SyncDisabled' ? (d.status ?? 'DISABLED') : 'NEEDS_ATTENTION', text: (d.message ?? d.prompt ?? (e.type === 'SyncDisabled' ? 'Automatic sync was turned off.' : 'LoyaltySync needs you to act.')).slice(0, 300), actionUrl: d.approveUrl ?? null } };
+  }
+  const out: ParsedObservation[] = [];
+  for (const o of e.observations) {
+    const observedAt = asDate(o.observedAt) ?? new Date(e.occurredAt);
+    const at = { rule: `loyaltysync:${o.rule}`.slice(0, 60), ruleConfidence: Math.max(0, Math.min(100, o.ruleConfidence)), observedAt };
+    if (o.entity === 'ACCOUNT' && NUM_FIELDS.has(o.field) && typeof o.value === 'number' && o.value >= 0) out.push({ entity: 'ACCOUNT', field: o.field, value: Math.round(o.value), ...at });
+    else if (o.entity === 'ACCOUNT' && DATE_FIELDS.has(o.field) && asDate(o.value)) out.push({ entity: 'ACCOUNT', field: o.field, value: asDate(o.value), ...at });
+    else if (o.entity === 'ACCOUNT' && o.field === 'statusLevel' && typeof o.value === 'string') out.push({ entity: 'ACCOUNT', field: 'statusLevel', value: o.value.slice(0, 60), ...at });
+    else if (o.entity === 'STATUS' && o.value && typeof o.value === 'object') {
+      const v = o.value as { level?: string; expiresAt?: string | null };
+      if (v.level) out.push({ entity: 'STATUS', field: 'status', value: { level: String(v.level).slice(0, 60), expiresAt: asDate(v.expiresAt) }, ...at });
+    } else if (o.entity === 'CERTIFICATE' && o.value && typeof o.value === 'object') {
+      const v = o.value as { category?: string; name?: string; expiresAt?: string | null; quantity?: number; pointCap?: number | null };
+      if (!v.name) continue;
+      out.push({ entity: 'CERTIFICATE', field: 'certificate', value: { category: CERT[v.category ?? ''] ?? 'OTHER', name: String(v.name).slice(0, 160), expiresAt: asDate(v.expiresAt), quantity: Math.max(1, Number(v.quantity ?? 1) || 1), pointCap: typeof v.pointCap === 'number' ? v.pointCap : null }, ...at });
+    }
+    // CASHBACK observations are not loyalty-account fields; they are reported, not applied (see docs)
+  }
+  if (e.type === 'PointsExpiring' && typeof e.detail.points === 'number' && out.some((o) => o.field === 'expiresAt')) {
+    const at = out.find((o) => o.field === 'expiresAt')!;
+    out.push({ entity: 'ACCOUNT', field: 'expiringPoints', value: e.detail.points, rule: at.rule, ruleConfidence: at.ruleConfidence, observedAt: at.observedAt });
+  }
+  return out.length ? { ...base, kind: 'OBSERVATIONS', observations: out } : base;
+}

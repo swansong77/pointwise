@@ -1,0 +1,202 @@
+'use client';
+
+import { useState } from 'react';
+import { Badge, Button, EmptyState, ErrorText, Field, Panel, Select, Spinner } from '@/components/ui';
+import { AccountView } from '@/lib/loyalty';
+import { useApiMutation, useAuthedQuery } from '@/lib/queries';
+import { shortDate } from '@/lib/format';
+
+/**
+ * Settings → Integrations: connections made through the separate sync services (LoyaltySync for loyalty programs,
+ * BenefitSync for card benefits and merchant offers). PointWise never signs in anywhere; the member gives consent
+ * (and, where needed, credentials) on the service's own page, and results come back as signed events. This panel
+ * only starts, shows and removes connections.
+ */
+export interface SyncServiceStatus {
+  enabled: boolean;
+  connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[] }>;
+  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null }>;
+}
+export type LoyaltySyncStatus = SyncServiceStatus;
+
+interface ServiceSpec {
+  id: 'loyaltysync' | 'benefitsync';
+  name: string;
+  /** connections update one PointWise loyalty account (LoyaltySync) */
+  needsAccount: boolean;
+  what: string;
+  offWhere: string;
+}
+
+const SERVICES: Record<ServiceSpec['id'], ServiceSpec> = {
+  loyaltysync: { id: 'loyaltysync', name: 'LoyaltySync', needsAccount: true, what: 'balances, status and certificates', offWhere: 'Balances keep coming from forwarded emails, statements, the browser extension, imports and manual entry.' },
+  benefitsync: { id: 'benefitsync', name: 'BenefitSync', needsAccount: false, what: 'card credits, benefit use and merchant offers (and adds the offers you approve, one by one)', offWhere: 'Benefits keep coming from your statements and transactions; offers from the extension, email and manual entry.' },
+};
+export const TIER_LABEL: Record<string, string> = { API: 'Official connection', EMAIL: 'Mailbox (read-only)', AGENT: 'Account pages (read-only)' };
+const STATUS: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 'slate' }> = {
+  ACTIVE: { label: 'Syncing', tone: 'green' },
+  PENDING_CONSENT: { label: 'Waiting for your consent', tone: 'amber' },
+  NEEDS_ATTENTION: { label: 'Needs you', tone: 'amber' },
+  PAUSED: { label: 'Paused', tone: 'red' },
+  DISABLED: { label: 'Off after repeated failures', tone: 'red' },
+  REVOKED: { label: 'Disconnected', tone: 'slate' },
+};
+
+export function LoyaltySyncPanel() {
+  return <SyncServicePanel service="loyaltysync" />;
+}
+
+export function BenefitSyncPanel() {
+  return <SyncServicePanel service="benefitsync" />;
+}
+
+export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
+  const spec = SERVICES[service];
+  const base = `/integrations/${service}`;
+  const KEY = [['integrations', service], ['loyalty'], ['offer-automation']] as const;
+  const q = useAuthedQuery<SyncServiceStatus>(['integrations', service], base);
+  const accounts = useAuthedQuery<AccountView[]>(['loyalty', 'accounts'], '/loyalty/accounts');
+  const [form, setForm] = useState({ connector: '', accountId: '' });
+  const [opened, setOpened] = useState<string | null>(null);
+  const connect = useApiMutation<void, { connectUrl: string }>(() => {
+    const [provider, tier] = (form.connector || '').split(':');
+    return { path: `${base}/links`, method: 'POST', body: { provider, tier, ...(spec.needsAccount ? { loyaltyAccountId: tier === 'EMAIL' ? undefined : form.accountId || undefined } : {}) } };
+  }, KEY);
+  const sync = useApiMutation<string, { status: string; decision: string }>((id) => ({ path: `${base}/links/${id}/sync`, method: 'POST' }), KEY);
+  const resume = useApiMutation<string>((id) => ({ path: `${base}/links/${id}/resume`, method: 'POST' }), KEY);
+  const remove = useApiMutation<string>((id) => ({ path: `${base}/links/${id}`, method: 'DELETE' }), KEY);
+  const cards = useApiMutation<void, { pushed: number }>(() => ({ path: `${base}/cards/sync`, method: 'POST' }), KEY);
+
+  if (q.isLoading) return <Spinner />;
+  const s = q.data;
+  if (!s?.enabled)
+    return (
+      <Panel title={spec.name} data-testid={`${service}-off`}>
+        <p className="text-sm text-slate-700">{spec.name} is not set up on this PointWise. {spec.offWhere}</p>
+        <p className="mt-2 text-sm text-slate-600">An administrator can connect a {spec.name} service (see the local development guide). PointWise itself never signs in to a bank or a loyalty program.</p>
+      </Panel>
+    );
+  const accts = Array.isArray(accounts.data) ? accounts.data : [];
+  const [, tier] = form.connector.split(':');
+  const nameOf = (id: string | null) => accts.find((a) => a.id === id);
+
+  return (
+    <div className="space-y-6">
+      <Panel title={service === 'loyaltysync' ? 'Connected loyalty accounts (LoyaltySync)' : 'Connected card issuers (BenefitSync)'} data-testid={`${service}-links`}>
+        {!s.links.length ? (
+          <EmptyState title="No connections yet">Connect an account below. You give consent on {spec.name}&apos;s own page; PointWise never sees a password.</EmptyState>
+        ) : (
+          <ul className="divide-y divide-slate-100 text-sm">
+            {s.links.map((l) => {
+              const st = STATUS[l.status] ?? { label: l.status, tone: 'slate' as const };
+              const a = nameOf(l.loyaltyAccountId ?? null);
+              return (
+                <li key={l.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`${service}-link`}>
+                  <div>
+                    <div className="font-medium">{a ? `${a.programName} · ${a.member}` : (s.connectors.find((c) => c.provider === l.provider)?.name ?? l.provider)}</div>
+                    <div className="text-slate-600">
+                      {TIER_LABEL[l.tier] ?? l.tier}
+                      {l.lastEventAt ? ` · last update ${shortDate(l.lastEventAt)}` : ''}
+                      {l.permissions?.includes('ADD_OFFERS') ? ' · adds offers you approve' : ''}
+                    </div>
+                    {l.notice ? <div className="mt-1 text-amber-800">{l.notice}</div> : null}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge tone={st.tone}>{st.label}</Badge>
+                    {l.actionUrl ? (
+                      <a className="text-sm font-medium text-brand-700 underline" href={l.actionUrl} target="_blank" rel="noreferrer">
+                        Act on it
+                      </a>
+                    ) : null}
+                    {l.status === 'DISABLED' || l.status === 'PAUSED' ? (
+                      <Button variant="secondary" onClick={() => resume.mutate(l.id)}>
+                        Resume
+                      </Button>
+                    ) : (
+                      <Button variant="secondary" onClick={() => sync.mutate(l.id)} disabled={l.status !== 'ACTIVE'}>
+                        Sync now
+                      </Button>
+                    )}
+                    <Button variant="secondary" onClick={() => remove.mutate(l.id)}>
+                      Disconnect
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {sync.data ? (
+          <p className="mt-3 text-sm text-slate-700" role="status" data-testid={`${service}-sync-result`}>
+            {sync.data.status === 'OK' || sync.data.status === 'PARTIAL' ? 'Updated.' : `Not now: ${sync.data.decision}.`}
+          </p>
+        ) : null}
+        <ErrorText error={sync.error ?? resume.error ?? remove.error} />
+      </Panel>
+
+      <Panel title={`Connect through ${spec.name}`} data-testid={`${service}-connect`}>
+        <p className="mb-3 text-sm text-slate-600">{spec.name} reads {spec.what}. It puts account safety first: it syncs at a careful pace, reuses sessions instead of signing in, and stops to ask you about any CAPTCHA or verification code rather than working around it.</p>
+        <form
+          className="grid gap-3 sm:grid-cols-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            connect.mutate(undefined, {
+              onSuccess: (r) => {
+                setOpened(r.connectUrl);
+                window.open(r.connectUrl, '_blank', 'noopener');
+              },
+            });
+          }}
+        >
+          <Field label="Connection" htmlFor={`${service}-connector`}>
+            <Select id={`${service}-connector`} value={form.connector} onChange={(e) => setForm({ ...form, connector: e.target.value })} required>
+              <option value="">Choose…</option>
+              {s.connectors.map((c) => (
+                <option key={`${c.provider}:${c.tier}`} value={`${c.provider}:${c.tier}`}>
+                  {c.name} — {TIER_LABEL[c.tier] ?? c.tier}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          {spec.needsAccount && tier !== 'EMAIL' ? (
+            <Field label="Keeps this account up to date" htmlFor={`${service}-account`}>
+              <Select id={`${service}-account`} value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })} required>
+                <option value="">Choose…</option>
+                {accts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.programName} · {a.member}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
+          <div className="flex items-end">
+            <Button type="submit" disabled={connect.isPending}>
+              Continue to {spec.name}
+            </Button>
+          </div>
+        </form>
+        {opened ? (
+          <p className="mt-3 text-sm" role="status" data-testid={`${service}-opened`}>
+            {spec.name} opened in a new tab.{' '}
+            <a className="font-medium text-brand-700 underline" href={opened} target="_blank" rel="noreferrer">
+              Open it again
+            </a>
+          </p>
+        ) : null}
+        <ErrorText error={connect.error} />
+        {!s.connectors.length ? <p className="mt-2 text-sm text-slate-600">No connectors are available on this {spec.name} yet.</p> : null}
+        {service === 'benefitsync' ? (
+          <p className="mt-3 text-sm">
+            <Button variant="secondary" onClick={() => cards.mutate()} disabled={cards.isPending}>
+              Send my wallet cards
+            </Button>{' '}
+            <span className="text-slate-600" role="status" data-testid="benefitsync-cards">
+              {cards.data ? `${cards.data.pushed} card(s) sent: their credits are tracked even before an issuer is connected.` : 'So their credits are tracked even before an issuer is connected.'}
+            </span>
+          </p>
+        ) : null}
+      </Panel>
+    </div>
+  );
+}
