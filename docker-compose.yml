@@ -11,6 +11,8 @@
 name: pointwise
 
 x-backend-env: &backend-env
+  # time zone for logs, scheduled-work defaults and server-rendered dates (an IANA name; DST is automatic). The database stays on UTC.
+  TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   PORT: "4000"
   # POINTWISE_DB: the app uses "pointwise"; docker/validate-portfolio.sh runs E2E on its own "pointwise_e2e" database
@@ -103,6 +105,8 @@ x-backend-env: &backend-env
 
 # LoyaltySync: a separate service with its own database ("loyaltysync" on the same Postgres) and Redis DB 2.
 x-loyaltysync-env: &loyaltysync-env
+  # time zone for logs, scheduled-work defaults and server-rendered dates (an IANA name; DST is automatic). The database stays on UTC.
+  TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   LS_PORT: "4100"
   LS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:-pointwise}@postgres:5432/loyaltysync?schema=public
@@ -135,6 +139,8 @@ x-loyaltysync-env: &loyaltysync-env
 
 # BenefitSync: a separate service with its own database ("benefitsync") and Redis DB 3, on the same sync-platform.
 x-benefitsync-env: &benefitsync-env
+  # time zone for logs, scheduled-work defaults and server-rendered dates (an IANA name; DST is automatic). The database stays on UTC.
+  TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   BS_PORT: "4200"
   BS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:-pointwise}@postgres:5432/benefitsync?schema=public
@@ -251,6 +257,7 @@ services:
         NEXT_PUBLIC_API_URL: http://localhost:4000
     image: pointwise/frontend:local
     environment:
+      TZ: ${TZ:-America/New_York}
       NEXTAUTH_URL: http://localhost:3000
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-dev-nextauth-secret-change-me-0123456789}
       API_INTERNAL_URL: http://backend:4000

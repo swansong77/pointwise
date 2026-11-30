@@ -38,7 +38,7 @@ bash start.sh
 
 That one command:
 1. Checks Docker and the ports.
-2. Writes `.env` from `.env.example` if you have none (`--fresh-secrets` uses random secrets instead of the development defaults).
+2. Writes `.env` from `.env.example` if you have none (`--fresh-secrets` uses random secrets instead of the development defaults), and sets the time zone (`TZ`, default `America/New_York`; see below).
 3. Builds everything and starts it: the web app, the API and its workers, LoyaltySync, BenefitSync and their fictional demo providers. The first build takes 5–15 minutes.
 4. Waits until each service is healthy.
 5. Checks, by signing in as the demo member, that PointWise reaches both sync services.
@@ -53,6 +53,16 @@ Other useful forms:
 | `bash start.sh --stop` | Stops everything; data is kept |
 | `bash start.sh --reset` | Deletes all local data (it asks first) |
 | `bash start.sh --no-demo-providers` | Leaves the mock providers out |
+| `bash start.sh --timezone America/Chicago` | Sets the time zone (`TZ` in `.env`) and starts |
+
+### Time zone
+
+PointWise runs on **America/New_York** unless you choose another zone. That name follows daylight saving time by itself (EDT in summer, EST in winter); do not use a fixed abbreviation such as `EDT`, which would be an hour off all winter, and which `start.sh` refuses.
+
+- Choose it once: `bash start.sh --timezone America/Los_Angeles` (any IANA name: `America/Chicago`, `America/Denver`, `Europe/London`, `UTC`). It is saved as `TZ=` in `.env`; an `.env` from before this setting gets the default added.
+- Or edit `TZ=` in `.env` and run `bash start.sh --no-build`.
+- It sets the clocks of the API, workers, web app, LoyaltySync and BenefitSync: log times, the default hour for a new scheduled offer sync, dates the server renders. The database stays on UTC and the background job schedule is in UTC, so changing it never moves stored data.
+- Path B (below): `TZ=America/New_York` is in `backend/.env.example` and `frontend/.env.example`.
 
 The plain Docker way still works: `docker compose up -d --build`, then `docker compose ps`.
 

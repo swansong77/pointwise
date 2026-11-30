@@ -41,6 +41,8 @@ check_docker
 [ -f "$PW_ENV_FILE" ] || die "No settings file at $PW_ENV_FILE. Run deploy/install.sh first."
 # servers installed before LoyaltySync and BenefitSync existed get their keys now (existing values are kept)
 ensure_sync_keys
+# servers installed before the TZ setting get the default written down (an existing value is only checked)
+ensure_timezone
 pw_compose config -q || die "The settings are not valid."
 
 LOCK="$PW_ROOT/.deploy.lock"

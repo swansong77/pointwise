@@ -6,7 +6,7 @@ import { PrismaService } from '../common/prisma.service';
 import { daysLeft, duplicateCounts } from '../domain/offer-smart-enroll';
 import { InvItem } from '../domain/offer-snapshot-diff';
 import { parseOfferText } from '../domain/offer-import';
-import { nextRunAt, validTimezone } from '../domain/offer-sync-plan';
+import { defaultTimezone, nextRunAt, validTimezone } from '../domain/offer-sync-plan';
 import { normalizeMerchant } from '../domain/offer-enrollment-rules';
 import { WalletService } from '../wallet/wallet.service';
 import { CONNECTORS, MOVED_TO_BENEFITSYNC, OfferSyncService } from './offer-sync.service';
@@ -81,7 +81,7 @@ export class OfferAutomationService {
       if (!p) throw new ForbiddenException('Not your household member');
     }
     await this.assertCards(userId, dto.walletCardIds);
-    const tz = dto.timezone ?? 'America/New_York';
+    const tz = dto.timezone ?? defaultTimezone();
     if (!validTimezone(tz)) throw new BadRequestException('Unknown time zone');
     if (dto.connectorKind === 'ISSUER_LOGIN') throw new BadRequestException(MOVED_TO_BENEFITSYNC);
     if (dto.connectorKind === 'MOCK' && process.env.OFFER_MOCK_ENABLED === 'false') throw new BadRequestException('The mock issuer is switched off.');

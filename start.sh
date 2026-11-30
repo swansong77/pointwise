@@ -7,6 +7,7 @@
 #   bash start.sh --no-build         start with the images you already have (faster)
 #   bash start.sh --no-demo-providers   leave out the fictional mock loyalty program and mock card issuer
 #   bash start.sh --fresh-secrets    write a new .env with random secrets instead of the development defaults
+#   bash start.sh --timezone ZONE    set the app's time zone (an IANA name; default America/New_York, which follows EDT/EST)
 #   bash start.sh --status           only check what is running
 #   bash start.sh --stop             stop everything (data is kept)
 #   bash start.sh --reset            stop and DELETE all local data (databases, backups); asks first, or add --yes
@@ -16,17 +17,18 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-BUILD=1 DEMO=1 FRESH=0 MODE=up YES=0
+BUILD=1 DEMO=1 FRESH=0 MODE=up YES=0 TIMEZONE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-build) BUILD=0 ;;
     --no-demo-providers) DEMO=0 ;;
     --fresh-secrets) FRESH=1 ;;
+    --timezone) TIMEZONE="${2:?--timezone needs a value, e.g. America/Chicago}"; shift ;;
     --status) MODE=status ;;
     --stop) MODE=stop ;;
     --reset) MODE=reset ;;
     --yes|-y) YES=1 ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
   shift
@@ -46,6 +48,13 @@ env_set() {
 }
 rand_hex() { openssl rand -hex "${1:-32}"; }
 sync_key() { printf 'lsk_%s_%s' "$1$(openssl rand -hex 4)" "$(openssl rand -hex 24)"; }
+# an IANA zone name (America/New_York, UTC); abbreviations such as EDT do not follow daylight saving time and are refused
+valid_tz() {
+  printf '%s' "$1" | grep -Eq '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$' || return 1
+  case "$1" in UTC|Etc/UTC) return 0 ;; esac
+  printf '%s' "$1" | grep -q / || return 1
+  if [ -d /usr/share/zoneinfo ]; then [ -f "/usr/share/zoneinfo/$1" ]; else return 0; fi
+}
 
 # ── 1. the machine ─────────────────────────────────────────────────────────────
 say "Checking this computer"
@@ -84,6 +93,15 @@ if [ "$MODE" = "up" ]; then
   else
     ok "Using your $ENV_FILE"
   fi
+  # the time zone: --timezone, else what .env has, else the default (an .env from before this setting gets it added)
+  if [ -n "$TIMEZONE" ]; then
+    valid_tz "$TIMEZONE" || die "Unknown time zone: $TIMEZONE. Use a name such as America/New_York, America/Chicago or Europe/London."
+    env_set TZ "$TIMEZONE"
+  elif [ -z "$(env_get TZ)" ]; then
+    env_set TZ America/New_York
+  fi
+  valid_tz "$(env_get TZ)" || die "TZ=$(env_get TZ) in $ENV_FILE is not a time zone name. Use one such as America/New_York, or run: bash start.sh --timezone America/New_York"
+  ok "Time zone: $(env_get TZ) (change it with --timezone, or TZ in $ENV_FILE)"
   if [ "$DEMO" = "0" ]; then
     env_set LS_MOCK_PROVIDER_URL ""
     env_set BS_MOCK_ISSUER_URL ""

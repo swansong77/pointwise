@@ -13,6 +13,8 @@ x-logging: &logging
   options: { max-size: "10m", max-file: "5" }
 
 x-backend-env: &backend-env
+  # time zone for logs, scheduled-work defaults and server-rendered dates (an IANA name; DST is automatic). The database stays on UTC.
+  TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   PORT: "4000"
   DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/pointwise?schema=public
@@ -93,6 +95,8 @@ x-backend-env: &backend-env
 # LoyaltySync and BenefitSync: separate services with their own databases on the same Postgres. Members open their consent and
 # approval pages at <PW_PUBLIC_URL>/loyaltysync/… and /benefitsync/… (Caddy passes only those pages through; the APIs stay inside).
 x-loyaltysync-env: &loyaltysync-env
+  # time zone for logs, scheduled-work defaults and server-rendered dates (an IANA name; DST is automatic). The database stays on UTC.
+  TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   LS_PORT: "4100"
   LS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/loyaltysync?schema=public
@@ -115,6 +119,8 @@ x-loyaltysync-env: &loyaltysync-env
   LS_AGENT_DRIVER: ${LS_AGENT_DRIVER:-playwright}
 
 x-benefitsync-env: &benefitsync-env
+  # time zone for logs, scheduled-work defaults and server-rendered dates (an IANA name; DST is automatic). The database stays on UTC.
+  TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   BS_PORT: "4200"
   BS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/benefitsync?schema=public
@@ -282,6 +288,7 @@ services:
     restart: unless-stopped
     logging: *logging
     environment:
+      TZ: ${TZ:-America/New_York}
       NEXTAUTH_URL: ${PW_PUBLIC_URL:?set PW_PUBLIC_URL in .env}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set NEXTAUTH_SECRET in .env}
       API_INTERNAL_URL: http://backend:4000

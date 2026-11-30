@@ -39,6 +39,7 @@ Where it can live: a small cloud server, a spare computer or a mini PC at home, 
 
 - The server's address and a way to sign in over SSH.
 - Your e-mail address (you become the administrator).
+- Your time zone, as an IANA name such as `America/New_York` (the default), `America/Chicago`, `America/Denver` or `America/Los_Angeles`. `timedatectl list-timezones` lists them all. Use the name, not an abbreviation: `America/New_York` switches between EDT and EST by itself; a fixed `EDT` would be an hour off all winter, and the installer refuses it.
 - A place to keep secrets: a password manager. The installer prints a few values you must save.
 - Optional: an outgoing mail account (see "Turn on e-mail" below). Without one, PointWise works but cannot send password-reset or digest e-mails.
 
@@ -48,10 +49,10 @@ On a fresh Linux server (Ubuntu, Debian, Fedora), after you have made your choic
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/swansong77/pointwise/main/deploy/get.sh | sudo bash -s -- \
-  --domain pointwise.example.com --admin-email you@example.com
+  --domain pointwise.example.com --admin-email you@example.com --timezone America/New_York
 ```
 
-For a private address instead, use `--private-address http://192.168.1.20` in place of `--domain`. Leave both options out and it asks you.
+`--timezone` can be left out: the default is `America/New_York`. For a private address instead, use `--private-address http://192.168.1.20` in place of `--domain`. Leave both options out and it asks you.
 
 It installs what is missing (git, curl, OpenSSL and Docker through Docker's official script), opens ports 80 and 443 if the `ufw` firewall is on, downloads PointWise to `/opt/pointwise`, and runs the installer described in Part 2. When it ends, skip to "Save what it prints" in Part 2.
 
@@ -117,23 +118,23 @@ Run the installer with the choice you made.
 **Choice A, public name with HTTPS:**
 
 ```bash
-bash deploy/install.sh --domain pointwise.example.com --admin-email you@example.com
+bash deploy/install.sh --domain pointwise.example.com --admin-email you@example.com --timezone America/New_York
 ```
 
 **Choice B or C, private address:**
 
 ```bash
-bash deploy/install.sh --private-address http://192.168.1.20 --admin-email you@example.com
+bash deploy/install.sh --private-address http://192.168.1.20 --admin-email you@example.com --timezone America/New_York
 ```
 
 If port 80 is already used on that machine, give a port: `--private-address http://192.168.1.20:8080`.
 
-Leave out the options and the installer asks.
+Leave out the options and the installer asks (for the time zone it offers `America/New_York`; press Enter to keep it). With `--yes` and no `--timezone`, it uses `America/New_York`. `PW_TIMEZONE=America/Chicago` works too, for scripts.
 
 ### What the installer does
 
 1. Checks Docker and OpenSSL.
-2. Writes `.env` (mode 600, never committed) with freshly generated random secrets: database password, session secrets, the key that encrypts stored logins, the backup passphrase, and the LoyaltySync and BenefitSync keys (`LS_MASTER_KEY`, `BS_MASTER_KEY`, the admin keys, and PointWise's tenant keys and webhook secrets).
+2. Writes `.env` (mode 600, never committed) with freshly generated random secrets: database password, session secrets, the key that encrypts stored logins, the backup passphrase, and the LoyaltySync and BenefitSync keys (`LS_MASTER_KEY`, `BS_MASTER_KEY`, the admin keys, and PointWise's tenant keys and webhook secrets). It also records the time zone as `TZ=` (checked against the server's list of zones).
 3. Builds the images and starts the containers: database, Redis, API, background worker, scheduler, notification service, web app, LoyaltySync and BenefitSync (each with a worker), plus Caddy for HTTPS. Caddy passes only the sync services' consent and approval pages through; their APIs stay on the internal network. The first build takes **5 to 15 minutes**. The API applies the database migrations and loads the real-card catalog by itself.
 4. Waits until each is healthy.
 5. Creates your administrator account and prints a one-time password.
@@ -223,6 +224,7 @@ This is what each person does once. About 10 minutes.
 | Task | How |
 |---|---|
 | Turn on e-mail | see below |
+| Change the time zone | set `TZ=America/Chicago` (any IANA name) in `.env`, then `bash deploy/deploy.sh --no-pull`. Safe at any time: the database stores UTC and the background job schedule is in UTC; `TZ` changes log times, the default hour for new scheduled syncs and dates the server renders. Servers installed before this setting get `TZ=America/New_York` on their next deploy. |
 | Update PointWise | `bash deploy/deploy.sh` (or automate it, Guide 3) |
 | Back up | automatic every night inside Docker; `bash deploy/backup.sh` copies one to `./backups`. Copy `./backups` off the server regularly. |
 | Restore | `bash deploy/restore.sh backups/<file>` (Guide 3, "Restore test") |

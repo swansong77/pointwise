@@ -7,7 +7,7 @@
 # It installs what is missing (git, curl, openssl, Docker), downloads PointWise to /opt/pointwise, opens ports 80 and 443 when a
 # firewall (ufw) is active, then runs deploy/install.sh as your normal user. Run it again to update the download; your .env is kept.
 #
-# Options are handed to deploy/install.sh (--domain, --private-address, --admin-email, --yes, --no-start). Without them, and when
+# Options are handed to deploy/install.sh (--domain, --private-address, --admin-email, --timezone, --yes, --no-start). Without them, and when
 # a terminal is attached, you are asked.
 #
 # Environment

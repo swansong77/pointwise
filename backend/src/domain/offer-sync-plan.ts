@@ -33,6 +33,13 @@ export function validTimezone(tz: string): boolean {
   }
 }
 
+/** The zone a new schedule starts in when the member does not choose one: the server's TZ setting, else America/New_York. */
+export const FALLBACK_TIMEZONE = 'America/New_York';
+export function defaultTimezone(env: string | undefined = process.env.TZ): string {
+  const tz = (env ?? '').trim().replace(/^:/, '');
+  return tz && validTimezone(tz) ? tz : FALLBACK_TIMEZONE;
+}
+
 /** The UTC instant at which the wall clock in the time zone reads y-m-d h:00. */
 export function zonedToUtc(y: number, m: number, d: number, hour: number, timezone: string): Date {
   const guess = Date.UTC(y, m - 1, d, hour, 0, 0);
