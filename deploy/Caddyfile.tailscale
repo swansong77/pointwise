@@ -17,7 +17,7 @@
 	# the sync services' own consent and approval pages (members type credentials and codes there, never into PointWise);
 	# their APIs stay on the internal network
 	handle_path /loyaltysync/* {
-		@pages path /connect/* /approve/* /oauth/callback
+		@pages path /connect/* /approve/* /oauth/callback /v1/runner/*
 		handle @pages {
 			reverse_proxy loyaltysync:4100
 		}
@@ -26,7 +26,7 @@
 		}
 	}
 	handle_path /benefitsync/* {
-		@pages path /connect/* /approve/* /oauth/callback
+		@pages path /connect/* /approve/* /oauth/callback /v1/runner/*
 		handle @pages {
 			reverse_proxy benefitsync:4200
 		}

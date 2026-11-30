@@ -38,12 +38,15 @@ function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : [path.join(dir, d.name)]));
 }
 
-// 1. source
+// 1. source (a client such as sync-runner/ lists the few files it needs in platform-files.json and has no schema)
 const srcDir = path.join(ROOT, 'src');
 const dest = path.join(svc, 'src', 'platform');
+const onlyFile = path.join(svc, 'platform-files.json');
+const only = fs.existsSync(onlyFile) ? new Set(JSON.parse(fs.readFileSync(onlyFile, 'utf8'))) : null;
 const wanted = new Set();
 for (const f of walk(srcDir).filter((f) => f.endsWith('.ts'))) {
   const rel = path.relative(srcDir, f);
+  if (only && !only.has(rel.split(path.sep).join('/'))) continue;
   wanted.add(rel);
   write(path.join(dest, rel), HEADER + fs.readFileSync(f, 'utf8'));
 }
@@ -57,6 +60,12 @@ if (fs.existsSync(dest))
       drift++;
     } else fs.unlinkSync(f);
   }
+
+if (only) {
+  if (drift) process.exit(1);
+  console.log(check ? 'platform copies are current' : `platform synced into ${path.relative(process.cwd(), svc) || '.'}`);
+  process.exit(0);
+}
 
 // 2. schema
 const head = fs.readFileSync(path.join(svc, 'prisma', 'head.prisma'), 'utf8');

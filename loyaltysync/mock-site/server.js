@@ -121,11 +121,11 @@ const server = http.createServer(async (req, res) => {
     if (!signedIn) return send(res, 200, loginForm());
     if (state.mode === 'captcha') return send(res, 200, html('Check', '<div class="cf-turnstile"></div>'));
     const w = state.web;
-    return send(res, 200, html('Account', `<div data-balance="${w.balance}" data-expires="${w.expires}" data-account="${w.account}" data-status="${w.status}" data-status-through="${w.statusThrough}">Balance</div>`));
+    return send(res, 200, html('Account', `<nav data-signed-in>Signed in</nav><div data-balance="${w.balance}" data-expires="${w.expires}" data-account="${w.account}" data-status="${w.status}" data-status-through="${w.statusThrough}">Balance</div>`));
   }
   if (p === '/web/certificates') {
     if (!signedIn) return send(res, 200, loginForm());
-    return send(res, 200, html('Certificates', `<ul>${state.web.certificates.map((c) => `<li data-cert="${c.id}" data-category="${c.category}" data-expires="${c.expires}" data-value="${c.value}">${c.name}</li>`).join('')}</ul>`));
+    return send(res, 200, html('Certificates', `<nav data-signed-in>Signed in</nav><ul>${state.web.certificates.map((c) => `<li data-cert="${c.id}" data-category="${c.category}" data-expires="${c.expires}" data-value="${c.value}">${c.name}</li>`).join('')}</ul>`));
   }
   return send(res, 404, html('Not found', 'Not found'));
 });

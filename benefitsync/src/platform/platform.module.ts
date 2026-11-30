@@ -12,6 +12,9 @@ import { OutboxService } from './events/outbox.service';
 import { AdminController } from './gateway/admin.controller';
 import { ConnectController } from './gateway/connect.controller';
 import { HealthController } from './gateway/health.controller';
+import { RunnerController } from './gateway/runner.controller';
+import { RecipeService } from './recipes/recipe.service';
+import { RunnerService } from './runner/runner.service';
 import { TenantController } from './gateway/tenant.controller';
 import { PrismaService } from './prisma.service';
 import { CountersService } from './sync/counters.service';
@@ -21,8 +24,8 @@ import { ApiKeyGuard } from './tenancy/auth.guard';
 import { TenancyService } from './tenancy/tenancy.service';
 import { vaultProvider } from './vault/vault.provider';
 
-export const PLATFORM_CONTROLLERS = [HealthController, AdminController, TenantController, ConnectController];
+export const PLATFORM_CONTROLLERS = [HealthController, AdminController, TenantController, ConnectController, RunnerController];
 
 export function platformProviders(config: () => PlatformConfig): Provider[] {
-  return [{ provide: CONFIG, useFactory: config }, PrismaService, AuditService, TenancyService, ApiKeyGuard, vaultProvider, OutboxService, CountersService, SyncService, SchedulerService];
+  return [{ provide: CONFIG, useFactory: config }, PrismaService, AuditService, TenancyService, ApiKeyGuard, vaultProvider, OutboxService, CountersService, SyncService, SchedulerService, RunnerService, RecipeService];
 }

@@ -21,7 +21,15 @@ export interface ConnectorMeta {
   readOnly: true;
   /** write actions it can perform when approved (for example ADD_OFFER); empty for read-only connectors */
   actions: string[];
+  /** recipe connectors: where the browser may run, and the recipe's default */
+  engines?: Engine[];
+  defaultEngine?: Engine;
+  /** recipe connectors: whether the selectors were confirmed on the real site, and where they came from */
+  recipe?: { name: string; verified: boolean; source: 'starter' | 'recorded'; prohibited: boolean; termsNote: string };
 }
+
+/** Where a browser-agent run happens: in the member's own browser (local runner) or headless in the service. */
+export type Engine = 'LOCAL' | 'HEADLESS';
 
 export interface ConnectorContext {
   tenantId: string;
@@ -40,6 +48,8 @@ export interface ConnectorContext {
   permissions: string[];
   /** a one-time code the member entered for an MFA approval */
   mfaCode?: string | null;
+  /** recipe connectors: the engine for this run (the provider's policy, else the recipe's default) */
+  engine?: Engine;
   /** counts a sign-in attempt against the thresholds and the audit log */
   onLogin(ok: boolean): Promise<void>;
   audit(action: string, outcome: string, detail?: Record<string, unknown>): Promise<void>;
@@ -54,6 +64,7 @@ export interface ConnectInput {
   codeVerifier?: string | null;
   redirectUri?: string | null;
 }
+
 
 export interface AuthState {
   step: Exclude<AuthStep, 'NEEDS_MEMBER'>;

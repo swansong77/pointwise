@@ -216,10 +216,28 @@ Test files sit next to what they test: `backend/test/unit`, `backend/test/integr
    npm run platform:check
    ```
 
+## Real accounts: recipes and PointWise Sync
+
+The demo providers are fictional. To keep your **real** memberships up to date, both services read the programs' own account pages with Playwright, using **recipes**: data that says where to sign in and which element holds which value. The full guide is [sync-recipes-and-runner.md](../sync-recipes-and-runner.md).
+
+```bash
+bash sync.sh setup        # pick your programs; for each you see its terms note and type yes; this Mac is paired
+bash sync.sh test HH_HONORS     # read once in your browser and print what was read
+bash sync.sh teach HH_HONORS    # point at the values on the page when a starter recipe misses one
+```
+
+1. Airlines, hotels and banks run in **your own browser** on this Mac, through PointWise Sync (`sync-runner/`). You sign in there yourself, and no password is stored. Cash-back portals and the demo sites run **headless** in the service.
+2. Every starter recipe is **off** until you turn it on, and is **unverified** until you test it. Chase's terms forbid automation: it warns you more strongly.
+3. Then connect each membership in **Settings → Integrations**. The first read opens a Chrome window: sign in there (verification codes too).
+4. `bash sync.sh agent install` starts PointWise Sync at login. `bash sync.sh status` shows what is on.
+5. Tests: `cd sync-runner && npm test` runs teach mode, sign-in, the job loop and `sync.sh` in real Chrome.
+
 ## When something goes wrong
 
 | Symptom | Fix |
 |---|---|
+| `sync.sh`: "PointWise Sync is not running on your computer" on a run | `bash sync.sh runner start` (or `agent install`); a LOCAL provider is read only while the runner runs |
+| `sync.sh test`: "Recipe needs teaching: … not found" | the site changed or the starter guessed wrong: `bash sync.sh teach <PROVIDER>` |
 | `port is already allocated` (3000, 4000, 5432, 6379) | something else uses it. Stop it, or `docker compose stop` the service you are about to run on your machine. |
 | `Can't reach database server at localhost:5432` | `docker compose up -d postgres` and wait for healthy |
 | `Environment variable not found: DATABASE_URL` | you are not in `backend/`, or `.env` is missing: `cp .env.example .env` |

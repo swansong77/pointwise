@@ -8,8 +8,8 @@
     "lint": "tsc --noEmit -p tsconfig.json",
     "test": "jest --config jest.config.js",
     "test:cov": "jest --config jest.config.js --coverage",
-    "sync:all": "node scripts/sync-into.js ../loyaltysync && node scripts/sync-into.js ../benefitsync",
-    "check:all": "node scripts/sync-into.js ../loyaltysync --check && node scripts/sync-into.js ../benefitsync --check",
+    "sync:all": "node scripts/sync-into.js ../loyaltysync && node scripts/sync-into.js ../benefitsync && node scripts/sync-into.js ../sync-runner",
+    "check:all": "node scripts/sync-into.js ../loyaltysync --check && node scripts/sync-into.js ../benefitsync --check && node scripts/sync-into.js ../sync-runner --check",
     "prepare-dev": "node scripts/dev-schema.js && prisma generate"
   },
   "dependencies": {

@@ -1,0 +1,161 @@
+// GENERATED from sync-platform/src by sync-platform/scripts/sync-into.js. Do not edit here; edit sync-platform and run `npm run platform:sync`.
+/**
+ * Running a recipe on a BrowserSession. Shared by the headless engine (inside a sync service) and the local runner
+ * (the member's own browser). The two differ only in how a sign-in, an MFA prompt or a CAPTCHA is met:
+ *   - headless: a sign-in uses the vault credentials; MFA only with a code the member typed into an approval; a CAPTCHA
+ *     stops the run (SyncSignalError) — the service then backs off and asks the member;
+ *   - local runner: nothing is typed by code; the window comes forward and the member signs in, answers MFA or completes
+ *     the CAPTCHA themselves, and the run continues when the page shows they are signed in.
+ */
+import { RawRecord, SyncSignal, SyncSignalError } from '../../core/types';
+import { BrowserSession, Snapshot } from './browser';
+import { DEFAULT_DETECTORS } from './driver';
+import { Recipe, RecipePage, recordsFromPage } from './recipe';
+
+export type HumanReason = 'SIGN_IN' | 'MFA' | 'CAPTCHA';
+
+export interface HumanHelp {
+  /** show the window and wait until `done()` is true (or give up); true when the member finished */
+  wait(reason: HumanReason, message: string, done: () => Promise<boolean>): Promise<boolean>;
+}
+
+export interface RecipeRunOptions {
+  credentials?: { username: string; password: string } | null;
+  mfaCode?: string | null;
+  human?: HumanHelp | null;
+  onLogin?(ok: boolean): Promise<void>;
+  hintFields?: string[];
+  now: Date;
+}
+
+export function pushBack(recipe: Recipe, s: Snapshot): SyncSignal | null {
+  const host = new URL(s.url).hostname;
+  if (!recipe.hosts.some((h) => host === h || host.endsWith(`.${h}`))) return 'ACCESS_DENIED';
+  return DEFAULT_DETECTORS.find((d) => d.test(s))?.signal ?? null;
+}
+
+export async function isSignedIn(session: BrowserSession, recipe: Recipe, s?: Snapshot): Promise<boolean> {
+  const snap = s ?? (await session.snapshot());
+  const si = recipe.login.signedIn;
+  if (si.urlIncludes && !snap.url.includes(si.urlIncludes)) return false;
+  if (si.selector) return session.exists(si.selector);
+  return true;
+}
+
+/** Meets push-back: the local runner waits for the member; headless stops with a signal. */
+async function meet(session: BrowserSession, recipe: Recipe, s: Snapshot, o: RecipeRunOptions, allowMfaCode: boolean): Promise<Snapshot> {
+  let snap = s;
+  for (let round = 0; round < 3; round++) {
+    const sig = pushBack(recipe, snap);
+    if (!sig) return snap;
+    if (sig === 'MFA_REQUIRED' && allowMfaCode && o.mfaCode && recipe.login.mfa) {
+      await session.fill(recipe.login.mfa.code, o.mfaCode);
+      snap = await session.click(recipe.login.mfa.submit);
+      allowMfaCode = false;
+      continue;
+    }
+    if (o.human && (sig === 'CAPTCHA' || sig === 'MFA_REQUIRED')) {
+      const reason: HumanReason = sig === 'CAPTCHA' ? 'CAPTCHA' : 'MFA';
+      const msg = sig === 'CAPTCHA' ? `${recipe.name} is checking that you are a person. Complete it in this window.` : `${recipe.name} sent a verification code. Enter it in this window.`;
+      const ok = await o.human.wait(reason, msg, async () => !pushBack(recipe, await session.snapshot()));
+      if (!ok) throw new SyncSignalError(sig, `${reason.toLowerCase()} not completed in the window`);
+      snap = await session.snapshot();
+      continue;
+    }
+    throw new SyncSignalError(sig, `${sig} at ${new URL(snap.url).pathname}`);
+  }
+  return snap;
+}
+
+/** Ends signed in, or throws. Returns how: an existing session, or a sign-in. */
+export async function ensureSignedIn(session: BrowserSession, recipe: Recipe, o: RecipeRunOptions): Promise<'SESSION' | 'LOGIN'> {
+  let snap = await meet(session, recipe, await session.goto(recipe.pages[0].url), o, false);
+  if (await isSignedIn(session, recipe, snap)) return 'SESSION';
+
+  if (o.human) {
+    // the member signs in themselves; code never types into the page
+    if (!/login|sign/i.test(snap.url)) snap = await session.goto(recipe.login.url);
+    const ok = await o.human.wait('SIGN_IN', `Sign in to ${recipe.name} in this window. PointWise Sync continues by itself once you are in.`, async () => {
+      const s = await session.snapshot();
+      return !pushBack(recipe, s) && (await isSignedIn(session, recipe, s));
+    });
+    if (!ok) throw new SyncSignalError('SESSION_EXPIRED', 'the member did not sign in');
+    await o.onLogin?.(true);
+    return 'LOGIN';
+  }
+
+  if (!o.credentials) throw new SyncSignalError('SESSION_EXPIRED', 'no saved session and no credential');
+  snap = await meet(session, recipe, await session.goto(recipe.login.url), o, false);
+  await session.fill(recipe.login.username, o.credentials.username);
+  if (recipe.login.next) snap = await meet(session, recipe, await session.click(recipe.login.next), o, false);
+  await session.fill(recipe.login.password, o.credentials.password);
+  snap = await meet(session, recipe, await session.click(recipe.login.submit), o, true);
+  if (!(await isSignedIn(session, recipe, snap))) {
+    // some sites land elsewhere after sign-in: look at the first page once
+    snap = await meet(session, recipe, await session.goto(recipe.pages[0].url), o, false);
+    if (!(await isSignedIn(session, recipe, snap))) {
+      await o.onLogin?.(false);
+      throw new SyncSignalError('LOGIN_FAILED', 'sign-in was not accepted');
+    }
+  }
+  await o.onLogin?.(true);
+  return 'LOGIN';
+}
+
+export interface ReadResult {
+  records: RawRecord[];
+  missing: string[];
+  pages: number;
+}
+
+const specs = (fields: Record<string, { selector: string; attr?: string }>) => Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, { selector: f.selector, attr: f.attr }]));
+
+async function readPage(session: BrowserSession, page: RecipePage) {
+  if (page.fields) {
+    const values: Record<string, string | null> = {};
+    for (const [k, f] of Object.entries(page.fields)) values[k] = await session.read({ selector: f.selector, attr: f.attr });
+    return { values };
+  }
+  return { items: await session.readList(page.list!.item, specs(page.list!.fields)) };
+}
+
+/** Reads the recipe's pages (the first always; others when no hint or hinted). */
+export async function readPages(session: BrowserSession, recipe: Recipe, o: RecipeRunOptions): Promise<ReadResult> {
+  const hint = o.hintFields ?? [];
+  // the first page's group (pages may share a name, for example cards and credits on one page) is always read
+  const first = recipe.pages[0].name;
+  const pages = recipe.pages.filter((p) => p.name === first || !hint.length || hint.includes(p.name));
+  const out: ReadResult = { records: [], missing: [], pages: 0 };
+  let at: string | null = null;
+  for (const page of pages) {
+    // several record kinds can come from one page: open it once
+    if (page.url !== at) {
+      const snap = await meet(session, recipe, await session.goto(page.url), o, false);
+      if (!(await isSignedIn(session, recipe, snap))) throw new SyncSignalError('SESSION_EXPIRED', 'signed out during the run');
+      at = page.url;
+    }
+    const r = recordsFromPage(page, await readPage(session, page), o.now);
+    out.pages++;
+    out.records.push(...r.records);
+    if (!page.optional) out.missing.push(...r.missing);
+  }
+  if (!out.records.length && out.missing.length) throw new SyncSignalError('UNAVAILABLE', `Recipe needs teaching: ${out.missing.slice(0, 4).join(', ')} not found`);
+  return out;
+}
+
+/** Adds one approved offer with the offer's own button, then reads the page again to confirm. */
+export async function addOffer(session: BrowserSession, recipe: Recipe, key: string, o: RecipeRunOptions): Promise<{ confirmed: boolean }> {
+  const a = recipe.actions?.ADD_OFFER;
+  const page = a && recipe.pages.find((p) => p.name === a.page && p.list);
+  if (!a || !page) throw new Error(`${recipe.provider} has no ADD_OFFER action`);
+  const keyField = page.list!.fields.externalKey;
+  if (!keyField) throw new Error('the offers list needs an externalKey field');
+  await meet(session, recipe, await session.goto(page.url), o, false);
+  const after = await session.clickInItem(page.list!.item, { selector: keyField.selector, attr: keyField.attr }, key, a.button);
+  if (!after) return { confirmed: false };
+  await meet(session, recipe, after, o, false);
+  const again = await meet(session, recipe, await session.goto(page.url), o, false);
+  void again;
+  const r = recordsFromPage(page, { items: await session.readList(page.list!.item, specs(page.list!.fields)) }, o.now);
+  return { confirmed: r.records.some((x) => x.data.externalKey === key && x.data.state === 'ADDED') };
+}

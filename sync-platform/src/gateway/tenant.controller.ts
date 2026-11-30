@@ -90,8 +90,22 @@ export class TenantController {
 
   @Get('providers')
   @Scopes('accounts:read')
-  providers() {
-    const registered = this.registry.list().map((c) => ({ provider: c.meta.provider, tier: c.meta.tier, kinds: c.meta.kinds, actions: c.meta.actions, name: this.catalog.info(c.meta.provider).name }));
+  async providers() {
+    const policies = await this.prisma.providerPolicy.findMany();
+    const registered = this.registry.list().map((c) => {
+      const p = policies.find((x) => x.provider === c.meta.provider && x.tier === c.meta.tier);
+      return {
+        provider: c.meta.provider,
+        tier: c.meta.tier,
+        kinds: c.meta.kinds,
+        actions: c.meta.actions,
+        name: c.meta.recipe?.name ?? this.catalog.info(c.meta.provider).name,
+        // the governor runs a browser-agent or API connector only once its provider is turned on (terms reviewed)
+        enabled: c.meta.tier === 'EMAIL' || !!p?.termsReviewed,
+        engine: c.meta.engines ? (p?.engine ?? c.meta.defaultEngine ?? null) : null,
+        recipe: c.meta.recipe ? { verified: c.meta.recipe.verified, source: c.meta.recipe.source } : null,
+      };
+    });
     return { connectors: registered, catalog: this.catalog.list() };
   }
 
@@ -132,7 +146,7 @@ export class TenantController {
   @HttpCode(200)
   async syncNow(@R() req: Req, @Param('id') id: string) {
     await this.link(tenantOf(req), id);
-    return this.sync.run(id, 'MANUAL');
+    return this.sync.runOrQueue(id, 'MANUAL');
   }
 
   /** Turns automatic sync back on after it was disabled or paused (the member has fixed the cause). */
@@ -147,7 +161,7 @@ export class TenantController {
     await this.prisma.humanApproval.updateMany({ where: { linkId: id, status: 'OPEN', kind: { in: ['CAPTCHA', 'RESUME', 'CONSENT'] } }, data: { status: 'COMPLETED', resolvedAt: new Date() } });
     await this.prisma.providerLink.update({ where: { id }, data: { status: 'ACTIVE' } });
     await this.audit.log({ tenantId, actor: 'tenant', action: 'APPROVAL', provider: l.provider, linkId: id, outcome: 'RESUMED' });
-    return this.sync.run(id, 'RESUME');
+    return this.sync.runOrQueue(id, 'RESUME');
   }
 
   @Delete('links/:id')

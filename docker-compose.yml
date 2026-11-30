@@ -129,6 +129,9 @@ x-loyaltysync-env: &loyaltysync-env
   LS_MOCK_PROVIDER_URL: ${LS_MOCK_PROVIDER_URL-http://loyaltysync-mock:4199}
   LS_MOCK_PROVIDER_PUBLIC_URL: ${LS_MOCK_PROVIDER_PUBLIC_URL-http://localhost:4199}
   LS_TICK_MS: ${LS_TICK_MS:-60000}
+  # browser-agent recipes: headless Chromium here (playwright), or set a provider to run in your own browser with
+  # `bash sync.sh engine <PROVIDER> local` (the local runner, sync-runner/)
+  LS_AGENT_DRIVER: ${LS_AGENT_DRIVER:-playwright}
 
 # BenefitSync: a separate service with its own database ("benefitsync") and Redis DB 3, on the same sync-platform.
 x-benefitsync-env: &benefitsync-env
@@ -154,6 +157,7 @@ x-benefitsync-env: &benefitsync-env
   BS_MOCK_ISSUER_URL: ${BS_MOCK_ISSUER_URL-http://benefitsync-mock:4299}
   BS_MOCK_ISSUER_PUBLIC_URL: ${BS_MOCK_ISSUER_PUBLIC_URL-http://localhost:4299}
   BS_TICK_MS: ${BS_TICK_MS:-60000}
+  BS_AGENT_DRIVER: ${BS_AGENT_DRIVER:-playwright}
 
 services:
   postgres:

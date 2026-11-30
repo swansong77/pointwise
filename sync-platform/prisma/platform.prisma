@@ -132,9 +132,85 @@ model ProviderPolicy {
   riskOverride  RiskClass?
   /// null = the defaults in src/safety/thresholds.ts
   caps          Json?
+  /// browser-agent recipes: LOCAL (the member's own browser, through the local runner) or HEADLESS; null = the recipe's default
+  engine        SyncEngine?
+  /// who turned the provider on and when (for a self-hosted install: the owner, accepting the terms risk for their own accounts)
+  acceptedBy    String?       @db.VarChar(120)
+  acceptedAt    DateTime?
   updatedAt     DateTime      @updatedAt
 
   @@unique([provider, tier])
+}
+
+enum SyncEngine {
+  LOCAL
+  HEADLESS
+}
+
+/// A provider's site script as data (connectors/agent/recipe.ts). Starters are seeded from the service's recipes/ folder;
+/// a recorded recipe (teach mode) replaces the starter and is never overwritten by one.
+model Recipe {
+  provider  String   @id @db.VarChar(40)
+  json      Json
+  /// sha-256 of the JSON, so a changed starter is noticed
+  version   String   @db.VarChar(64)
+  source    String   @db.VarChar(16)
+  updatedAt DateTime @updatedAt
+}
+
+/// A paired local runner: PointWise Sync on a member's own computer. Its API key (scope runner) is in ApiKey.
+model Runner {
+  id         String    @id @default(uuid())
+  tenantId   String
+  apiKeyId   String    @unique
+  name       String    @db.VarChar(80)
+  version    String?   @db.VarChar(20)
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime?
+  revokedAt  DateTime?
+  jobs       RunnerJob[]
+
+  @@index([tenantId])
+}
+
+/// A one-time code shown by `sync.sh setup` and exchanged by the runner for its key (hashed; ten minutes).
+model RunnerPairCode {
+  id        String    @id @default(uuid())
+  tenantId  String
+  hash      String    @unique @db.VarChar(64)
+  expiresAt DateTime
+  usedAt    DateTime?
+}
+
+enum RunnerJobStatus {
+  QUEUED
+  CLAIMED
+  DONE
+  FAILED
+  EXPIRED
+}
+
+/// One read (or one approved action) handed to the member's local runner; the governed run waits for its result.
+model RunnerJob {
+  id        String          @id @default(uuid())
+  tenantId  String
+  linkId    String
+  provider  String          @db.VarChar(40)
+  /// READ or ACTION
+  kind      String          @db.VarChar(16)
+  status    RunnerJobStatus @default(QUEUED)
+  /// hint fields, or the approved action (no secrets)
+  spec      Json
+  /// records or a signal, as the runner reported them
+  result    Json?
+  runnerId  String?
+  createdAt DateTime        @default(now())
+  claimedAt DateTime?
+  finishedAt DateTime?
+  deadline  DateTime
+  runner    Runner?         @relation(fields: [runnerId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status, createdAt])
 }
 
 enum LinkStatus {

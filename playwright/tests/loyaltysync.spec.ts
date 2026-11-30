@@ -63,4 +63,23 @@ test.describe('LoyaltySync integrations', () => {
     expect(JSON.stringify(await (await request.get(`${API}/api/v1/integrations/loyaltysync`, { headers: auth })).json())).not.toContain('demo-pass');
     await noSeriousA11y(page);
   });
+
+  test('LS-03 real programs are listed but off until the owner turns them on; only programs that are on can be chosen', async ({ page, request }) => {
+    const u = await apiRegister(request);
+    const auth = { Authorization: `Bearer ${u.token}` };
+    const st = await (await request.get(`${API}/api/v1/integrations/loyaltysync`, { headers: auth })).json();
+    const off = (st.connectors ?? []).filter((c: { enabled?: boolean }) => c.enabled === false);
+    test.skip(!st.enabled || !off.length, 'no starter recipes on this LoyaltySync');
+    await uiLogin(page, u.email);
+    await page.goto('/settings/integrations');
+    const panel = page.getByTestId('loyaltysync-connect');
+    const notOn = panel.getByTestId('loyaltysync-not-on');
+    await expect(notOn).toContainText(`${off.length} more not turned on yet`);
+    await notOn.locator('summary').click();
+    await expect(notOn).toContainText('bash sync.sh setup');
+    await expect(notOn).toContainText('Hilton Honors');
+    // a program that is off is not one of the choices
+    await expect(panel.getByLabel('Connection').locator('option[value="HH_HONORS:AGENT"]')).toHaveCount(0);
+    await noSeriousA11y(page);
+  });
 });

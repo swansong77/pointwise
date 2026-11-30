@@ -1,0 +1,123 @@
+{
+  "schema": "pointwise-recipe@1",
+  "provider": "BOA",
+  "service": "benefitsync",
+  "name": "Bank of America",
+  "hosts": [
+    "bankofamerica.com"
+  ],
+  "defaultEngine": "LOCAL",
+  "verified": false,
+  "source": "starter",
+  "termsNote": "Bank of America's terms were not checked for automated access. Turning this on is your decision, for your own account.",
+  "prohibited": false,
+  "login": {
+    "url": "https://secure.bankofamerica.com/login/sign-in/signOnV2Screen.go",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i]",
+    "password": "input[type=\"password\"]",
+    "submit": "button[type=\"submit\"], input[type=\"submit\"]",
+    "signedIn": {
+      "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
+    }
+  },
+  "pages": [
+    {
+      "name": "credits",
+      "url": "https://secure.bankofamerica.com/myaccounts/brain/redirect.go?target=accountsoverview",
+      "record": "CARD",
+      "optional": false,
+      "list": {
+        "item": "[class*=\"AccountItem\" i], [data-testid*=\"account\" i]",
+        "fields": {
+          "key": {
+            "selector": ":scope",
+            "parse": "text",
+            "optional": false,
+            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4})"
+          },
+          "product": {
+            "selector": "h2, h3, [class*=\"card-name\" i], [data-testid*=\"card-name\" i]",
+            "parse": "text",
+            "optional": false
+          },
+          "last4": {
+            "selector": ":scope",
+            "parse": "text",
+            "optional": true,
+            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4})"
+          }
+        }
+      }
+    },
+    {
+      "name": "offers",
+      "url": "https://secure.bankofamerica.com/deals/",
+      "record": "OFFER",
+      "optional": true,
+      "constants": {
+        "cardKey": "primary"
+      },
+      "list": {
+        "item": "[class*=\"deal\" i], [data-offer-id]",
+        "fields": {
+          "externalKey": {
+            "selector": ":scope",
+            "parse": "text",
+            "optional": false,
+            "attr": "data-offer-id"
+          },
+          "merchant": {
+            "selector": "h3, [class*=\"merchant\" i], [data-testid*=\"merchant\" i]",
+            "parse": "text",
+            "optional": false
+          },
+          "title": {
+            "selector": "p, [class*=\"offer-title\" i]",
+            "parse": "text",
+            "optional": true
+          },
+          "rewardCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "\\$(\\d[\\d,]*(?:\\.\\d{2})?) back"
+          },
+          "spendCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "spend \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
+          },
+          "expiresAt": {
+            "selector": ":scope",
+            "parse": "date",
+            "optional": true,
+            "regex": "(?:expires?|ends)\\s*:?\\s*(\\S+ \\d{1,2},? \\d{4}|\\d{1,2}/\\d{1,2}/\\d{2,4})"
+          },
+          "state": {
+            "selector": "button",
+            "parse": "text",
+            "optional": false,
+            "map": {
+              "added": "ADDED",
+              "enrolled": "ADDED",
+              "add": "AVAILABLE",
+              "enroll": "AVAILABLE",
+              "activate": "AVAILABLE",
+              "used": "USED",
+              "redeemed": "USED",
+              "expired": "EXPIRED"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "notes": "Starter, not verified: the selectors are best guesses. Run `bash sync.sh test BOA`; if something is missing, `bash sync.sh teach BOA`. Offers are read for the card shown on the offers page.",
+  "actions": {
+    "ADD_OFFER": {
+      "page": "offers",
+      "button": "button:has-text(\"Select\")"
+    }
+  }
+}

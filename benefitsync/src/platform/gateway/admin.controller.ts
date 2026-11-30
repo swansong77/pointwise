@@ -1,6 +1,7 @@
 // GENERATED from sync-platform/src by sync-platform/scripts/sync-into.js. Do not edit here; edit sync-platform and run `npm run platform:sync`.
 /** Operator API (admin scope): tenants, provider policies, health and the audit trail. */
-import { Body, Controller, Get, Header, Inject, Param, Put, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, Inject, Param, Put, Post, Query, UseGuards } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { z } from 'zod';
 import { PROVIDER_CATALOG, ProviderCatalog, Tier } from '../core/types';
 import { CONNECTOR_REGISTRY, ConnectorRegistry } from '../connectors/sdk/registry';
@@ -24,6 +25,7 @@ export class AdminController {
     private readonly prisma: PrismaService,
     private readonly tenancy: TenancyService,
     private readonly counters: CountersService,
+    private readonly auditLog: AuditService,
     @Inject(CONNECTOR_REGISTRY) private readonly registry: ConnectorRegistry,
     @Inject(PROVIDER_CATALOG) private readonly catalog: ProviderCatalog,
   ) {}
@@ -50,15 +52,23 @@ export class AdminController {
         frequency: z.enum(['HIGH', 'MEDIUM', 'LOW']).optional(),
         riskOverride: z.enum(['LOW', 'MEDIUM', 'HIGH']).nullable().optional(),
         caps: z.record(z.string(), z.number().int().min(0).max(100)).nullable().optional(),
+        /** browser-agent recipes: LOCAL (the member's own browser) or HEADLESS; null = the recipe's default */
+        engine: z.enum(['LOCAL', 'HEADLESS']).nullable().optional(),
+        /** who accepted the terms risk when turning the provider on (recorded with the date) */
+        acceptedBy: z.string().min(1).max(120).optional(),
       }),
       body,
     );
     const code = provider.toUpperCase().slice(0, 40);
-    return this.prisma.providerPolicy.upsert({
+    if (b.engine && t !== 'AGENT') throw new BadRequestException('engine applies to browser-agent providers only');
+    const accepted = b.termsReviewed && b.acceptedBy ? { acceptedBy: b.acceptedBy, acceptedAt: new Date() } : b.termsReviewed === false ? { acceptedBy: null, acceptedAt: null } : {};
+    const policy = await this.prisma.providerPolicy.upsert({
       where: { provider_tier: { provider: code, tier: t } },
-      create: { provider: code, tier: t, frequency: b.frequency ?? this.catalog.info(code).frequency, termsReviewed: b.termsReviewed ?? false, termsNote: b.termsNote ?? null, riskOverride: b.riskOverride ?? null, caps: b.caps ?? undefined },
-      update: { frequency: b.frequency, termsReviewed: b.termsReviewed, termsNote: b.termsNote, riskOverride: b.riskOverride, caps: b.caps === null ? undefined : b.caps },
+      create: { provider: code, tier: t, frequency: b.frequency ?? this.catalog.info(code).frequency, termsReviewed: b.termsReviewed ?? false, termsNote: b.termsNote ?? null, riskOverride: b.riskOverride ?? null, caps: b.caps ?? undefined, engine: b.engine ?? null, ...accepted },
+      update: { frequency: b.frequency, termsReviewed: b.termsReviewed, termsNote: b.termsNote, riskOverride: b.riskOverride, caps: b.caps === null ? undefined : b.caps, engine: b.engine, ...accepted },
     });
+    await this.auditLog.log({ tenantId: null, actor: 'operator', action: 'POLICY', provider: code, outcome: policy.termsReviewed ? 'ENABLED' : 'DISABLED', detail: { tier: t, engine: policy.engine, acceptedBy: policy.acceptedBy, changed: Object.keys(b) } });
+    return policy;
   }
 
   /** Health, reliability and risk per provider and tier, from the last 14 days. */

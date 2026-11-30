@@ -10,7 +10,7 @@ import { PlatformConfig as Config, CONFIG } from '../config';
 import { PROVIDER_CATALOG, ProviderCatalog, Tier } from '../core/types';
 import { SYNC_DOMAIN, SyncDomain } from '../sync/domain';
 import { AuditService } from '../audit/audit.service';
-import { ConnectorContext } from '../connectors/sdk/connector';
+import { ConnectorContext, Engine } from '../connectors/sdk/connector';
 import { CONNECTOR_REGISTRY, ConnectorRegistry } from '../connectors/sdk/registry';
 import { authorizeUrl, OAuthConfig, pkcePair } from '../connectors/sdk/oauth';
 import { PrismaService } from '../prisma.service';
@@ -49,6 +49,14 @@ export class ConnectController {
     return (this.domain.consentExtras ?? []).filter((x) => actions.includes(x.action));
   }
 
+  /** recipe connectors: LOCAL (the member's own browser) or HEADLESS, from the provider's policy or the recipe */
+  private async engineOf(provider: string, tier: Tier): Promise<Engine | undefined> {
+    const c = this.registry.get(provider, tier);
+    if (!c?.meta.engines) return undefined;
+    const p = await this.prisma.providerPolicy.findUnique({ where: { provider_tier: { provider, tier } } });
+    return (p?.engine as Engine | null) ?? c.meta.defaultEngine;
+  }
+
   private consentText() {
     return `I allow ${this.cfg.displayName} to read this account, read-only, at a careful pace. I can disconnect at any time.`;
   }
@@ -57,7 +65,7 @@ export class ConnectController {
     return `${this.cfg.publicUrl}/oauth/callback`;
   }
 
-  private ctxFor(link: { id: string; tenantId: string; memberId: string; username: string | null; vaultRefs: unknown }): ConnectorContext {
+  private ctxFor(link: { id: string; tenantId: string; memberId: string; username: string | null; vaultRefs: unknown }, engine?: Engine): ConnectorContext {
     const ctx: ConnectorContext = {
       tenantId: link.tenantId,
       linkId: link.id,
@@ -72,6 +80,7 @@ export class ConnectController {
       now: new Date(),
       hintFields: [],
       permissions: [],
+      engine,
       onLogin: async () => undefined,
       audit: (action, outcome, detail) => this.audit.log({ tenantId: link.tenantId, actor: 'member', action, linkId: link.id, outcome, detail }),
     };
@@ -80,6 +89,8 @@ export class ConnectController {
 
   private async activate(link: { id: string; tenantId: string; provider: string }) {
     await this.prisma.providerLink.update({ where: { id: link.id }, data: { status: 'ACTIVE' } });
+    // connecting again is what a "reconnect" request asked for
+    await this.prisma.humanApproval.updateMany({ where: { linkId: link.id, status: 'OPEN', kind: 'CONSENT' }, data: { status: 'COMPLETED', resolvedAt: new Date() } });
     // the first run is soon but not instant, and spread like every other run
     await this.prisma.linkSyncState.upsert({ where: { linkId: link.id }, create: { linkId: link.id, nextRunAt: new Date(Date.now() + 60_000 + Math.floor(Math.random() * 240_000)) }, update: { failureCount: 0, backoffUntil: null, disabledReason: null } });
   }
@@ -94,8 +105,11 @@ export class ConnectController {
     const extras = this.extrasFor(link.provider, link.tier as Tier)
       .map((x) => `<p><label><input type="checkbox" name="perm_${esc(x.permission)}" value="yes"> ${esc(x.text)}</label></p>`)
       .join('');
+    const local = (await this.engineOf(link.provider, link.tier as Tier)) === 'LOCAL';
     const creds =
-      link.tier === 'AGENT'
+      link.tier === 'AGENT' && local
+        ? `<p class="note">${esc(name)} is read in your own browser, on your own computer, by PointWise Sync. You will sign in there yourself the first time (and whenever the program asks again), including any verification code or "are you a person" check. No password is stored by ${esc(this.cfg.displayName)} or by the app that sent you here.</p>`
+        : link.tier === 'AGENT'
         ? `<label for="u">Username or member number</label><input id="u" type="text" name="username" autocomplete="username" required><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required>
 <p class="note">Your password is encrypted in ${esc(this.cfg.displayName)}'s vault. It is never shown to the app that sent you here, never logged and never given to an AI model. ${esc(this.cfg.displayName)} signs in only when no saved session works, never more than the safety limits allow, and stops and asks you on any CAPTCHA or verification code.</p>`
         : `<p class="note">You will continue to ${esc(link.tier === 'EMAIL' ? 'your email provider' : name)} to allow read-only access.${link.tier === 'EMAIL' ? ' Only messages from known loyalty programs are read; message text is not stored.' : ''}</p>`;
@@ -117,7 +131,22 @@ export class ConnectController {
     const permissions = this.extrasFor(link.provider, link.tier as Tier).filter((x) => body[`perm_${x.permission}`] === 'yes').map((x) => x.permission);
     await this.prisma.providerLink.update({ where: { id: link.id }, data: { consentAt: new Date(), consentText: this.consentText(), permissions } });
     await this.audit.log({ tenantId: link.tenantId, actor: 'member', action: 'APPROVAL', provider: link.provider, linkId: link.id, outcome: 'CONSENTED', detail: { permissions } });
-    const ctx = this.ctxFor(link);
+    const engine = await this.engineOf(link.provider, link.tier as Tier);
+    const ctx = this.ctxFor(link, engine);
+    if (link.tier === 'AGENT' && engine === 'LOCAL') {
+      // a link that ran headless before keeps no password or session once it runs in the member's own browser
+      for (const name of ['credential', 'session'])
+        if (ctx.vaultRefs[name]) {
+          await this.vault.delete(link.tenantId, { ref: ctx.vaultRefs[name] }).catch(() => undefined);
+          delete ctx.vaultRefs[name];
+        }
+      delete ctx.vaultRefs.sessionExpiresAt;
+      await this.prisma.providerLink.update({ where: { id: link.id }, data: { vaultRefs: ctx.vaultRefs } });
+      await connector.connect(ctx, {});
+      await this.audit.log({ tenantId: link.tenantId, actor: 'member', action: 'APPROVAL', provider: link.provider, linkId: link.id, outcome: 'LOCAL_RUNNER' });
+      await this.activate(link);
+      return html(page('Connected', `<h1 class="ok">Connected</h1><p>${esc(this.catalog.info(link.provider).name)} will be read by PointWise Sync on your computer. When its window asks, sign in there. You can close this page.</p>`));
+    }
     if (link.tier === 'AGENT') {
       const username = (body.username ?? '').trim().slice(0, 200);
       if (!username || !body.password) return html(page('Missing details', '<h1>Enter your username and password</h1>'));
@@ -174,6 +203,8 @@ export class ConnectController {
       const connect = `${this.cfg.publicUrl}/connect/${signToken(this.cfg.masterKey, 'connect', { l: a.linkId }, 30 * 60)}`;
       return page(`Reconnect ${name}`, `<h1>Reconnect ${esc(name)}</h1><p>${esc(a.prompt)}</p><p><a href="${esc(connect)}">Reconnect</a></p>`);
     }
+    const local = (await this.engineOf(a.link.provider, a.link.tier as Tier)) === 'LOCAL';
+    if (local) return page(`${name}: action needed`, `<h1>${esc(name)}: action needed</h1><p>${esc(a.prompt)}</p><p class="note">Make sure PointWise Sync is running on your computer. After you press Resume, its window opens on ${esc(name)}: complete the step there.</p><form method="post"><button type="submit">Resume</button></form>`);
     const field = a.kind === 'MFA' ? '<label for="c">Verification code</label><input id="c" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required>' : '<p class="note">Sign in to the program once in your own browser (that usually clears the check), then come back and resume.</p>';
     return page(`${name}: action needed`, `<h1>${esc(name)}: action needed</h1><p>${esc(a.prompt)}</p><form method="post">${field}<button type="submit">${a.kind === 'MFA' ? 'Submit code' : 'Resume'}</button></form>`);
   }
@@ -184,13 +215,15 @@ export class ConnectController {
     const t = readToken<{ a: string }>(this.cfg.masterKey, 'approve', token);
     const a = t ? await this.prisma.humanApproval.findUnique({ where: { id: t.a }, include: { link: true } }) : null;
     if (!a || a.status !== 'OPEN' || a.kind === 'CONSENT') return html(page('Nothing to do', '<h1>Nothing to do</h1>'));
-    const code = a.kind === 'MFA' ? (body.code ?? '').replace(/\s/g, '').slice(0, 12) : null;
-    if (a.kind === 'MFA' && !/^[A-Za-z0-9]{4,12}$/.test(code ?? '')) return html(page('Code needed', '<h1>Enter the code you received</h1>'));
+    const local = (await this.engineOf(a.link.provider, a.link.tier as Tier)) === 'LOCAL';
+    const code = a.kind === 'MFA' && !local ? (body.code ?? '').replace(/\s/g, '').slice(0, 12) : null;
+    if (a.kind === 'MFA' && !local && !/^[A-Za-z0-9]{4,12}$/.test(code ?? '')) return html(page('Code needed', '<h1>Enter the code you received</h1>'));
     await this.prisma.humanApproval.update({ where: { id: a.id }, data: { status: 'COMPLETED', resolvedAt: new Date() } });
     await this.prisma.providerLink.update({ where: { id: a.linkId }, data: { status: 'ACTIVE' } });
     await this.prisma.linkSyncState.updateMany({ where: { linkId: a.linkId }, data: { backoffUntil: null } });
     await this.audit.log({ tenantId: a.tenantId, actor: 'member', action: a.kind === 'MFA' ? 'MFA' : 'CAPTCHA', provider: a.link.provider, linkId: a.linkId, outcome: 'MEMBER_COMPLETED' });
-    const r = await this.sync.run(a.linkId, 'RESUME', { mfaCode: code });
+    const r = await this.sync.runOrQueue(a.linkId, 'RESUME', { mfaCode: code });
+    if (r.status === 'QUEUED') return html(page('Resumed', '<h1 class="ok">Resumed</h1><p>PointWise Sync opens a window on your computer: complete the step there. You can close this page.</p>'));
     const ok = r.status === 'OK' || r.status === 'PARTIAL';
     return html(page(ok ? 'Done' : 'Not yet', ok ? '<h1 class="ok">Done</h1><p>Your balances are up to date. You can close this page.</p>' : `<h1 class="warn">Not yet</h1><p>The program still did not let us in (${esc(r.signal ?? r.decision)}). Nothing more will be tried automatically until you act.</p>`));
   }

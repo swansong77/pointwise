@@ -12,9 +12,24 @@ import { PrismaService } from './platform/prisma.service';
 import { ActivityInput } from './platform/safety/activity';
 import { LinkRef, SinkContext, SyncDomain } from './platform/sync/domain';
 import { BenefitWarehouse } from './warehouse/benefit-warehouse.service';
+import { join } from 'path';
+import { mockIssuerRecipe, onPublicAddress } from './connectors/agent/mock-issuer.recipe';
+import { BENEFIT_RECORDS } from './connectors/records';
+import { RecipeHook } from './platform/sync/domain';
+
+const cfg = config();
 
 @Injectable()
 export class BenefitDomain implements SyncDomain, OnModuleInit {
+  /** recipes: the starters in benefitsync/recipes, and the mock issuer's (headless needs the playwright driver) */
+  readonly recipes: RecipeHook = {
+    dir: join(__dirname, '..', 'recipes'),
+    model: BENEFIT_RECORDS,
+    kinds: (r) => (r.pages.some((p) => p.record === 'OFFER') ? ['CARD_BENEFITS', 'MERCHANT_OFFERS'] : ['CARD_BENEFITS']),
+    permissions: { [ADD_OFFER]: ADD_OFFERS_PERMISSION },
+    fixtures: () => (cfg.mockIssuerUrl && cfg.agentDriver === 'playwright' ? [mockIssuerRecipe(cfg.mockIssuerUrl, cfg.mockIssuerPublicUrl)] : []),
+    forRunner: (r) => (cfg.mockIssuerUrl ? onPublicAddress(r, cfg.mockIssuerUrl, cfg.mockIssuerPublicUrl) : r),
+  };
   readonly fixturePolicies = config().mockIssuerUrl ? [{ provider: 'MOCK_ISSUER_API', tier: 'API' as const }, { provider: 'MOCK_ISSUER_WEB', tier: 'AGENT' as const }] : [];
   readonly consentExtras = [{ permission: ADD_OFFERS_PERMISSION, action: ADD_OFFER, text: 'Also add offers to my card, but only the ones I approve one by one (at most 10 a day). I can withdraw this by disconnecting.' }];
 
