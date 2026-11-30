@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Badge, Button, EmptyState, ErrorText, Field, Panel, Select, Spinner } from '@/components/ui';
-import { AccountView } from '@/lib/loyalty';
+import { AccountView, Member } from '@/lib/loyalty';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import { shortDate } from '@/lib/format';
 import { LivePrompts } from '@/components/live-prompts';
@@ -58,11 +58,13 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
   const KEY = [['integrations', service], ['integrations', service, 'prompts'], ['loyalty'], ['offer-automation']] as const;
   const q = useAuthedQuery<SyncServiceStatus>(['integrations', service], base);
   const accounts = useAuthedQuery<AccountView[]>(['loyalty', 'accounts'], '/loyalty/accounts');
-  const [form, setForm] = useState({ connector: '', accountId: '' });
+  const members = useAuthedQuery<Array<Member & { isPrimary?: boolean }>>(['household', 'members'], '/household/members');
+  const [form, setForm] = useState({ connector: '', profileId: '', accountId: '' });
   const [opened, setOpened] = useState<string | null>(null);
   const connect = useApiMutation<void, { connectUrl: string }>(() => {
     const [provider, tier] = (form.connector || '').split(':');
-    return { path: `${base}/links`, method: 'POST', body: { provider, tier, ...(spec.needsAccount ? { loyaltyAccountId: tier === 'EMAIL' ? undefined : form.accountId || undefined } : {}) } };
+    // the member the connection is for; LoyaltySync also updates one of their accounts (an empty choice: made for them)
+    return { path: `${base}/links`, method: 'POST', body: { provider, tier, profileId: memberId || undefined, ...(spec.needsAccount && tier !== 'EMAIL' && form.accountId ? { loyaltyAccountId: form.accountId } : {}) } };
   }, KEY);
   const sync = useApiMutation<string, { status: string; decision: string; changed?: boolean }>((id) => ({ path: `${base}/links/${id}/sync`, method: 'POST' }), KEY);
   const resume = useApiMutation<string>((id) => ({ path: `${base}/links/${id}/resume`, method: 'POST' }), KEY);
@@ -79,7 +81,12 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
       </Panel>
     );
   const accts = Array.isArray(accounts.data) ? accounts.data : [];
-  const [, tier] = form.connector.split(':');
+  const people = Array.isArray(members.data) ? members.data : [];
+  const [provider, tier] = form.connector.split(':');
+  const memberId = form.profileId || people.find((m) => m.isPrimary)?.id || people[0]?.id || '';
+  // the member's accounts, this program's first
+  const theirs = accts.filter((a) => a.profileId === memberId).sort((a, b) => Number(b.programCode === provider) - Number(a.programCode === provider) || a.programName.localeCompare(b.programName));
+  const programName = s.connectors.find((c) => c.provider === provider)?.name ?? 'this program';
   const usable = s.connectors.filter((c) => c.enabled !== false);
   const off = s.connectors.filter((c) => c.enabled === false);
   const nameOf = (id: string | null) => accts.find((a) => a.id === id);
@@ -173,13 +180,26 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
               ))}
             </Select>
           </Field>
+          <Field label="Household member" htmlFor={`${service}-member`}>
+            <Select id={`${service}-member`} value={memberId} onChange={(e) => setForm({ ...form, profileId: e.target.value, accountId: '' })} required>
+              {!people.length ? <option value="">No household members yet</option> : null}
+              {people.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.nickname}
+                  {m.isPrimary ? ' (you)' : ''}
+                </option>
+              ))}
+            </Select>
+          </Field>
           {spec.needsAccount && tier !== 'EMAIL' ? (
             <Field label="Keeps this account up to date" htmlFor={`${service}-account`}>
-              <Select id={`${service}-account`} value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })} required>
-                <option value="">Choose…</option>
-                {accts.map((a) => (
+              <Select id={`${service}-account`} value={form.accountId} onChange={(e) => setForm({ ...form, accountId: e.target.value })}>
+                <option value="">{provider ? `A new ${programName} account (made now)` : 'A new account for the program (made now)'}</option>
+                {theirs.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.programName} · {a.member}
+                    {a.programName}
+                    {a.nickname ? ` · ${a.nickname}` : ''}
+                    {a.accountLast4 ? ` ·••${a.accountLast4}` : ''}
                   </option>
                 ))}
               </Select>

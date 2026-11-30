@@ -5,7 +5,12 @@ import { LsEvent, mapLoyaltySyncEvent, syncResultObservations } from '../domain/
 import { isFor, verifySyncSignature } from '../domain/sync-events';
 import { LoyaltyIngestService } from '../loyalty/loyalty-ingest.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { LoyaltyService } from '../loyalty/loyalty.service';
+import { LoyaltyKind } from '@prisma/client';
 import { LoyaltySyncClient, loyaltySyncConfigured } from './loyaltysync.client';
+
+/** LoyaltySync program kinds PointWise also has; anything else is OTHER. */
+const KINDS = new Set<string>(['AIRLINE', 'HOTEL', 'SHOPPING', 'DINING', 'CRUISE', 'RETAIL', 'GAS', 'ENTERTAINMENT', 'MERCHANT']);
 
 /** PointWise relationships → LoyaltySync's (same names; anything else is OTHER). */
 const REL = new Set(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'BUSINESS_PARTNER']);
@@ -19,6 +24,7 @@ export class LoyaltySyncService {
     private readonly client: LoyaltySyncClient,
     private readonly ingest: LoyaltyIngestService,
     private readonly notifications: NotificationsService,
+    private readonly loyalty: LoyaltyService,
   ) {}
 
   async status(userId: string) {
@@ -41,22 +47,46 @@ export class LoyaltySyncService {
   /** Starts a connection for one of the member's loyalty accounts (or a mailbox). Returns LoyaltySync's consent page. */
   async connect(userId: string, dto: { provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; loyaltyAccountId?: string; profileId?: string }) {
     let profileId = dto.profileId;
-    if (dto.loyaltyAccountId) {
-      const a = await this.prisma.loyaltyAccount.findFirst({ where: { id: dto.loyaltyAccountId, userId }, select: { profileId: true } });
+    let accountId = dto.loyaltyAccountId ?? null;
+    if (accountId) {
+      const a = await this.prisma.loyaltyAccount.findFirst({ where: { id: accountId, userId }, select: { profileId: true } });
       if (!a) throw new NotFoundException('Loyalty account not found');
+      if (profileId && profileId !== a.profileId) throw new BadRequestException('That loyalty account belongs to another household member');
       profileId = a.profileId;
-    } else if (dto.tier !== 'EMAIL') throw new BadRequestException('Choose the loyalty account to keep up to date');
+    } else if (dto.tier !== 'EMAIL' && !profileId) throw new BadRequestException('Choose the household member, or the loyalty account to keep up to date');
     const profile = profileId ? await this.prisma.profile.findFirst({ where: { id: profileId, userId } }) : await this.prisma.profile.findFirst({ where: { userId, relationship: 'SELF' } });
     if (!profile) throw new NotFoundException('Household member not found');
+    // no account chosen: the member's account for this program, made now if they have none yet
+    if (!accountId && dto.tier !== 'EMAIL') accountId = await this.accountFor(userId, profile.id, dto.provider);
     const h = await this.client.household(userId, 'PointWise household');
     const m = await this.client.member(h.id, profile.id, profile.nickname, REL.has(profile.relationship) ? profile.relationship : 'OTHER');
     const r = await this.client.createLink(m.id, dto.provider, dto.tier);
     await this.prisma.loyaltySyncLink.upsert({
       where: { userId_remoteLinkId: { userId, remoteLinkId: r.link.id } },
-      create: { userId, profileId: profile.id, loyaltyAccountId: dto.loyaltyAccountId ?? null, remoteMemberId: m.id, remoteLinkId: r.link.id, provider: r.link.provider, tier: r.link.tier, status: r.link.status },
-      update: { loyaltyAccountId: dto.loyaltyAccountId ?? undefined, status: r.link.status },
+      create: { userId, profileId: profile.id, loyaltyAccountId: accountId, remoteMemberId: m.id, remoteLinkId: r.link.id, provider: r.link.provider, tier: r.link.tier, status: r.link.status },
+      update: { loyaltyAccountId: accountId ?? undefined, status: r.link.status },
     });
-    return { connectUrl: r.connectUrl };
+    return { connectUrl: r.connectUrl, loyaltyAccountId: accountId };
+  }
+
+  /**
+   * The member's PointWise account for a LoyaltySync program: the one they already have, else a new one at 0 that the
+   * first sync fills in. A program PointWise's registry does not know (the demo sites) gets an account named after it.
+   */
+  private async accountFor(userId: string, profileId: string, provider: string): Promise<string> {
+    const code = provider.toUpperCase();
+    const program = await this.prisma.loyaltyProgram.findUnique({ where: { code }, select: { id: true } });
+    if (program) {
+      const have = await this.prisma.loyaltyAccount.findFirst({ where: { userId, profileId, programId: program.id }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+      if (have) return have.id;
+      return (await this.loyalty.createAccount(userId, { profileId, programCode: code, balance: 0 })).id;
+    }
+    const c = (await this.client.providers().catch(() => ({ connectors: [] as Array<{ provider: string; name: string; kinds: string[] }> }))).connectors.find((x) => x.provider === code);
+    const name = (c?.name ?? code).slice(0, 80);
+    const have = await this.prisma.loyaltyAccount.findFirst({ where: { userId, profileId, customName: name }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+    if (have) return have.id;
+    const kind = KINDS.has(c?.kinds?.[0] ?? '') ? (c!.kinds[0] as LoyaltyKind) : 'OTHER';
+    return (await this.loyalty.createAccount(userId, { profileId, customName: name, customKind: kind, balance: 0 })).id;
   }
 
   private async own(userId: string, id: string) {

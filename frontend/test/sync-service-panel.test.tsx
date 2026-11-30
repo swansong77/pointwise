@@ -16,7 +16,12 @@ function stub(status: unknown) {
       calls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
       const u = String(url);
       if (u.endsWith('/integrations/loyaltysync') && !init?.method) return ok(status);
-      if (u.endsWith('/loyalty/accounts')) return ok([{ id: 'acc-1', programName: 'Hilton Honors', member: 'Alex' }]);
+      if (u.endsWith('/loyalty/accounts'))
+        return ok([
+          { id: 'acc-1', programName: 'Hilton Honors', programCode: 'HH_HONORS', member: 'Alex', profileId: 'p1' },
+          { id: 'acc-2', programName: 'Marriott Bonvoy', programCode: 'MAR_BONVOY', member: 'Sam', profileId: 'p2', nickname: 'Work' },
+        ]);
+      if (u.endsWith('/household/members')) return ok(MEMBERS);
       if (u.endsWith('/integrations/loyaltysync/links')) return ok({ connectUrl: 'http://ls.test/connect/abc' });
       if (u.endsWith('/sync')) return ok({ status: 'SKIPPED', decision: 'last sync 0.5 h ago (minimum 12 h)' });
       return ok({});
@@ -30,6 +35,11 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
+
+const MEMBERS = [
+  { id: 'p1', nickname: 'Alex', isPrimary: true },
+  { id: 'p2', nickname: 'Sam' },
+];
 
 const ON = {
   enabled: true,
@@ -73,12 +83,21 @@ describe('LoyaltySync panel', () => {
     vi.stubGlobal('open', open);
     wrap(<LoyaltySyncPanel />);
     fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: 'MOCK_HOTEL_API:API' } });
-    await waitFor(() => expect(screen.getByRole('option', { name: 'Hilton Honors · Alex' })).toBeInTheDocument());
+    // the household is listed, the owner first; only the chosen member's accounts are offered
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Alex (you)' })).toBeInTheDocument());
+    expect(screen.getByRole('option', { name: 'Sam' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Household member')).toHaveValue('p1');
+    expect(screen.getByRole('option', { name: 'Hilton Honors' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Marriott Bonvoy · Work' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Household member'), { target: { value: 'p2' } });
+    expect(screen.getByRole('option', { name: 'Marriott Bonvoy · Work' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Hilton Honors' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Household member'), { target: { value: 'p1' } });
     fireEvent.change(screen.getByLabelText('Keeps this account up to date'), { target: { value: 'acc-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue to LoyaltySync' }));
     expect(await screen.findByTestId('loyaltysync-opened')).toBeInTheDocument();
     expect(open).toHaveBeenCalledWith('http://ls.test/connect/abc', '_blank', 'noopener');
-    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/links'))!.body).toEqual({ provider: 'MOCK_HOTEL_API', tier: 'API', loyaltyAccountId: 'acc-1' });
+    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/links'))!.body).toEqual({ provider: 'MOCK_HOTEL_API', tier: 'API', profileId: 'p1', loyaltyAccountId: 'acc-1' });
     fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'GMAIL:EMAIL' } });
     expect(screen.queryByLabelText('Keeps this account up to date')).not.toBeInTheDocument();
   });
@@ -94,6 +113,7 @@ describe('BenefitSync panel', () => {
         if (u.endsWith('/integrations/benefitsync') && !init?.method) return ok({ enabled: true, connectors: [{ provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', name: 'Mock Bank (demo)', actions: ['ADD_OFFER'] }], links: [{ id: 'b1', provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', status: 'ACTIVE', notice: null, actionUrl: null, offerAccountId: 'oa1', permissions: ['ADD_OFFERS'], lastEventAt: null }] });
         if (u.endsWith('/integrations/benefitsync/links')) return ok({ connectUrl: 'http://bs.test/connect/x' });
         if (u.endsWith('/cards/sync')) return ok({ pushed: 2 });
+        if (u.endsWith('/household/members')) return ok(MEMBERS);
         return ok([]);
       }),
     );
@@ -104,9 +124,12 @@ describe('BenefitSync panel', () => {
     expect(row).toHaveTextContent('adds offers you approve');
     fireEvent.change(screen.getByLabelText('Connection'), { target: { value: 'MOCK_ISSUER_WEB:AGENT' } });
     expect(screen.queryByLabelText('Keeps this account up to date')).not.toBeInTheDocument();
+    // BenefitSync also asks whose issuer login this is
+    await waitFor(() => expect(screen.getByRole('option', { name: 'Sam' })).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText('Household member'), { target: { value: 'p2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue to BenefitSync' }));
     await screen.findByTestId('benefitsync-opened');
-    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/benefitsync/links'))!.body).toEqual({ provider: 'MOCK_ISSUER_WEB', tier: 'AGENT' });
+    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/benefitsync/links'))!.body).toEqual({ provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', profileId: 'p2' });
     fireEvent.click(screen.getByRole('button', { name: 'Send my wallet cards' }));
     await waitFor(() => expect(screen.getByTestId('benefitsync-cards')).toHaveTextContent('2 card(s) sent'));
   });

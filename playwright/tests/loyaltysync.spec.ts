@@ -110,6 +110,37 @@ test.describe('LoyaltySync integrations', () => {
     await noSeriousA11y(page);
   });
 
+  test('LS-05 both panels let you choose the household member; LoyaltySync makes their account when they have none', async ({ page, request }) => {
+    const u = await apiRegister(request);
+    const auth = { Authorization: `Bearer ${u.token}` };
+    const st = await (await request.get(`${API}/api/v1/integrations/loyaltysync`, { headers: auth })).json();
+    test.skip(!st.enabled || !st.connectors.some((c: { provider: string }) => c.provider === 'MOCK_AIRLINE_WEB'), 'LoyaltySync with the mock provider is not running');
+    // a second household member is a paid-plan feature (the test checkout is free)
+    await request.post(`${API}/api/v1/subscription/checkout`, { headers: auth, data: { interval: 'month' } });
+    const sam = await (await request.post(`${API}/api/v1/household/members`, { headers: auth, data: { nickname: 'Sam', relationship: 'SPOUSE' } })).json();
+
+    await uiLogin(page, u.email);
+    await page.goto('/settings/integrations');
+    const panel = page.getByTestId('loyaltysync-connect');
+    await panel.getByLabel('Connection').selectOption('MOCK_AIRLINE_WEB:AGENT');
+    await expect(panel.getByLabel('Household member').locator('option')).toHaveText([/\(you\)$/, 'Sam']);
+    await panel.getByLabel('Household member').selectOption(sam.id);
+    await expect(panel.getByLabel('Keeps this account up to date').locator('option')).toHaveText(['A new Mock Airline (demo) account (made now)']);
+    const popupP = page.waitForEvent('popup');
+    await panel.getByRole('button', { name: 'Continue to LoyaltySync' }).click();
+    const ls = await popupP;
+    await ls.waitForLoadState();
+    await expect(ls.getByRole('heading', { name: /Connect Mock Airline/ })).toBeVisible();
+    await expect(ls.getByText('For Sam.')).toBeVisible();
+    await ls.close();
+    const accts = (await (await request.get(`${API}/api/v1/loyalty/accounts`, { headers: auth })).json()) as Array<{ profileId: string; programName: string; balance: number }>;
+    expect(accts.filter((a) => a.profileId === sam.id)).toEqual([expect.objectContaining({ programName: 'Mock Airline (demo)', balance: 0 })]);
+    // BenefitSync asks the same question
+    const bs = page.getByTestId('benefitsync-connect');
+    if (await bs.count()) await expect(bs.getByLabel('Household member').locator('option')).toHaveText([/\(you\)$/, 'Sam']);
+    await noSeriousA11y(page);
+  });
+
   test('LS-03 real programs are listed but off until the owner turns them on; only programs that are on can be chosen', async ({ page, request }) => {
     const u = await apiRegister(request);
     const auth = { Authorization: `Bearer ${u.token}` };
@@ -123,9 +154,11 @@ test.describe('LoyaltySync integrations', () => {
     await expect(notOn).toContainText(`${off.length} more not turned on yet`);
     await notOn.locator('summary').click();
     await expect(notOn).toContainText('bash sync.sh setup');
-    await expect(notOn).toContainText('Hilton Honors');
+    // whichever programs the owner has not turned on (that depends on this install)
+    const one = off[0] as { provider: string; tier: string; name: string };
+    await expect(notOn).toContainText(one.name);
     // a program that is off is not one of the choices
-    await expect(panel.getByLabel('Connection').locator('option[value="HH_HONORS:AGENT"]')).toHaveCount(0);
+    await expect(panel.getByLabel('Connection').locator(`option[value="${one.provider}:${one.tier}"]`)).toHaveCount(0);
     await noSeriousA11y(page);
   });
 });
