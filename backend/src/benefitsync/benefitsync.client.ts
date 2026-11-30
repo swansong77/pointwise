@@ -55,7 +55,11 @@ export class BenefitSyncClient {
     return this.call<BsLinkView>('GET', `/v1/links/${id}`);
   }
   sync(id: string) {
-    return this.call<{ status: string; decision: string }>('POST', `/v1/links/${id}/sync`);
+    return this.call<{ status: string; decision: string; changed?: boolean }>('POST', `/v1/links/${id}/sync`);
+  }
+  /** the member's code for a live MFA wait, passed straight through */
+  submitCode(approvalId: string, code: string) {
+    return this.call<{ accepted: boolean }>('POST', `/v1/approvals/${approvalId}/code`, { code });
   }
   resume(id: string) {
     return this.call<{ status: string; decision: string }>('POST', `/v1/links/${id}/resume`);

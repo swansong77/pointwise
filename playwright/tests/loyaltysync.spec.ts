@@ -64,6 +64,52 @@ test.describe('LoyaltySync integrations', () => {
     await noSeriousA11y(page);
   });
 
+  test('LS-04 a sign-in that asks for a code waits while the member types it in PointWise', async ({ page, request }) => {
+    const u = await apiRegister(request);
+    const auth = { Authorization: `Bearer ${u.token}` };
+    const st = await (await request.get(`${API}/api/v1/integrations/loyaltysync`, { headers: auth })).json();
+    const web = (st.connectors ?? []).find((c: { provider: string }) => c.provider === 'MOCK_AIRLINE_WEB');
+    test.skip(!st.enabled || !web || web.engine === 'LOCAL', 'LoyaltySync with the headless mock provider is not running');
+    const me = (await (await request.get(`${API}/api/v1/household/members`, { headers: auth })).json()).find((m: { isPrimary: boolean }) => m.isPrimary);
+    const acct = await (await request.post(`${API}/api/v1/loyalty/accounts`, { headers: auth, data: { profileId: me.id, customName: 'Mock Airline MFA', customKind: 'AIRLINE', balance: 0 } })).json();
+
+    await uiLogin(page, u.email);
+    await page.goto('/settings/integrations');
+    const panel = page.getByTestId('loyaltysync-connect');
+    await panel.getByLabel('Connection').selectOption('MOCK_AIRLINE_WEB:AGENT');
+    await panel.getByLabel('Keeps this account up to date').selectOption(acct.id);
+    const popupP = page.waitForEvent('popup');
+    await panel.getByRole('button', { name: 'Continue to LoyaltySync' }).click();
+    const ls = await popupP;
+    await ls.waitForLoadState();
+    await ls.getByRole('checkbox').check();
+    // the mock program's "mfa" member always gets a verification code
+    await ls.getByLabel('Username or member number').fill('mfa');
+    await ls.getByLabel('Password').fill('mfa-pass');
+    await ls.getByRole('button', { name: 'Connect' }).click();
+    await expect(ls.getByRole('heading', { name: 'Connected' })).toBeVisible();
+    await ls.close();
+
+    await page.reload();
+    await page.getByTestId('loyaltysync-link').first().getByRole('button', { name: 'Sync now' }).click();
+    const prompt = page.getByTestId('loyaltysync-live-prompt');
+    await expect(prompt).toBeVisible({ timeout: 45_000 });
+    await expect(prompt).toContainText('verification code');
+    await expect(prompt).toContainText(/\d:\d\d left/);
+    await prompt.getByLabel('Verification code').fill('123456');
+    await prompt.getByRole('button', { name: 'Send code' }).click();
+    await expect(page.getByTestId('loyaltysync-live-prompt-sent')).toContainText('Sent. The sign-in continues');
+    await expect(prompt).toHaveCount(0);
+    await expect
+      .poll(async () => ((await (await request.get(`${API}/api/v1/loyalty/accounts`, { headers: auth })).json()) as Array<{ id: string; balance: number }>).find((a) => a.id === acct.id)?.balance, { timeout: 60_000, intervals: [2000] })
+      .toBe(48200);
+    // PointWise kept neither the password nor the code
+    const all = JSON.stringify([await (await request.get(`${API}/api/v1/integrations/loyaltysync`, { headers: auth })).json(), await (await request.get(`${API}/api/v1/integrations/loyaltysync/prompts`, { headers: auth })).json()]);
+    expect(all).not.toContain('mfa-pass');
+    expect(all).not.toContain('123456');
+    await noSeriousA11y(page);
+  });
+
   test('LS-03 real programs are listed but off until the owner turns them on; only programs that are on can be chosen', async ({ page, request }) => {
     const u = await apiRegister(request);
     const auth = { Authorization: `Bearer ${u.token}` };

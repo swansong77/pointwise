@@ -44,6 +44,8 @@ beforeAll(async () => {
       if (req.url === '/v1/links/rl-1' && req.method === 'GET') return json({ id: 'rl-1', status: 'ACTIVE' });
       if (req.url === '/v1/links/rl-1/sync') return json({ status: 'SKIPPED', decision: 'last sync 0.1 h ago (minimum 1 h)' });
       if (req.url === '/v1/links/rl-1' && req.method === 'DELETE') return json({ revoked: true });
+      if (req.url === '/v1/approvals/ap-1/code') return res.writeHead(202, { 'Content-Type': 'application/json' }).end('{"accepted":true}');
+      if (req.url === '/v1/approvals/ap-gone/code') return res.writeHead(409, { 'Content-Type': 'application/json' }).end('{"message":"This sign-in is no longer waiting for a code"}');
       res.writeHead(404).end('{"message":"nope"}');
     });
   });
@@ -122,6 +124,51 @@ describe('LoyaltySync integration', () => {
     expect((await hook(event({ member: { id: 'nobody', externalRef: null, displayName: 'x' }, link: { id: 'zz', tier: 'API' } })).expect(200)).body.outcome).toBe('UNKNOWN_MEMBER');
     const bad = '{"nope":1}';
     await api(app).post(`${V}/integrations/loyaltysync/webhook`).set('Content-Type', 'application/json').set('X-LoyaltySync-Signature', sign(bad)).send(bad).expect(400);
+  });
+
+  it('a live verification-code prompt: shown, the code passed straight through once, never kept', async () => {
+    const live = (approvalId: string, inMs: number) => event({ type: 'ApprovalRequested', link: { id: 'rl-1', tier: 'AGENT' }, observations: [], detail: { approvalId, kind: 'MFA', prompt: 'Mock Hotel sent you a verification code.', provider: 'MOCK_HOTEL_API', live: true, liveUntil: new Date(Date.now() + inMs).toISOString() } });
+    expect((await hook(live('ap-1', 300_000)).expect(200)).body).toMatchObject({ outcome: 'LIVE_PROMPT' });
+    const list = (await api(app).get(`${V}/integrations/loyaltysync/prompts`).set(bearer(token)).expect(200)).body;
+    expect(list).toEqual([expect.objectContaining({ provider: 'MOCK_HOTEL_API', prompt: 'Mock Hotel sent you a verification code.' })]);
+    const id = list[0].id;
+    expect(await prisma.notification.count({ where: { userId, title: { contains: 'enter your verification code' } } })).toBe(1);
+    // someone else cannot see or answer it
+    const other = await register(app);
+    expect((await api(app).get(`${V}/integrations/loyaltysync/prompts`).set(bearer(other.token)).expect(200)).body).toEqual([]);
+    await api(app).post(`${V}/integrations/loyaltysync/prompts/${id}/code`).set(bearer(other.token)).send({ code: '123456' }).expect(404);
+    const before = calls.length;
+    expect((await api(app).post(`${V}/integrations/loyaltysync/prompts/${id}/code`).set(bearer(token)).send({ code: '123456' }).expect(202)).body).toEqual({ sent: true });
+    expect(calls.slice(before)).toEqual([expect.objectContaining({ method: 'POST', url: '/v1/approvals/ap-1/code', body: { code: '123456' }, auth: 'Bearer lsk_testtenant1_0123456789abcdef0123456789' })]);
+    // once only, and nothing about the code is kept
+    await api(app).post(`${V}/integrations/loyaltysync/prompts/${id}/code`).set(bearer(token)).send({ code: '123456' }).expect(409);
+    expect((await api(app).get(`${V}/integrations/loyaltysync/prompts`).set(bearer(token)).expect(200)).body).toEqual([]);
+    expect(JSON.stringify(await prisma.syncPrompt.findMany())).not.toContain('123456');
+    expect(JSON.stringify(await prisma.notification.findMany({ where: { userId } }))).not.toContain('123456');
+    // a prompt that is past its time, and one the service says stopped waiting
+    await hook(live('ap-late', -1000)).expect(200);
+    expect((await api(app).get(`${V}/integrations/loyaltysync/prompts`).set(bearer(token)).expect(200)).body).toEqual([]);
+    const late = await prisma.syncPrompt.findFirstOrThrow({ where: { remoteApprovalId: 'ap-late' } });
+    expect(late.status).toBe('EXPIRED');
+    await api(app).post(`${V}/integrations/loyaltysync/prompts/${late.id}/code`).set(bearer(token)).send({ code: '123456' }).expect(409);
+    await hook(live('ap-gone', 300_000)).expect(200);
+    const gone = await prisma.syncPrompt.findFirstOrThrow({ where: { remoteApprovalId: 'ap-gone' } });
+    await api(app).post(`${V}/integrations/loyaltysync/prompts/${gone.id}/code`).set(bearer(token)).send({ code: '654321' }).expect(409);
+    expect((await prisma.syncPrompt.findUniqueOrThrow({ where: { id: gone.id } })).status).toBe('EXPIRED');
+    // at most five codes a minute
+    await api(app).post(`${V}/integrations/loyaltysync/prompts/${gone.id}/code`).set(bearer(token)).send({ code: '111111' }).expect(429);
+  });
+
+  it('a SyncResult event records that the link changed', async () => {
+    const hash = 'ab'.repeat(32);
+    // the whole current state: the linked account is brought up to date even if nothing else was sent
+    expect((await hook(event({ type: 'SyncResult', link: { id: 'rl-1', tier: 'API' }, detail: { rawSnapshotHash: hash, providerCode: 'MOCK_HOTEL_API', syncMethod: 'OAUTH', balances: { primary: 4321, pending: null, unit: 'POINTS' }, eliteStatus: null, benefits: [] } })).expect(200)).body.outcome).toMatch(/^APPLIED_/);
+    expect((await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: accountId } })).balance).toBe(4321);
+    const l = await prisma.loyaltySyncLink.findFirstOrThrow({ where: { remoteLinkId: 'rl-1' } });
+    expect(l.lastSnapshotHash).toBe(hash);
+    expect(l.lastResultAt).not.toBeNull();
+    const st = (await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body;
+    expect(st.links[0]).toMatchObject({ lastResultAt: expect.any(String), lastCheckedAt: expect.any(String) });
   });
 
   it('manage the connection: refresh, sync (governed remotely), disconnect; nobody else can', async () => {

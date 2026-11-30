@@ -4,3 +4,5 @@ process.env.BS_ADMIN_KEY = 'lsk_itadminbs1_0123456789abcdef0123456789abcdef';
 process.env.BS_PUBLIC_URL = 'http://bs.test';
 process.env.ROLE = 'api';
 process.env.BS_REDIS_URL = '';
+// a manual browser run waits live for an MFA code; five seconds here
+process.env.BS_LIVE_MFA_SECONDS = '5';

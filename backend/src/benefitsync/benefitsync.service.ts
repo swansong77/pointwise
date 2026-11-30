@@ -4,6 +4,7 @@
  * BenefitUsage on the member's UserBenefit, offer events go through the same snapshot funnel as every other source,
  * and enrollment results mark offers added. PointWise never signs in to an issuer.
  */
+import { openPrompts, recordLivePrompt, relayCode } from '../common/sync-prompts';
 import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { BenefitUseDetail, matchUserBenefit, OFFER_EVENTS, OfferDetail, offerItem } from '../domain/benefitsync-events';
@@ -43,7 +44,7 @@ export class BenefitSyncService {
       }
       if (waiting.length) links = await this.prisma.benefitSyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     }
-    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions, notice: l.notice, actionUrl: l.actionUrl, offerAccountId: l.offerAccountId, lastEventAt: l.lastEventAt })) };
+    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions, notice: l.notice, actionUrl: l.actionUrl, offerAccountId: l.offerAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt })) };
   }
 
   private async remoteMember(userId: string, profileId?: string) {
@@ -93,7 +94,17 @@ export class BenefitSyncService {
   }
 
   async syncNow(userId: string, id: string) {
-    return this.client.sync((await this.own(userId, id)).remoteLinkId);
+    const r = await this.client.sync((await this.own(userId, id)).remoteLinkId);
+    if ((r.status === 'OK' || r.status === 'PARTIAL') && r.changed !== undefined) await this.prisma.benefitSyncLink.update({ where: { id }, data: { lastCheckedAt: new Date(), ...(r.changed ? { lastResultAt: new Date() } : {}) } });
+    return r;
+  }
+
+  prompts(userId: string) {
+    return openPrompts(this.prisma, userId, 'benefitsync');
+  }
+
+  sendCode(userId: string, promptId: string, code: unknown) {
+    return relayCode(this.prisma, 'benefitsync', userId, promptId, code, (approvalId, c) => this.client.submitCode(approvalId, c));
   }
 
   async resume(userId: string, id: string) {
@@ -148,6 +159,16 @@ export class BenefitSyncService {
     const who = await this.userFor(e);
     if (!who) return { userId: null, outcome: 'UNKNOWN_MEMBER' };
     const { userId, link } = who;
+    if (e.type === 'SyncResult' && link) {
+      const d = e.detail as { rawSnapshotHash?: string };
+      await this.prisma.benefitSyncLink.update({ where: { id: link.id }, data: { lastSnapshotHash: String(d.rawSnapshotHash ?? '').slice(0, 64) || null, lastResultAt: now, lastCheckedAt: now, lastEventAt: now } });
+      return { userId, outcome: 'RESULT' };
+    }
+    if (e.type === 'ApprovalRequested' && link && (await recordLivePrompt(this.prisma, 'benefitsync', userId, link, e.detail as Record<string, unknown>))) {
+      await this.prisma.benefitSyncLink.update({ where: { id: link.id }, data: { lastEventAt: now } });
+      await this.notifications.notify(userId, 'OFFER_SYNC_FAILED', `${link.provider}: enter your verification code`, 'The sign-in is waiting for the code the issuer just sent you. Enter it in PointWise within five minutes.', '/settings/integrations', `bs:${e.id}`, { profileId: link.profileId });
+      return { userId, outcome: 'LIVE_PROMPT' };
+    }
     if (e.type === 'SyncDisabled' || e.type === 'ApprovalRequested') {
       if (!link) return { userId, outcome: 'IGNORED' };
       const d = e.detail as { status?: string; message?: string; prompt?: string; approveUrl?: string };

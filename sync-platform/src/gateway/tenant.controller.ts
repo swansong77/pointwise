@@ -2,7 +2,7 @@
  * Platform tenant API (households, members, links, approvals, events, webhook). A service adds its own data routes. Every query is scoped by the API key's tenant (tenantOf); ids from the URL are always checked against
  * it, so another tenant's id behaves exactly like one that does not exist.
  */
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Put, Query, Req as R, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Put, Query, Req as R, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import { PlatformConfig as Config, CONFIG } from '../config';
 import { PROVIDER_CATALOG, ProviderCatalog, Tier } from '../core/types';
@@ -82,8 +82,8 @@ export class TenantController {
     return this.prisma.member.update({ where: { id }, data: b, select: { id: true, upcomingTravelAt: true, lastActiveAt: true } });
   }
 
-  linkView(l: { id: string; provider: string; tier: string; status: string; username: string | null; permissions?: string[]; consentAt: Date | null; lastSyncAt: Date | null; lastSuccessAt: Date | null; state?: { nextRunAt: Date; backoffUntil: Date | null; failureCount: number; disabledReason: string | null; tierOverride: string | null } | null }) {
-    return { id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions ?? [], username: mask(l.username), consentAt: l.consentAt, lastSyncAt: l.lastSyncAt, lastSuccessAt: l.lastSuccessAt, nextRunAt: l.state?.nextRunAt ?? null, backoffUntil: l.state?.backoffUntil ?? null, failureCount: l.state?.failureCount ?? 0, disabledReason: l.state?.disabledReason ?? null, demotedTo: l.state?.tierOverride ?? null };
+  linkView(l: { id: string; provider: string; tier: string; status: string; username: string | null; permissions?: string[]; consentAt: Date | null; lastSyncAt: Date | null; lastSuccessAt: Date | null; state?: { nextRunAt: Date; backoffUntil: Date | null; failureCount: number; disabledReason: string | null; tierOverride: string | null; lastSnapshotHash?: string | null; lastCheckedAt?: Date | null } | null }) {
+    return { id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions ?? [], username: mask(l.username), consentAt: l.consentAt, lastSyncAt: l.lastSyncAt, lastSuccessAt: l.lastSuccessAt, nextRunAt: l.state?.nextRunAt ?? null, backoffUntil: l.state?.backoffUntil ?? null, failureCount: l.state?.failureCount ?? 0, disabledReason: l.state?.disabledReason ?? null, demotedTo: l.state?.tierOverride ?? null, lastSnapshotHash: l.state?.lastSnapshotHash ?? null, lastCheckedAt: l.state?.lastCheckedAt ?? null };
   }
 
   // ───────── provider links ─────────
@@ -196,7 +196,33 @@ export class TenantController {
   async approvals(@R() req: Req, @Query('status') status?: string) {
     const tenantId = tenantOf(req);
     const rows = await this.prisma.humanApproval.findMany({ where: { tenantId, ...(status ? { status: status as 'OPEN' } : {}) }, orderBy: { createdAt: 'desc' }, take: 100, include: { link: { select: { provider: true, memberId: true } } } });
-    return rows.map((a) => ({ id: a.id, kind: a.kind, status: a.status, prompt: a.prompt, provider: a.link.provider, memberId: a.link.memberId, createdAt: a.createdAt, expiresAt: a.expiresAt, approveUrl: a.status === 'OPEN' ? `${this.cfg.publicUrl}/approve/${signToken(this.cfg.masterKey, 'approve', { a: a.id }, 24 * 3600)}` : null }));
+    return rows.map((a) => ({ id: a.id, linkId: a.linkId, kind: a.kind, status: a.status, prompt: a.prompt, provider: a.link.provider, memberId: a.link.memberId, createdAt: a.createdAt, expiresAt: a.expiresAt, live: a.live && !!a.liveUntil && a.liveUntil > new Date(), liveUntil: a.liveUntil, approveUrl: a.status === 'OPEN' ? `${this.cfg.publicUrl}/approve/${signToken(this.cfg.masterKey, 'approve', { a: a.id }, 24 * 3600)}` : null }));
+  }
+
+  /**
+   * The member's verification code for a live MFA wait, passed through by the tenant's app. Accepted only while the
+   * browser is still waiting; never stored beyond that wait, never returned, never logged.
+   */
+  @Post('approvals/:id/code')
+  @Scopes('connect:write')
+  @HttpCode(202)
+  async liveCode(@R() req: Req, @Param('id') id: string, @Body() body: unknown) {
+    const b = parse(z.object({ code: z.string().min(1).max(40) }), body);
+    const r = await this.sync.submitLiveCode(id, tenantOf(req), b.code);
+    if (r === 'NOT_FOUND') throw new NotFoundException('Approval not found');
+    if (r === 'BAD_CODE') throw new BadRequestException('Enter the 4 to 12 letters or digits the program sent');
+    if (r === 'NOT_LIVE') throw new ConflictException('This sign-in is no longer waiting for a code');
+    return { accepted: true };
+  }
+
+  /** The link's latest SyncResult (balances, status, benefits and the snapshot hash). */
+  @Get('links/:id/result')
+  @Scopes('accounts:read')
+  async result(@R() req: Req, @Param('id') id: string) {
+    await this.link(tenantOf(req), id);
+    const st = await this.prisma.linkSyncState.findUnique({ where: { linkId: id }, select: { lastResult: true, lastCheckedAt: true } });
+    if (!st?.lastResult) throw new NotFoundException('No result yet');
+    return { ...(st.lastResult as object), lastCheckedAt: st.lastCheckedAt };
   }
 
   @Post('approvals/:id/cancel')

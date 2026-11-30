@@ -28,6 +28,10 @@ export interface PlatformConfig {
   agentDriver: 'fetch' | 'playwright';
   /** how long a local-runner job may take (sign-in in the member's window included) */
   runnerJobMinutes: number;
+  /** how long a headless browser waits, open, for the member's verification code (the live MFA wait) */
+  liveMfaSeconds: number;
+  /** how long a run a person started is awaited before the answer is QUEUED (it carries on either way) */
+  foregroundWaitMs: number;
 }
 
 export function platformConfig(prefix: string, service: string, displayName: string, defaultPort: number): PlatformConfig {
@@ -58,6 +62,8 @@ export function platformConfig(prefix: string, service: string, displayName: str
     extraFormOrigins: [],
     agentDriver: (env('AGENT_DRIVER') ?? 'fetch') === 'playwright' ? 'playwright' : 'fetch',
     runnerJobMinutes: Math.min(60, Math.max(1, Number(env('RUNNER_JOB_MINUTES') ?? 15) || 15)),
+    liveMfaSeconds: Math.min(600, Math.max(5, Number(env('LIVE_MFA_SECONDS') ?? 300) || 300)),
+    foregroundWaitMs: Math.min(60_000, Math.max(0, Number(env('FOREGROUND_WAIT_MS') ?? 15_000))),
   };
 }
 

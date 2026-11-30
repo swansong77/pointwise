@@ -101,6 +101,7 @@ model User {
   loyaltySyncRuns      LoyaltySyncRun[]
   loyaltySyncLinks     LoyaltySyncLink[]
   benefitSyncLinks     BenefitSyncLink[]
+  syncPrompts          SyncPrompt[]
 }
 
 /// Two-step sign-in with an authenticator app (security M-4). The secret is encrypted with TOKEN_ENC_KEY; enabledAt is null while
@@ -3169,6 +3170,10 @@ model LoyaltySyncLink {
   notice           String?   @db.VarChar(300)
   actionUrl        String?   @db.VarChar(600)
   lastEventAt      DateTime?
+  /// the service's SyncResult: its snapshot hash, when it last changed, and when the link was last checked
+  lastSnapshotHash String?   @db.VarChar(64)
+  lastResultAt     DateTime?
+  lastCheckedAt    DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -3209,12 +3214,37 @@ model BenefitSyncLink {
   notice         String?   @db.VarChar(300)
   actionUrl      String?   @db.VarChar(600)
   lastEventAt    DateTime?
+  lastSnapshotHash String?  @db.VarChar(64)
+  lastResultAt   DateTime?
+  lastCheckedAt  DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, remoteLinkId])
   @@index([remoteMemberId])
+}
+
+/// A live verification-code prompt: a sync service's headless browser is waiting (up to five minutes) for the code the
+/// member types in PointWise. The code itself is never stored here; it is passed straight through.
+model SyncPrompt {
+  id               String   @id @default(uuid())
+  userId           String
+  /// loyaltysync | benefitsync
+  service          String   @db.VarChar(20)
+  /// the PointWise link row (LoyaltySyncLink or BenefitSyncLink)
+  linkId           String
+  remoteApprovalId String   @db.VarChar(64)
+  provider         String   @db.VarChar(40)
+  prompt           String   @db.VarChar(300)
+  expiresAt        DateTime
+  /// OPEN | SENT | EXPIRED | FAILED
+  status           String   @default("OPEN") @db.VarChar(10)
+  createdAt        DateTime @default(now())
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([service, remoteApprovalId])
+  @@index([userId, status, expiresAt])
 }
 
 /// A wallet card known to BenefitSync (its benefits are tracked there).

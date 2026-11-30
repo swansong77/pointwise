@@ -7,6 +7,7 @@ import { Recipe } from '../connectors/agent/recipe';
 import { RecordModel } from '../connectors/agent/agent.connector';
 import { IConnector, ConnectorContext } from '../connectors/sdk/connector';
 import { Observation, Tier } from '../core/types';
+import { SyncSummary } from '../events/contract';
 import { ActivityInput } from '../safety/activity';
 
 export interface LinkRef {
@@ -45,6 +46,11 @@ export interface SyncDomain {
   /** fictional fixture providers whose terms need no review */
   fixturePolicies?: Array<{ provider: string; tier: Tier }>;
   consentExtras?: ConsentExtra[];
+  /**
+   * The link's state after a successful run, from the warehouse (not only this run's pages, so a targeted refresh
+   * that read one page does not look like a change). Hashed into the run's SyncResult.
+   */
+  summarize?(link: LinkRef): Promise<(SyncSummary & { accountId: string | null }) | null>;
   /** recipe connectors (connectors/agent/recipe.ts): where the starters are, and how their records are read */
   recipes?: RecipeHook;
 }

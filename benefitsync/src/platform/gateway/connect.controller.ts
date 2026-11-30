@@ -203,6 +203,8 @@ export class ConnectController {
       const connect = `${this.cfg.publicUrl}/connect/${signToken(this.cfg.masterKey, 'connect', { l: a.linkId }, 30 * 60)}`;
       return page(`Reconnect ${name}`, `<h1>Reconnect ${esc(name)}</h1><p>${esc(a.prompt)}</p><p><a href="${esc(connect)}">Reconnect</a></p>`);
     }
+    if (a.kind === 'MFA' && a.live && a.liveUntil && a.liveUntil > new Date())
+      return page(`${name}: verification code`, `<h1>${esc(name)}: verification code</h1><p>${esc(a.prompt)}</p><p class="note">The sign-in is waiting for it now (until ${esc(a.liveUntil.toISOString().slice(11, 16))} UTC).</p><form method="post"><label for="c">Verification code</label><input id="c" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required><button type="submit">Submit code</button></form>`);
     const local = (await this.engineOf(a.link.provider, a.link.tier as Tier)) === 'LOCAL';
     if (local) return page(`${name}: action needed`, `<h1>${esc(name)}: action needed</h1><p>${esc(a.prompt)}</p><p class="note">Make sure PointWise Sync is running on your computer. After you press Resume, its window opens on ${esc(name)}: complete the step there.</p><form method="post"><button type="submit">Resume</button></form>`);
     const field = a.kind === 'MFA' ? '<label for="c">Verification code</label><input id="c" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" required>' : '<p class="note">Sign in to the program once in your own browser (that usually clears the check), then come back and resume.</p>';
@@ -215,6 +217,13 @@ export class ConnectController {
     const t = readToken<{ a: string }>(this.cfg.masterKey, 'approve', token);
     const a = t ? await this.prisma.humanApproval.findUnique({ where: { id: t.a }, include: { link: true } }) : null;
     if (!a || a.status !== 'OPEN' || a.kind === 'CONSENT') return html(page('Nothing to do', '<h1>Nothing to do</h1>'));
+    if (a.kind === 'MFA' && a.live) {
+      // the browser is still open: hand the code to the waiting run, do not start another
+      const r = await this.sync.submitLiveCode(a.id, null, body.code ?? '');
+      if (r === 'BAD_CODE') return html(page('Code needed', '<h1>Enter the code you received</h1>'));
+      if (r === 'ACCEPTED') return html(page('Thank you', '<h1 class="ok">Thank you</h1><p>The sign-in continues with your code. You can close this page.</p>'));
+      return html(page('Too late', '<h1 class="warn">That sign-in stopped waiting</h1><p>Open the link from the app again to try once more.</p>'));
+    }
     const local = (await this.engineOf(a.link.provider, a.link.tier as Tier)) === 'LOCAL';
     const code = a.kind === 'MFA' && !local ? (body.code ?? '').replace(/\s/g, '').slice(0, 12) : null;
     if (a.kind === 'MFA' && !local && !/^[A-Za-z0-9]{4,12}$/.test(code ?? '')) return html(page('Code needed', '<h1>Enter the code you received</h1>'));

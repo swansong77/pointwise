@@ -23,6 +23,11 @@ export interface RecipeRunOptions {
   credentials?: { username: string; password: string } | null;
   mfaCode?: string | null;
   human?: HumanHelp | null;
+  /**
+   * Headless only: the program asked for a verification code and the browser is still open. Asks the member (in
+   * PointWise) and waits; the code, or null when none came in time. Never called for a CAPTCHA.
+   */
+  askCode?: ((message: string) => Promise<string | null>) | null;
   onLogin?(ok: boolean): Promise<void>;
   hintFields?: string[];
   now: Date;
@@ -50,6 +55,15 @@ async function meet(session: BrowserSession, recipe: Recipe, s: Snapshot, o: Rec
     if (!sig) return snap;
     if (sig === 'MFA_REQUIRED' && allowMfaCode && o.mfaCode && recipe.login.mfa) {
       await session.fill(recipe.login.mfa.code, o.mfaCode);
+      snap = await session.click(recipe.login.mfa.submit);
+      allowMfaCode = false;
+      continue;
+    }
+    if (sig === 'MFA_REQUIRED' && allowMfaCode && !o.human && o.askCode && recipe.login.mfa) {
+      // the member types the code in PointWise while this browser waits; one code, then on
+      const code = await o.askCode(`${recipe.name} sent you a verification code. Enter it to finish signing in.`);
+      if (!code) throw new SyncSignalError('MFA_REQUIRED', 'no verification code in time');
+      await session.fill(recipe.login.mfa.code, code);
       snap = await session.click(recipe.login.mfa.submit);
       allowMfaCode = false;
       continue;

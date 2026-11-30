@@ -67,3 +67,27 @@ export function mapLoyaltySyncEvent(e: LsEvent): MappedEvent {
   }
   return out.length ? { ...base, kind: 'OBSERVATIONS', observations: out } : base;
 }
+
+/**
+ * A SyncResult is the link's whole current state. Its points balance and elite status become ordinary observations,
+ * so a newly connected account gets them even when nothing changed on LoyaltySync's side (no PointsUpdated then).
+ * Cash balances (unit CENTS) are not loyalty-account fields and are left out, like CASHBACK observations.
+ */
+export function syncResultObservations(e: LsEvent): LsEvent['observations'] {
+  if (e.type !== 'SyncResult') return [];
+  const d = e.detail as { providerCode?: string; balances?: { primary?: number; pending?: number | null; unit?: string } | null; eliteStatus?: { tier?: string; expiresAt?: string | null } | null };
+  const provider = d.providerCode ?? e.subject?.provider ?? '';
+  const at = { provider, rule: 'syncresult', ruleConfidence: 95, observedAt: e.occurredAt };
+  const out: LsEvent['observations'] = [];
+  const b = d.balances;
+  if (b && b.unit === 'POINTS' && typeof b.primary === 'number') {
+    out.push({ ...at, entity: 'ACCOUNT', field: 'balance', value: b.primary });
+    if (typeof b.pending === 'number') out.push({ ...at, entity: 'ACCOUNT', field: 'pendingBalance', value: b.pending });
+  }
+  const st = d.eliteStatus;
+  if (st?.tier) {
+    out.push({ ...at, entity: 'ACCOUNT', field: 'statusLevel', value: st.tier });
+    out.push({ ...at, entity: 'STATUS', field: 'status', value: { level: st.tier, expiresAt: st.expiresAt ?? null } });
+  }
+  return out;
+}

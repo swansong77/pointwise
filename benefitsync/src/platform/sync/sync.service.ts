@@ -20,6 +20,8 @@ import { nextAuth } from '../safety/session';
 import { capsFor, Caps } from '../safety/thresholds';
 import { SECRET_VAULT, SecretVault } from '../vault/vault';
 import { CountersService } from './counters.service';
+import { PlatformConfig as Config, CONFIG } from '../config';
+import { SYNC_METHOD, SyncResult, snapshotHash } from '../events/contract';
 import { LinkRef, SYNC_DOMAIN, SyncDomain } from './domain';
 
 export interface RunReport {
@@ -30,6 +32,8 @@ export interface RunReport {
   observations: number;
   changes: number;
   rejected: number;
+  /** a clean run: whether the link's SyncResult snapshot changed (false = checked, nothing new) */
+  changed?: boolean;
 }
 
 const APPROVAL_TTL_DAYS = 7;
@@ -49,7 +53,17 @@ export class SyncService {
     @Inject(PROVIDER_CATALOG) private readonly catalog: ProviderCatalog,
     @Inject(CONNECTOR_REGISTRY) private readonly registry: ConnectorRegistry,
     @Inject(SECRET_VAULT) private readonly vault: SecretVault,
+    @Inject(CONFIG) private readonly cfg: Config,
   ) {}
+
+  /** how often a live MFA wait looks for the member's code (tests shorten it) */
+  pollMs = 1000;
+  private queue: ((linkId: string, trigger: Trigger) => Promise<{ wait(ms: number): Promise<RunReport | null> }>) | null = null;
+
+  /** The scheduler hands its queue over when it starts with Redis: runs a person started then go through it at priority 1. */
+  useQueue(q: typeof this.queue) {
+    this.queue = q;
+  }
 
   /** True when this link's runs happen in the member's own browser (the local runner), which can take minutes. */
   async isLocal(linkId: string): Promise<boolean> {
@@ -65,9 +79,96 @@ export class SyncService {
    * background and the answer is QUEUED; the result arrives as events like any other run.
    */
   async runOrQueue(linkId: string, trigger: Trigger, opts: { mfaCode?: string | null } = {}): Promise<Omit<RunReport, 'status'> & { status: RunReport['status'] | 'QUEUED' }> {
-    if (!(await this.isLocal(linkId))) return this.run(linkId, trigger, opts);
-    this.run(linkId, trigger, opts).catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`));
-    return { linkId, status: 'QUEUED', decision: 'reading in your own browser through PointWise Sync', signal: null, observations: 0, changes: 0, rejected: 0 };
+    const queued = (decision: string) => ({ linkId, status: 'QUEUED' as const, decision, signal: null, observations: 0, changes: 0, rejected: 0 });
+    if (await this.isLocal(linkId)) {
+      this.run(linkId, trigger, opts).catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`));
+      return queued('reading in your own browser through PointWise Sync');
+    }
+    const link = await this.prisma.providerLink.findUnique({ where: { id: linkId }, select: { tier: true } });
+    // a browser run may wait for the member's verification code: answer within foregroundWaitMs, carry on regardless
+    if (link?.tier !== 'AGENT') return this.queue && !opts.mfaCode ? ((await (await this.queue(linkId, trigger)).wait(this.cfg.foregroundWaitMs)) ?? queued('still running')) : this.run(linkId, trigger, opts);
+    const since = new Date();
+    let done = false;
+    const p = this.queue && !opts.mfaCode ? (await this.queue(linkId, trigger)).wait(this.cfg.foregroundWaitMs) : this.run(linkId, trigger, opts);
+    p.catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`)).finally(() => (done = true));
+    // answer as soon as the run finishes, asks the member for a code (the app then shows the prompt), or time is up
+    const asking = (async () => {
+      const until = Date.now() + this.cfg.foregroundWaitMs;
+      while (!done && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, Math.min(300, this.pollMs * 3)));
+        if (await this.prisma.humanApproval.count({ where: { linkId, live: true, status: 'OPEN', liveUntil: { gt: since } } })) return 'ASKING' as const;
+      }
+      return null;
+    })();
+    const r = await Promise.race([p, asking]);
+    if (r === 'ASKING') return queued('waiting for the verification code the program sent you');
+    return r ?? queued('still running; it may ask you for a verification code');
+  }
+
+  /**
+   * The live MFA wait. The program asked for a code and the headless browser is still open: open a live approval,
+   * tell the tenant at once (its app asks the member), and wait for the code. One code; the vault holds it only until
+   * it is read. Null when none came in time — the run then stops on MFA as before and the approval stays open.
+   */
+  private async liveCode(link: { id: string; tenantId: string; memberId: string; provider: string; tier: SyncTier }, prompt: string): Promise<string | null> {
+    const now = new Date();
+    const liveUntil = new Date(now.getTime() + this.cfg.liveMfaSeconds * 1000);
+    const open = await this.prisma.humanApproval.findFirst({ where: { linkId: link.id, status: 'OPEN', kind: 'MFA' } });
+    const a = open
+      ? await this.prisma.humanApproval.update({ where: { id: open.id }, data: { live: true, liveUntil, codeRef: null, prompt: prompt.slice(0, 300) } })
+      : await this.prisma.humanApproval.create({ data: { tenantId: link.tenantId, linkId: link.id, kind: 'MFA', prompt: prompt.slice(0, 300), expiresAt: new Date(now.getTime() + APPROVAL_TTL_DAYS * 86_400_000), live: true, liveUntil } });
+    await this.audit.log({ tenantId: link.tenantId, actor: 'connector', action: 'MFA', provider: link.provider, linkId: link.id, outcome: 'LIVE_WAIT', detail: { approvalId: a.id, seconds: this.cfg.liveMfaSeconds } });
+    await this.prisma.$transaction((tx) => this.outbox.enqueue(tx, { tenantId: link.tenantId, memberId: link.memberId, subject: null, linkId: link.id, tier: link.tier as Tier, reliability: null, type: 'ApprovalRequested', dedupeKey: `ApprovalRequested:${a.id}:live:${liveUntil.getTime()}`, observations: [], detail: { approvalId: a.id, kind: 'MFA', prompt: a.prompt, provider: link.provider, live: true, liveUntil: liveUntil.toISOString() }, now }));
+    await this.outbox.deliver(new Date()).catch(() => undefined);
+    while (Date.now() < liveUntil.getTime()) {
+      await new Promise((r) => setTimeout(r, this.pollMs));
+      const cur = await this.prisma.humanApproval.findUnique({ where: { id: a.id }, select: { status: true, codeRef: true } });
+      if (!cur || cur.status !== 'OPEN') break;
+      if (!cur.codeRef) continue;
+      const ref = { ref: cur.codeRef };
+      const code = await this.vault.get(link.tenantId, ref).catch(() => null);
+      await this.vault.delete(link.tenantId, ref).catch(() => undefined);
+      await this.prisma.humanApproval.update({ where: { id: a.id }, data: { codeRef: null, live: false, status: 'COMPLETED', resolvedAt: new Date() } });
+      await this.audit.log({ tenantId: link.tenantId, actor: 'member', action: 'MFA', provider: link.provider, linkId: link.id, outcome: 'CODE_RECEIVED' });
+      return code;
+    }
+    await this.prisma.humanApproval.updateMany({ where: { id: a.id }, data: { live: false } });
+    await this.audit.log({ tenantId: link.tenantId, actor: 'governor', action: 'MFA', provider: link.provider, linkId: link.id, outcome: 'LIVE_TIMEOUT' });
+    return null;
+  }
+
+  /**
+   * The member's code for a live MFA wait (from the tenant's app or the hosted page). Kept in the vault only until the
+   * waiting run reads it. One code per wait; nothing once the wait is over.
+   */
+  async submitLiveCode(approvalId: string, tenantId: string | null, code: string): Promise<'ACCEPTED' | 'NOT_FOUND' | 'NOT_LIVE' | 'BAD_CODE'> {
+    const clean = code.replace(/\s/g, '');
+    if (!/^[A-Za-z0-9]{4,12}$/.test(clean)) return 'BAD_CODE';
+    const a = await this.prisma.humanApproval.findFirst({ where: { id: approvalId, ...(tenantId ? { tenantId } : {}) }, include: { link: { select: { provider: true } } } });
+    if (!a) return 'NOT_FOUND';
+    if (a.status !== 'OPEN' || !a.live || !a.liveUntil || a.liveUntil < new Date() || a.codeRef) return 'NOT_LIVE';
+    const ref = await this.vault.put(a.tenantId, 'mfacode', clean);
+    const set = await this.prisma.humanApproval.updateMany({ where: { id: a.id, codeRef: null, live: true, status: 'OPEN' }, data: { codeRef: ref.ref } });
+    if (set.count !== 1) {
+      await this.vault.delete(a.tenantId, ref).catch(() => undefined);
+      return 'NOT_LIVE';
+    }
+    await this.audit.log({ tenantId: a.tenantId, actor: tenantId ? 'tenant' : 'member', action: 'MFA', provider: a.link.provider, linkId: a.linkId, outcome: 'CODE_SUBMITTED' });
+    return 'ACCEPTED';
+  }
+
+  /** After a clean run: the link's summary, hashed. A SyncResult event only when the hash changed. */
+  private async recordResult(link: { id: string; tenantId: string; memberId: string; provider: string; tier: SyncTier }, ref: LinkRef, now: Date): Promise<boolean> {
+    const s = this.domain.summarize ? await this.domain.summarize(ref) : null;
+    if (!s) return false;
+    const { accountId, ...summary } = s;
+    const rawSnapshotHash = snapshotHash(summary);
+    const prev = await this.prisma.linkSyncState.findUnique({ where: { linkId: link.id }, select: { lastSnapshotHash: true } });
+    const result: SyncResult = { linkId: link.id, accountId, providerCode: link.provider, syncMethod: SYNC_METHOD[link.tier as Tier], ...summary, rawSnapshotHash, observedAt: now.toISOString() };
+    const changed = prev?.lastSnapshotHash !== rawSnapshotHash;
+    await this.prisma.linkSyncState.update({ where: { linkId: link.id }, data: { lastCheckedAt: now, ...(changed ? { lastSnapshotHash: rawSnapshotHash, lastResult: result as object } : {}) } });
+    if (changed) await this.prisma.$transaction((tx) => this.outbox.enqueue(tx, { tenantId: link.tenantId, memberId: link.memberId, subject: null, linkId: link.id, tier: link.tier as Tier, reliability: null, type: 'SyncResult', dedupeKey: `SyncResult:${link.id}:${rawSnapshotHash}`, observations: [], detail: result as unknown as Record<string, unknown>, now }));
+    return changed;
   }
 
   async run(linkId: string, trigger: Trigger, opts: { now?: Date; mfaCode?: string | null } = {}): Promise<RunReport> {
@@ -150,6 +251,16 @@ export class SyncService {
       permissions: link.permissions,
       mfaCode: opts.mfaCode ?? null,
       engine,
+      // only when a person started the run: nobody is there to type a code into a 3 a.m. scheduled run
+      askCode:
+        tier === 'AGENT' && !local && (trigger === 'MANUAL' || trigger === 'RESUME')
+          ? async (prompt) => {
+              liveAsked = true;
+              await this.counters.bumpHealth(link.provider, link.tier, now, 'mfas');
+              await this.counters.bumpLink(linkId, now, 'mfas');
+              return this.liveCode(link, prompt);
+            }
+          : undefined,
       onLogin: async (ok) => {
         await this.audit.log({ tenantId: link.tenantId, actor: 'connector', action: 'LOGIN_ATTEMPT', provider: link.provider, linkId, outcome: ok ? 'OK' : 'FAILED' });
         await this.counters.bumpHealth(link.provider, link.tier, now, 'logins');
@@ -162,6 +273,8 @@ export class SyncService {
     };
 
     let outcome: RunOutcome = { ok: true };
+    // the live wait already counted this MFA prompt
+    let liveAsked = false;
     let result = report('OK', decision.reason);
     try {
       let step = decision.auth;
@@ -186,7 +299,11 @@ export class SyncService {
       // approved actions only after a clean read, inside the same governed run; a push-back throws like any other
       const acted = this.domain.afterRead && connector!.act ? await this.domain.afterRead(ref, connector!, ctx, now) : { actions: 0 };
       await this.counters.bumpHealth(link.provider, link.tier, now, 'successes');
-      result = report(v.rejected.length ? 'PARTIAL' : 'OK', decision.reason, { observations: obs.length, changes: applied.changes, rejected: v.rejected.length });
+      const changed = await this.recordResult(link, ref, now).catch((e) => {
+        this.log.warn(`link ${linkId}: summary failed: ${(e as Error).message}`);
+        return undefined;
+      });
+      result = report(v.rejected.length ? 'PARTIAL' : 'OK', decision.reason, { observations: obs.length, changes: applied.changes, rejected: v.rejected.length, ...(changed === undefined ? {} : { changed }) });
       await this.prisma.syncRun.update({ where: { id: run.id }, data: { status: result.status, records: raw.length, observations: obs.length, finishedAt: new Date(), error: v.rejected.length ? v.rejected.map((r) => r.reason).slice(0, 5).join('; ').slice(0, 500) : null } });
       await this.audit.log({ tenantId: link.tenantId, actor: 'connector', action: 'SYNC_ATTEMPT', provider: link.provider, linkId, outcome: result.status, durationMs: Date.now() - started, detail: { trigger, records: raw.length, observations: obs.length, changes: applied.changes, actions: acted.actions } });
     } catch (e) {
@@ -194,9 +311,10 @@ export class SyncService {
       outcome = { ok: false, signal };
       if (!(e instanceof SyncSignalError)) this.log.warn(`link ${linkId}: ${(e as Error).message}`);
       const field = ({ CAPTCHA: 'captchas', MFA_REQUIRED: 'mfas', THROTTLED: 'throttles' } as const)[signal as 'CAPTCHA' | 'MFA_REQUIRED' | 'THROTTLED'];
-      if (field) await this.counters.bumpHealth(link.provider, link.tier, now, field);
+      const counted = signal === 'MFA_REQUIRED' && liveAsked;
+      if (field && !counted) await this.counters.bumpHealth(link.provider, link.tier, now, field);
       if (signal === 'CAPTCHA') await this.counters.bumpLink(linkId, now, 'captchas');
-      if (signal === 'MFA_REQUIRED') await this.counters.bumpLink(linkId, now, 'mfas');
+      if (signal === 'MFA_REQUIRED' && !counted) await this.counters.bumpLink(linkId, now, 'mfas');
       const action = signal === 'CAPTCHA' ? 'CAPTCHA' : signal === 'MFA_REQUIRED' ? 'MFA' : signal === 'THROTTLED' || signal === 'ACCESS_DENIED' || signal === 'RESTRICTED' ? 'THROTTLE' : 'SYNC_ATTEMPT';
       await this.audit.log({ tenantId: link.tenantId, actor: 'connector', action, provider: link.provider, linkId, outcome: signal, durationMs: Date.now() - started, detail: { trigger, message: e instanceof SyncSignalError ? e.message : 'internal error' } });
       const status = SIGNAL_STATUS[signal] ?? 'FAILED';

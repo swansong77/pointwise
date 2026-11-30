@@ -86,3 +86,25 @@ describe('LoyaltySync event mapping', () => {
     expect(mapLoyaltySyncEvent(ev({ type: 'Unknown', observations: [] })).kind).toBe('IGNORED');
   });
 });
+
+describe('syncResultObservations', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { syncResultObservations: obs, mapLoyaltySyncEvent: map } = require('../../../src/domain/loyaltysync-events') as typeof import('../../../src/domain/loyaltysync-events');
+  const ev = (detail: Record<string, unknown>, type = 'SyncResult') =>
+    ({ id: 'e1', type, occurredAt: '2026-12-01T00:00:00.000Z', household: { id: 'h', externalRef: 'h' }, member: { id: 'm', externalRef: 'm', displayName: 'A' }, subject: null, link: { id: 'l', tier: 'AGENT' }, reliability: 70, observations: [], detail }) as never;
+
+  it('turns the summary into balance and status observations the ingest already understands', () => {
+    const o = obs(ev({ providerCode: 'HH_HONORS', balances: { primary: 485000, pending: 1200, unit: 'POINTS' }, eliteStatus: { tier: 'Diamond', expiresAt: '2027-12-31' }, benefits: [] }));
+    expect(o.map((x: { field: string }) => x.field)).toEqual(['balance', 'pendingBalance', 'statusLevel', 'status']);
+    const m = map({ ...(ev({}) as object), observations: o } as never);
+    expect(m.kind).toBe('OBSERVATIONS');
+    expect(m.observations.find((x) => x.field === 'balance')?.value).toBe(485000);
+    expect(m.observations.find((x) => x.field === 'status')?.value).toMatchObject({ level: 'Diamond' });
+  });
+
+  it('leaves out cash balances, empty summaries and other event types', () => {
+    expect(obs(ev({ balances: { primary: 1234, pending: 0, unit: 'CENTS' }, eliteStatus: null }))).toEqual([]);
+    expect(obs(ev({ balances: null, eliteStatus: null }))).toEqual([]);
+    expect(obs(ev({ balances: { primary: 5, unit: 'POINTS' } }, 'PointsUpdated'))).toEqual([]);
+  });
+});

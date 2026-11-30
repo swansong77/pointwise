@@ -33,6 +33,9 @@ beforeAll(async () => {
   // the address the member's own computer would use for the same site
   process.env.LS_MOCK_PROVIDER_PUBLIC_URL = `http://localhost:${port}`;
   process.env.LS_AGENT_DRIVER = 'playwright';
+  // the live MFA wait, shortened: the browser waits 8 s for a code; "sync now" would wait up to 20 s, but answers as soon as a code is asked for
+  process.env.LS_LIVE_MFA_SECONDS = '8';
+  process.env.LS_FOREGROUND_WAIT_MS = '20000';
   // modules read the configuration when they load: load them after the environment is set
   const { AppModule } = await import('../../src/app.module');
   const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
@@ -41,6 +44,7 @@ beforeAll(async () => {
   prisma = app.get((await import('../../src/platform/prisma.service')).PrismaService);
   sync = app.get((await import('../../src/platform/sync/sync.service')).SyncService);
   app.get((await import('../../src/platform/runner/runner.service')).RunnerService).pollMs = 50;
+  sync.pollMs = 50;
   const tables = ['RunnerJob', 'Runner', 'RunnerPairCode', 'OutboxEvent', 'SyncRun', 'LinkCounter', 'ProviderHealthDaily', 'HumanApproval', 'LinkSyncState', 'Certificate', 'BalanceSnapshot', 'StatusSnapshot', 'LoyaltyAccount', 'CashbackAccount', 'ProviderLink', 'Member', 'Household', 'ProviderPolicy', 'VaultSecret', 'AuditLog', 'ApiKey', 'Tenant'];
   await prisma.$executeRawUnsafe(`TRUNCATE ${tables.map((t) => `"${t}"`).join(', ')} CASCADE`);
   // taught recipes survive restarts by design: start this file from the starters again
@@ -115,6 +119,84 @@ describe('recipes and the local runner', () => {
     await http().post(path(l.connectUrl)).type('form').send({ consent: 'yes', username: 'captcha', password: 'x' }).expect(201);
     expect(await sync.run(l.id, 'MANUAL')).toMatchObject({ status: 'NEEDS_APPROVAL', signal: 'CAPTCHA' });
     expect(await prisma.humanApproval.count({ where: { linkId: l.id, kind: 'CAPTCHA', status: 'OPEN' } })).toBe(1);
+  }, 60_000);
+
+  it('SyncResult: one summary per run, hashed; an unchanged run emits nothing, a change emits a new hash', async () => {
+    const results = () => prisma.outboxEvent.findMany({ where: { type: 'SyncResult', payload: { path: ['link', 'id'], equals: headless.link } }, orderBy: { createdAt: 'asc' } });
+    // the two runs in the HEADLESS test read the same pages: one SyncResult
+    const first = await results();
+    expect(first).toHaveLength(1);
+    const r = (await http().get(`/v1/links/${headless.link}/result`).set(auth(key)).expect(200)).body;
+    expect(r).toMatchObject({ linkId: headless.link, providerCode: 'MOCK_AIRLINE_WEB', syncMethod: 'SCRAPE', balances: { primary: 48200, unit: 'POINTS' }, eliteStatus: { tier: 'Silver' }, rawSnapshotHash: expect.stringMatching(/^[a-f0-9]{64}$/), lastCheckedAt: expect.any(String) });
+    expect(r.benefits.map((b: { kind: string }) => b.kind).sort()).toEqual(['COMPANION', 'TRAVEL_CREDIT']);
+    expect(first[0].payload).toMatchObject({ detail: { rawSnapshotHash: r.rawSnapshotHash } });
+    // the program shows a new balance: a new hash, a second event
+    (site.state.web as { balance: number }).balance = 50100;
+    expect((await sync.run(headless.link, 'SCHEDULED', { now: hours(52) })).changed).toBe(true);
+    const after = await results();
+    expect(after).toHaveLength(2);
+    expect((after[1].payload as { detail: { rawSnapshotHash: string; balances: { primary: number } } }).detail).toMatchObject({ balances: { primary: 50100 } });
+    expect((after[1].payload as { detail: { rawSnapshotHash: string } }).detail.rawSnapshotHash).not.toBe(r.rawSnapshotHash);
+    (site.state.web as { balance: number }).balance = 48200;
+  }, 120_000);
+
+  it('the live MFA wait: the browser stays open, the code comes through the tenant, the same run finishes', async () => {
+    const member = await newMember('LiveMfa');
+    const l = await newLink(member);
+    await http().post(path(l.connectUrl)).type('form').send({ consent: 'yes', username: 'mfa', password: 'mfa-pass' }).expect(201);
+    const logins = site.state.stats.logins;
+    const t0 = Date.now();
+    // "sync now": the program asks for a code, so the answer comes back before the run ends
+    // it answers once the browser asks for the code (or after the foreground wait), not when the run ends
+    expect((await http().post(`/v1/links/${l.id}/sync`).set(auth(key)).expect(200)).body).toMatchObject({ status: 'QUEUED' });
+    expect(Date.now() - t0).toBeLessThan(5000);
+    let ap: { id: string; live: boolean; liveUntil: string } | undefined;
+    for (let i = 0; i < 100 && !ap; i++) {
+      ap = (await http().get('/v1/approvals?status=OPEN').set(auth(key)).expect(200)).body.find((a: { memberId: string; kind: string; live: boolean }) => a.memberId === member && a.kind === 'MFA' && a.live);
+      if (!ap) await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(ap).toBeDefined();
+    // the tenant heard about it at once, as a live request
+    const ev = await prisma.outboxEvent.findFirstOrThrow({ where: { type: 'ApprovalRequested', payload: { path: ['detail', 'approvalId'], equals: ap!.id } } });
+    expect(ev.payload).toMatchObject({ detail: { live: true, kind: 'MFA', liveUntil: expect.any(String) } });
+    await http().post(`/v1/approvals/${ap!.id}/code`).set(auth(key)).send({ code: 'x!' }).expect(400);
+    await http().post(`/v1/approvals/${ap!.id}/code`).set(auth(key)).send({ code: '123456' }).expect(202);
+    await http().post(`/v1/approvals/${ap!.id}/code`).set(auth(key)).send({ code: '123456' }).expect(409);
+    for (let i = 0; i < 150 && !(await prisma.providerLink.findUniqueOrThrow({ where: { id: l.id } })).lastSuccessAt; i++) await new Promise((r) => setTimeout(r, 100));
+    expect((await prisma.loyaltyAccount.findFirstOrThrow({ where: { memberId: member, provider: 'MOCK_AIRLINE_WEB' } })).balance).toBe(48200);
+    // one sign-in, in one browser session
+    expect(site.state.stats.logins).toBe(logins + 1);
+    expect(await prisma.humanApproval.findUniqueOrThrow({ where: { id: ap!.id } })).toMatchObject({ status: 'COMPLETED', live: false, codeRef: null });
+    expect(await prisma.auditLog.count({ where: { linkId: l.id, action: 'MFA', outcome: { in: ['LIVE_WAIT', 'CODE_SUBMITTED', 'CODE_RECEIVED'] } } })).toBe(3);
+    // the code is nowhere: not in the audit, the vault, the events or the approvals
+    for (const rows of [await prisma.auditLog.findMany({ where: { linkId: l.id } }), await prisma.outboxEvent.findMany(), await prisma.humanApproval.findMany({ where: { linkId: l.id } })]) expect(JSON.stringify(rows)).not.toContain('123456');
+    expect(await prisma.vaultSecret.count({ where: { id: { startsWith: 'mfacode-' } } })).toBe(0);
+  }, 60_000);
+
+  it('the live MFA wait ends after its time: the run stops on MFA and the approval stays for later', async () => {
+    const member = await newMember('LiveTimeout');
+    const l = await newLink(member);
+    await http().post(path(l.connectUrl)).type('form').send({ consent: 'yes', username: 'mfa', password: 'mfa-pass' }).expect(201);
+    const run = await sync.run(l.id, 'MANUAL');
+    expect(run).toMatchObject({ status: 'NEEDS_APPROVAL', signal: 'MFA_REQUIRED' });
+    const ap = await prisma.humanApproval.findFirstOrThrow({ where: { linkId: l.id, kind: 'MFA' } });
+    expect(ap).toMatchObject({ status: 'OPEN', live: false });
+    await http().post(`/v1/approvals/${ap.id}/code`).set(auth(key)).send({ code: '123456' }).expect(409);
+    expect(await prisma.auditLog.count({ where: { linkId: l.id, action: 'MFA', outcome: 'LIVE_TIMEOUT' } })).toBe(1);
+    // counted once as an MFA prompt for the safety limits
+    expect((await prisma.linkCounter.findMany({ where: { linkId: l.id } })).reduce((n: number, c: { mfas: number }) => n + c.mfas, 0)).toBe(2);
+    // a scheduled run never waits: nobody is there to type a code
+    await prisma.humanApproval.updateMany({ where: { linkId: l.id }, data: { status: 'CANCELLED' } });
+    await prisma.providerLink.update({ where: { id: l.id }, data: { status: 'ACTIVE' } });
+    await prisma.linkSyncState.update({ where: { linkId: l.id }, data: { backoffUntil: null } });
+    // these MFA prompts raised the provider's risk class (HIGH risk providers sync only when a member asks): the
+    // safety system working; start its health afresh to see the scheduled run itself
+    await prisma.providerHealthDaily.deleteMany({ where: { provider: 'MOCK_AIRLINE_WEB' } });
+    const t0 = Date.now();
+    expect(await sync.run(l.id, 'SCHEDULED', { now: hours(30) })).toMatchObject({ signal: 'MFA_REQUIRED' });
+    expect(Date.now() - t0).toBeLessThan(7000);
+    expect(await prisma.auditLog.count({ where: { linkId: l.id, action: 'MFA', outcome: 'LIVE_WAIT' } })).toBe(1);
+    await prisma.providerHealthDaily.deleteMany({ where: { provider: 'MOCK_AIRLINE_WEB' } });
   }, 60_000);
 
   it('LOCAL: pairing gives a runner key that can only do runner work', async () => {

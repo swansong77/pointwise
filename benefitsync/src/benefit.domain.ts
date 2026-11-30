@@ -16,6 +16,7 @@ import { join } from 'path';
 import { mockIssuerRecipe, onPublicAddress } from './connectors/agent/mock-issuer.recipe';
 import { BENEFIT_RECORDS } from './connectors/records';
 import { RecipeHook } from './platform/sync/domain';
+import { SyncSummary } from './platform/events/contract';
 
 const cfg = config();
 
@@ -64,6 +65,27 @@ export class BenefitDomain implements SyncDomain, OnModuleInit {
 
   apply(ctx: SinkContext, obs: Observation[]) {
     return this.warehouse.apply(ctx, obs);
+  }
+
+  /**
+   * The SyncResult summary for an issuer link: its cards' current benefit periods (credits) and its offers. There is
+   * no points balance or elite status here; accountId is the first card read through this link.
+   */
+  async summarize(link: LinkRef): Promise<(SyncSummary & { accountId: string | null }) | null> {
+    if (link.tier === 'EMAIL') return null;
+    const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+    const now = new Date();
+    const cards = await this.prisma.cardAccount.findMany({
+      where: { linkId: link.id },
+      orderBy: { externalKey: 'asc' },
+      include: { benefits: { where: { periodEnd: { gte: now } }, include: { definition: { select: { name: true } } } }, offers: true },
+    });
+    if (!cards.length) return null;
+    const benefits = cards.flatMap((c) => [
+      ...c.benefits.map((b) => ({ kind: 'STATEMENT_CREDIT', name: `${c.product}: ${b.definition.name}`, expiresAt: day(b.periodEnd), valueCents: b.valueCents, usedCents: b.usedCents, totalCents: b.valueCents, state: b.status })),
+      ...c.offers.map((o) => ({ kind: 'OFFER', name: `${o.merchant}: ${o.title}`, expiresAt: day(o.expiresAt), valueCents: o.rewardCents ?? null, state: o.state })),
+    ]);
+    return { accountId: cards[0].id, balances: null, eliteStatus: null, benefits };
   }
 
   afterRead(link: LinkRef, connector: IConnector, ctx: ConnectorContext, now: Date) {
