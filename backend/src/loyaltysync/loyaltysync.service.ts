@@ -1,6 +1,7 @@
+import { openPrompts, recordLivePrompt, relayCode } from '../common/sync-prompts';
 import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
-import { LsEvent, mapLoyaltySyncEvent } from '../domain/loyaltysync-events';
+import { LsEvent, mapLoyaltySyncEvent, syncResultObservations } from '../domain/loyaltysync-events';
 import { isFor, verifySyncSignature } from '../domain/sync-events';
 import { LoyaltyIngestService } from '../loyalty/loyalty-ingest.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -34,7 +35,7 @@ export class LoyaltySyncService {
       }
       if (waiting.length) links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     }
-    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt })) };
+    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt })) };
   }
 
   /** Starts a connection for one of the member's loyalty accounts (or a mailbox). Returns LoyaltySync's consent page. */
@@ -73,7 +74,18 @@ export class LoyaltySyncService {
 
   async syncNow(userId: string, id: string) {
     const l = await this.own(userId, id);
-    return this.client.sync(l.remoteLinkId);
+    const r = await this.client.sync(l.remoteLinkId);
+    // a clean run says whether anything changed; "checked, no changes" is worth showing too
+    if ((r.status === 'OK' || r.status === 'PARTIAL') && r.changed !== undefined) await this.prisma.loyaltySyncLink.update({ where: { id }, data: { lastCheckedAt: new Date(), ...(r.changed ? { lastResultAt: new Date() } : {}) } });
+    return r;
+  }
+
+  prompts(userId: string) {
+    return openPrompts(this.prisma, userId, 'loyaltysync');
+  }
+
+  sendCode(userId: string, promptId: string, code: unknown) {
+    return relayCode(this.prisma, 'loyaltysync', userId, promptId, code, (approvalId, c) => this.client.submitCode(approvalId, c));
   }
 
   async resume(userId: string, id: string) {
@@ -121,7 +133,20 @@ export class LoyaltySyncService {
     const anyLink = link ?? (await this.prisma.loyaltySyncLink.findFirst({ where: { remoteMemberId: e.member.id } }));
     if (!anyLink) return { userId: null, outcome: 'UNKNOWN_MEMBER' };
     const userId = anyLink.userId;
+    if (e.type === 'SyncResult' && link) {
+      const d = e.detail as { rawSnapshotHash?: string };
+      await this.prisma.loyaltySyncLink.update({ where: { id: link.id }, data: { lastSnapshotHash: String(d.rawSnapshotHash ?? '').slice(0, 64) || null, lastResultAt: now, lastCheckedAt: now, lastEventAt: now } });
+      // the whole current state: applied like any observations, so a new connection is current at once
+      const obs = link.loyaltyAccountId ? syncResultObservations(e) : [];
+      if (!obs.length) return { userId, outcome: 'RESULT' };
+      e = { ...e, observations: obs };
+    }
     const m = mapLoyaltySyncEvent(e);
+    if (e.type === 'ApprovalRequested' && link && (await recordLivePrompt(this.prisma, 'loyaltysync', userId, link, e.detail as Record<string, unknown>))) {
+      await this.prisma.loyaltySyncLink.update({ where: { id: link.id }, data: { lastEventAt: now } });
+      await this.notifications.notify(userId, 'LOYALTY_STALE', `${link.provider}: enter your verification code`, 'The sign-in is waiting for the code the program just sent you. Enter it in PointWise within five minutes.', '/settings/integrations', `ls:${e.id}`, { profileId: link.profileId });
+      return { userId, outcome: 'LIVE_PROMPT' };
+    }
     if (m.kind === 'NOTICE' && link) {
       await this.prisma.loyaltySyncLink.update({ where: { id: link.id }, data: { status: m.notice!.status ?? link.status, notice: m.notice!.text, actionUrl: m.notice!.actionUrl, lastEventAt: now } });
       await this.notifications.notify(userId, 'LOYALTY_STALE', `${link.provider}: ${e.type === 'SyncDisabled' ? 'automatic sync is off' : 'action needed'}`, m.notice!.text, '/settings/integrations', `ls:${e.id}`, { profileId: link.profileId });

@@ -139,7 +139,7 @@ export class RecipeConnector extends BaseConnector {
     if (!ctx.vaultRefs.credential) throw new SyncSignalError('SESSION_EXPIRED', 'no credential');
     const credentials = JSON.parse(await ctx.vault.get(ctx.tenantId, { ref: ctx.vaultRefs.credential })) as { username: string; password: string };
     if (ctx.mfaCode) await ctx.audit('MFA', 'CODE_SUBMITTED');
-    await ensureSignedIn(s, this.recipe, { credentials, mfaCode: ctx.mfaCode ?? null, onLogin: ctx.onLogin, now: ctx.now });
+    await ensureSignedIn(s, this.recipe, { credentials, mfaCode: ctx.mfaCode ?? null, askCode: ctx.askCode ?? null, onLogin: ctx.onLogin, now: ctx.now });
     await this.saveSession(ctx, s);
     return { step, sessionExpiresAt: null };
   }

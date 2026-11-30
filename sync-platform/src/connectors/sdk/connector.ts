@@ -50,6 +50,8 @@ export interface ConnectorContext {
   mfaCode?: string | null;
   /** recipe connectors: the engine for this run (the provider's policy, else the recipe's default) */
   engine?: Engine;
+  /** headless browser runs: ask the member for a verification code while the session waits (the live MFA wait) */
+  askCode?: (message: string) => Promise<string | null>;
   /** counts a sign-in attempt against the thresholds and the audit log */
   onLogin(ok: boolean): Promise<void>;
   audit(action: string, outcome: string, detail?: Record<string, unknown>): Promise<void>;

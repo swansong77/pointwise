@@ -29,7 +29,7 @@ Each program has an engine. The recipe sets the default, and you can change it w
 | Where | PointWise Sync (`sync-runner/`) on your Mac, in a real Chrome window with its own saved profile | Chromium inside the LoyaltySync or BenefitSync container |
 | Default for | Airlines, hotels and banks (heavy bot detection) | Cash-back portals, and the demo sites |
 | Your password | Never stored. You sign in in the window. | Stored encrypted in the service's vault |
-| Sign-in, MFA, CAPTCHA | The window comes forward, a notification and a banner tell you what to do, and you do it there. The run continues by itself. | The run stops and asks you through an approval: an MFA code you type, or "sign in once yourself, then resume" |
+| Sign-in, MFA, CAPTCHA | The window comes forward, a notification and a banner tell you what to do, and you do it there. The run continues by itself. | MFA during a run you started: the browser waits up to 5 minutes while you type the code in PointWise. Otherwise, and for any CAPTCHA, the run stops and asks you through an approval. |
 | Runs while | Your Mac is on and PointWise Sync is running (`bash sync.sh agent install` starts it at login) | Always |
 
 Either way, the service's **governor** decides whether a run may happen at all: consent, the provider being turned on, caps, backoff and risk ([loyaltysync-sync-safety.md](loyaltysync-sync-safety.md)).

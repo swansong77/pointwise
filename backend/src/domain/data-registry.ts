@@ -126,6 +126,8 @@ export const DATA_RULES: Record<string, ModelRule> = {
   /** remote ids and status only; the connection itself lives in LoyaltySync and is re-made after a move */
   LoyaltySyncLink: { cls: 'USER', scope: U, importable: false },
   SyncReceipt: { cls: 'EPHEMERAL' },
+  /** a five-minute verification-code prompt; never holds the code */
+  SyncPrompt: { cls: 'EPHEMERAL' },
   /** remote ids and status only; re-made through BenefitSync after a move */
   BenefitSyncLink: { cls: 'USER', scope: U, importable: false },
   BenefitSyncCard: { cls: 'USER', scope: U, importable: false },

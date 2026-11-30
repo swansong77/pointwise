@@ -65,3 +65,16 @@ Browser-agent recipes ([sync-recipes-and-runner.md](sync-recipes-and-runner.md))
 - **Both engines.** The browser is honest: a normal user agent, with no stealth or fingerprint tricks. It goes only to the recipe's hosts.
 
 A provider is **off until the owner turns it on** with `bash sync.sh enable`, after reading its terms note and typing yes. The decision is recorded as `acceptedBy` and `acceptedAt` on the policy, together with a `POLICY` audit entry. Providers whose terms explicitly forbid automation (Chase) show a stronger warning.
+
+## The live MFA wait (headless engine)
+
+During a run you started ("Sync now" or resume), a verification-code step no longer has to end the run.
+
+- **The browser waits.** It stays open for up to five minutes (`LIVE_MFA_SECONDS`) while PointWise asks you for the code.
+- **One code.** It goes straight to the service, is held in the vault only until the run reads it, and is never logged or kept by PointWise.
+- **A wrong code** is not retried.
+- **No code in time:** the run stops on MFA, as before, and the approval stays open for later.
+- **Scheduled and hinted runs never wait,** because nobody is there to type a code.
+- **The prompt counts** as one MFA event for the caps and health scores, whether or not it is answered.
+
+See [sync-engine-blueprint.md](sync-engine-blueprint.md).

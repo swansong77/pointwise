@@ -373,3 +373,79 @@ describe('RecipeConnector', () => {
     expect(RunnerResultSchema.parse({})).toEqual({ records: [], signal: null, message: null, signedIn: false, confirmed: false, missing: [] });
   });
 });
+
+describe('the live MFA wait (headless, the browser stays open)', () => {
+  const now = new Date();
+
+  it('asks for the code once, enters it in the same session, and carries on', async () => {
+    const site = new FakeSite();
+    site.mode = 'mfa';
+    const asked: string[] = [];
+    const s = site.session();
+    expect(await ensureSignedIn(s, recipe(), { credentials: { username: 'me', password: 'pw' }, askCode: async (m) => (asked.push(m), '123456'), now })).toBe('LOGIN');
+    expect(asked).toEqual([expect.stringMatching(/Test Program sent you a verification code/)]);
+    expect(site.logins).toBe(1);
+    expect(site.typed['#code']).toBe('123456');
+    expect((await readPages(s, recipe(), { now })).records[0].data.balance).toBe(485000);
+  });
+
+  it('stops on MFA when no code comes, a wrong code is not retried, and a recipe without an MFA form never asks', async () => {
+    const r = recipe();
+    const a = new FakeSite();
+    a.mode = 'mfa';
+    await sig(ensureSignedIn(a.session(), r, { credentials: { username: 'me', password: 'pw' }, askCode: async () => null, now }), 'MFA_REQUIRED');
+    const b = new FakeSite();
+    b.mode = 'mfa';
+    let n = 0;
+    await sig(ensureSignedIn(b.session(), r, { credentials: { username: 'me', password: 'pw' }, askCode: async () => (n++, '000000'), now }), 'MFA_REQUIRED');
+    expect(n).toBe(1);
+    const c = new FakeSite();
+    c.mode = 'mfa';
+    let asked = false;
+    await sig(ensureSignedIn(c.session(), { ...r, login: { ...r.login, mfa: undefined } }, { credentials: { username: 'me', password: 'pw' }, askCode: async () => ((asked = true), '123456'), now }), 'MFA_REQUIRED');
+    expect(asked).toBe(false);
+  });
+
+  it('the connector passes the live wait to the headless sign-in', async () => {
+    const site = new FakeSite();
+    site.mode = 'mfa';
+    const model = { validate: (raw: RawRecord[]) => ({ ok: raw, rejected: [] }), normalize: () => [] };
+    const c = new RecipeConnector(recipe(), model, ['HOTEL'], { headless: async () => site.session(), runner: null });
+    const ctx = testContext(undefined, { askCode: async () => '123456' });
+    await c.connect(ctx, { username: 'me', password: 'pw' });
+    await c.authenticate(ctx, 'LOGIN');
+    expect(ctx.rec.logins).toEqual([true]);
+  });
+});
+
+describe('SyncResult, its snapshot hash, and queue priorities', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { canonical, snapshotHash, SYNC_METHOD } = require('../../src/events/contract') as typeof import('../../src/events/contract');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { PRIORITY } = require('../../src/sync/scheduler.service') as typeof import('../../src/sync/scheduler.service');
+  const base = {
+    balances: { primary: 485000, pending: null, unit: 'POINTS' as const },
+    eliteStatus: { tier: 'Diamond', progress: { nights: 40 }, expiresAt: '2027-12-31' },
+    benefits: [
+      { kind: 'FREE_NIGHT', name: 'Free Night', expiresAt: '2027-03-15', valueCents: null },
+      { kind: 'COMPANION', name: 'Companion', expiresAt: null, valueCents: null },
+    ],
+  };
+
+  it('hashes the content, not the key order or the order the page listed benefits in', () => {
+    const shuffled = { benefits: [...base.benefits].reverse().map((b) => ({ valueCents: b.valueCents, name: b.name, expiresAt: b.expiresAt, kind: b.kind })), eliteStatus: { expiresAt: '2027-12-31', progress: { nights: 40 }, tier: 'Diamond' }, balances: { unit: 'POINTS' as const, pending: null, primary: 485000 } };
+    expect(snapshotHash(shuffled)).toBe(snapshotHash(base));
+    expect(snapshotHash(base)).toMatch(/^[a-f0-9]{64}$/);
+    expect(snapshotHash({ ...base, balances: { ...base.balances, primary: 485001 } })).not.toBe(snapshotHash(base));
+    expect(snapshotHash({ ...base, benefits: base.benefits.slice(1) })).not.toBe(snapshotHash(base));
+    expect(canonical({ b: 1, a: [new Date('2027-01-01T00:00:00Z'), undefined] })).toBe('{"a":["2027-01-01T00:00:00.000Z",null],"b":1}');
+  });
+
+  it('names the pipeline after the tier, and a person waiting goes first in the queue', () => {
+    expect(SYNC_METHOD).toEqual({ AGENT: 'SCRAPE', API: 'OAUTH', EMAIL: 'EMAIL' });
+    expect(PRIORITY.MANUAL).toBe(1);
+    expect(PRIORITY.RESUME).toBe(1);
+    expect(PRIORITY.HINT).toBeLessThan(PRIORITY.SCHEDULED);
+    expect(PRIORITY.SCHEDULED).toBe(10);
+  });
+});

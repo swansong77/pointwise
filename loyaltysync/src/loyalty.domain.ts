@@ -12,6 +12,7 @@ import { mockSiteRecipe, onPublicAddress } from './connectors/agent/mock-site.re
 import { LOYALTY_RECORDS } from './connectors/standard';
 import { providerInfo } from './core/providers';
 import { RecipeHook } from './platform/sync/domain';
+import { SyncSummary } from './platform/events/contract';
 
 const cfg = config();
 
@@ -32,6 +33,31 @@ export class LoyaltyDomain implements SyncDomain {
     private readonly warehouse: WarehouseService,
     private readonly expiry: ExpiryService,
   ) {}
+
+  /**
+   * The SyncResult summary: the account's balance, status and certificates as the warehouse now has them (cash-back
+   * portals: the cash balance in cents). A mailbox covers many programs, so it has no single summary.
+   */
+  async summarize(link: LinkRef): Promise<(SyncSummary & { accountId: string | null }) | null> {
+    if (link.tier === 'EMAIL') return null;
+    const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+    const acct = await this.prisma.loyaltyAccount.findUnique({
+      where: { memberId_provider: { memberId: link.memberId, provider: link.provider } },
+      include: { certificates: { orderBy: { name: 'asc' } }, statuses: { orderBy: { observedAt: 'desc' }, take: 1 } },
+    });
+    if (acct) {
+      const st = acct.statuses[0];
+      return {
+        accountId: acct.id,
+        balances: { primary: acct.balance, pending: acct.pendingBalance ?? null, unit: 'POINTS' },
+        eliteStatus: acct.statusLevel ? { tier: acct.statusLevel, progress: st && st.progress !== null ? { progress: st.progress, ...(st.required !== null ? { required: st.required } : {}) } : {}, expiresAt: day(st?.validThrough) } : null,
+        benefits: acct.certificates.map((c) => ({ kind: c.category, name: c.quantity > 1 ? `${c.name} ×${c.quantity}` : c.name, expiresAt: day(c.expiresAt), valueCents: c.valueCents ?? null })),
+      };
+    }
+    const cash = await this.prisma.cashbackAccount.findUnique({ where: { memberId_provider: { memberId: link.memberId, provider: link.provider } } });
+    if (!cash) return null;
+    return { accountId: cash.id, balances: { primary: cash.balanceCents, pending: cash.pendingCents, unit: 'CENTS' }, eliteStatus: null, benefits: [] };
+  }
 
   /** The member's account(s) for this provider (all of them for a mailbox). */
   async activityFor(link: LinkRef, now: Date): Promise<ActivityInput> {

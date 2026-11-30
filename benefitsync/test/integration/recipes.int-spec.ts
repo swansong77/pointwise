@@ -75,5 +75,15 @@ describe('BenefitSync recipes', () => {
     expect(await prisma.merchantOffer.findUniqueOrThrow({ where: { id: coffee.id } })).toMatchObject({ state: 'ADDED' });
     expect(await prisma.offerEnrollmentRequest.findFirstOrThrow({ where: { offerId: coffee.id } })).toMatchObject({ status: 'DONE', result: 'added and confirmed' });
     expect(await prisma.auditLog.count({ where: { linkId: link, action: 'ACTION', outcome: 'CONFIRMED' } })).toBe(1);
+
+    // the run's SyncResult: no points balance here, the card's credits and offers as benefits
+    const res = (await http().get(`/v1/links/${link}/result`).set(auth(key)).expect(200)).body;
+    expect(res).toMatchObject({ providerCode: 'MOCK_ISSUER_WEB', syncMethod: 'SCRAPE', balances: null, eliteStatus: null, rawSnapshotHash: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const kinds = new Set(res.benefits.map((b: { kind: string }) => b.kind));
+    expect([...kinds].sort()).toEqual(['OFFER', 'STATEMENT_CREDIT']);
+    expect(res.benefits.find((b: { name: string }) => /Mock Coffee/.test(b.name))).toMatchObject({ kind: 'OFFER', state: 'ADDED' });
+    // the add changed the snapshot: two results for this link, each with its own hash
+    const evs = await prisma.outboxEvent.findMany({ where: { type: 'SyncResult', payload: { path: ['link', 'id'], equals: link } } });
+    expect(evs).toHaveLength(2);
   }, 120_000);
 });

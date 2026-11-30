@@ -1,6 +1,33 @@
 # Phase 24 — Docker Validation
 
-Status: **PASSED** (latest run 2026-11-30 — §J, two load-dependent Playwright failures pass on rerun, see there; 2026-11-29 — §H, backend coverage gate open, see there; §G navigation; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+Status: **PASSED** (latest run 2026-11-30 — §K; earlier the same day §J, two load-dependent Playwright failures pass on rerun, see there; 2026-11-29 — §H, backend coverage gate open, see there; §G navigation; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+
+## K. Live 2FA wait, SyncResult and queue priorities (2026-11-30)
+
+See `docs/sync-engine-blueprint.md`. Migrations:
+- both services: `20270106000000_live_mfa` (`HumanApproval.live`, `liveUntil` and `codeRef`; `LinkSyncState.lastSnapshotHash`, `lastResult` and `lastCheckedAt`);
+- PointWise: `20270106000000_sync_prompts` (`SyncPrompt`; the hash and check times on both link tables).
+
+| Step | Result |
+|---|---|
+| Build / `up -d` | ✅ |
+| sync-platform unit (host) | ✅ 86/86 (+5: live code in the same session, no retry of a wrong code, no MFA form means no question, canonical hash, priorities) |
+| Drift check (LoyaltySync, BenefitSync, sync-runner) | ✅ |
+| LoyaltySync (container, real Chromium) | ✅ unit 31/31, integration 24/24 (+3: SyncResult once per change; the live wait with the code from the tenant in the same run, one sign-in, the code nowhere afterwards; the timeout leaving the approval open, and a scheduled run never waiting) |
+| BenefitSync (container, real Chromium) | ✅ unit 27/27, integration 10/10 (the SyncResult holds credits and offers) |
+| sync-runner (host) | ✅ 8/8 |
+| Backend unit (container) | ✅ 1550 passed (+5). ⚠️ The `src/domain/` branch gate still fails (86.84% of 90%), as before. |
+| Backend integration (host): LoyaltySync and BenefitSync suites | ✅ 13/13: a live prompt shown, the code passed through once, never kept, rate-limited to 5 a minute; a SyncResult brings the account up to date |
+| Playwright | ✅ **214 passed**, 0 failed, after fixing LS-04 (below). In the validation run, LS-04 failed twice and PW-DT-04 and PW-NOT-01 once in run 1; those two pass on rerun (38/38 across two repeats each). |
+| Cypress | ✅ 70/70, three runs |
+| Live check on the running stack | ✅ "Sync now" on the mock `mfa` member answered in 2.7 s ("waiting for the verification code"). The prompt was in PointWise with 300 s left; the code went through and the balance (48,200) arrived 35 s after "Sync now". |
+
+Found and fixed during the runs:
+- **A new connection could stay at 0 (bug).** When LoyaltySync already held the member's values, a run changed nothing and sent no `PointsUpdated`. PointWise now applies a `SyncResult`'s balance and status to the linked account.
+- **The "Sent" confirmation never showed (bug, found by LS-04).** Refreshing `['integrations', service]` also refreshed the prompt list (a prefix match), which dropped the card before its confirmation rendered.
+- **"Sync now" waited the full 15 s** even while the code prompt was already up. It now answers as soon as a code is asked for.
+- **A stale prompt row kept its old owner** when the same approval id came again. Prompts now take the new user and link.
+- **Expected consequences, with tests updated:** one more event per changed run (`SyncResult`); events delivered early during a live wait; and the safety system raising the mock provider's risk after repeated MFA prompts. That last one is the governor working: health is reset between those tests.
 
 ## J. Recipes, the two engines and PointWise Sync (2026-11-30)
 

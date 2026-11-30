@@ -5,7 +5,7 @@
  * without it they run in-process.
  */
 import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
-import { Queue, Worker } from 'bullmq';
+import { Queue, QueueEvents, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { randomInt } from 'crypto';
 import { PlatformConfig as Config, CONFIG } from '../config';
@@ -20,6 +20,9 @@ const LEASE_MS = 2 * 3_600_000;
 const BATCH = 200;
 const rng = () => randomInt(0, 1_000_000) / 1_000_000;
 
+/** BullMQ priority (lower runs first): a person waiting, then a targeted refresh, then the routine schedule. */
+export const PRIORITY: Record<Trigger, number> = { MANUAL: 1, RESUME: 1, HINT: 5, SCHEDULED: 10 };
+
 @Injectable()
 export class SchedulerService implements OnModuleDestroy {
   private readonly log = new Logger('Scheduler');
@@ -28,6 +31,7 @@ export class SchedulerService implements OnModuleDestroy {
   private lastScanDay = '';
   private queue: Queue | null = null;
   private worker: Worker | null = null;
+  private events: QueueEvents | null = null;
   private readonly timeouts = new Set<NodeJS.Timeout>();
 
   constructor(
@@ -51,10 +55,26 @@ export class SchedulerService implements OnModuleDestroy {
     this.timer = setInterval(loop, this.cfg.tickMs);
   }
 
+  /**
+   * With Redis, runs a person started (the API's "sync now", resume) go into the same queue at priority 1, so the
+   * worker's concurrency limits hold for them too, and the caller waits a little for the result.
+   * Without Redis they run in-process, as before.
+   */
+  attachQueue(): void {
+    if (!this.cfg.redisUrl || this.events) return;
+    this.queue ??= new Queue('sync', { connection: new IORedis(this.cfg.redisUrl, { maxRetriesPerRequest: null }), prefix: this.cfg.service });
+    this.events = new QueueEvents('sync', { connection: new IORedis(this.cfg.redisUrl, { maxRetriesPerRequest: null }), prefix: this.cfg.service });
+    this.sync.useQueue(async (linkId, trigger) => {
+      const job = await this.queue!.add('sync', { linkId, trigger }, { priority: PRIORITY[trigger], attempts: 1, jobId: `sync-${linkId}-${trigger}-${Date.now()}`, removeOnComplete: 1000, removeOnFail: 1000 });
+      return { wait: (ms: number) => job.waitUntilFinished(this.events!, ms).then((r) => r as never).catch(() => null) };
+    });
+  }
+
   async onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
     for (const t of this.timeouts) clearTimeout(t);
     await this.worker?.close();
+    await this.events?.close();
     await this.queue?.close();
   }
 
@@ -73,7 +93,7 @@ export class SchedulerService implements OnModuleDestroy {
       await this.prisma.linkSyncState.update({ where: { linkId: p.linkId }, data: { nextRunAt: new Date(p.startAt.getTime() + LEASE_MS) } });
       this.lastStart[p.provider] = p.startAt;
       const delay = Math.max(0, p.startAt.getTime() - now.getTime());
-      if (this.queue) await this.queue.add('sync', { linkId: p.linkId, trigger }, { delay, attempts: 1, jobId: `sync-${p.linkId}-${p.startAt.getTime()}`, removeOnComplete: 1000, removeOnFail: 1000 });
+      if (this.queue) await this.queue.add('sync', { linkId: p.linkId, trigger }, { delay, priority: PRIORITY[trigger], attempts: 1, jobId: `sync-${p.linkId}-${p.startAt.getTime()}`, removeOnComplete: 1000, removeOnFail: 1000 });
       else {
         const t = setTimeout(() => {
           this.timeouts.delete(t);

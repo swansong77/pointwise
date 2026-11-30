@@ -275,6 +275,10 @@ model LinkSyncState {
   /// fields a targeted refresh should read (null = all)
   hintFields      String[]
   activityScore   Int            @default(0)
+  /// the last run's SyncResult and its hash: a run that changes nothing emits nothing
+  lastSnapshotHash String?       @db.VarChar(64)
+  lastResult      Json?
+  lastCheckedAt   DateTime?
   updatedAt       DateTime       @updatedAt
   link            ProviderLink   @relation(fields: [linkId], references: [id], onDelete: Cascade)
 
@@ -306,6 +310,11 @@ model HumanApproval {
   createdAt DateTime       @default(now())
   expiresAt DateTime
   resolvedAt DateTime?
+  /// a live MFA wait: the headless browser is still open, waiting for the member's code until liveUntil
+  live      Boolean        @default(false)
+  liveUntil DateTime?
+  /// the code the member submitted, in the vault for the few seconds until the run reads and deletes it
+  codeRef   String?        @db.VarChar(80)
   link      ProviderLink   @relation(fields: [linkId], references: [id], onDelete: Cascade)
 
   @@index([tenantId, status])

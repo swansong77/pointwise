@@ -126,10 +126,12 @@ export class BrowserAgentConnector extends BaseConnector {
     try {
       this.check(p);
     } catch (e) {
-      if (e instanceof SyncSignalError && e.signal === 'MFA_REQUIRED' && ctx.mfaCode && this.script.mfaAction && this.script.mfaField) {
-        // the member typed this code into the approval: submitting it is the member's own action, not a bypass
-        this.assertHost(this.script.mfaAction);
-        p = await d.submitForm(this.script.mfaAction, { [this.script.mfaField]: ctx.mfaCode });
+      const mfa = e instanceof SyncSignalError && e.signal === 'MFA_REQUIRED' && this.script.mfaAction && this.script.mfaField;
+      // the member typed this code (into an approval, or into PointWise while this session waits): their own action
+      const code = mfa ? (ctx.mfaCode ?? (ctx.askCode ? await ctx.askCode(`The program sent you a verification code. Enter it to finish signing in.`) : null)) : null;
+      if (mfa && code) {
+        this.assertHost(this.script.mfaAction!);
+        p = await d.submitForm(this.script.mfaAction!, { [this.script.mfaField!]: code });
         await ctx.audit('MFA', 'CODE_SUBMITTED');
         this.check(p);
       } else throw e;

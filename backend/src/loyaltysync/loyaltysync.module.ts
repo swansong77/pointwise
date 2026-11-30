@@ -1,13 +1,17 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
-import { SkipThrottle } from '@nestjs/throttler';
-import { IsIn, IsOptional, IsString, IsUUID, Length } from 'class-validator';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
+import { IsIn, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { LoyaltyIngestModule } from '../loyalty/loyalty-ingest.service';
 import { NotificationsModule } from '../notifications/notifications.service';
 import { LoyaltySyncClient } from './loyaltysync.client';
 import { LoyaltySyncService } from './loyaltysync.service';
+
+class CodeDto {
+  @IsString() @Matches(/^[A-Za-z0-9 ]{4,14}$/) code!: string;
+}
 
 class ConnectDto {
   @IsString() @Length(2, 40) provider!: string;
@@ -35,6 +39,13 @@ export class LoyaltySyncController {
   }
   @Post('links/:id/resume') @HttpCode(200) resume(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.resume(u.sub, id);
+  }
+  @Get('prompts') prompts(@CurrentUser() u: AuthUser) {
+    return this.svc.prompts(u.sub);
+  }
+  /** the member's verification code for a sign-in that is waiting right now; passed through, never stored */
+  @Post('prompts/:id/code') @HttpCode(202) @Throttle({ default: { limit: 5, ttl: 60_000 } }) code(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() body: CodeDto) {
+    return this.svc.sendCode(u.sub, id, body.code);
   }
   @Delete('links/:id') disconnect(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.disconnect(u.sub, id);

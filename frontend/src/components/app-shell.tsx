@@ -1,5 +1,6 @@
 'use client';
 
+import { LivePromptBanner } from '@/components/live-prompts';
 import { Logo } from '@/components/logo';
 import clsx from 'clsx';
 import Link from 'next/link';
@@ -159,6 +160,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <SectionTabs isAdmin={isAdmin} />
             </Suspense>
           )}
+          <LivePromptBanner />
           {children}
         </main>
       </div>

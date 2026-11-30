@@ -131,12 +131,13 @@ describe('LoyaltySync service', () => {
     expect(acct.certificates).toHaveLength(1);
     expect(JSON.stringify(hh.body)).not.toContain('MH00012345678');
     const types = (await prisma.outboxEvent.findMany({ where: { tenantId: A.id } })).map((e) => e.type).sort();
-    expect(types).toEqual(['CertificateAdded', 'PointsUpdated', 'StatusChanged']);
+    expect(types).toEqual(['CertificateAdded', 'PointsUpdated', 'StatusChanged', 'SyncResult']);
 
     // right away again: the governor refuses (minimum gap); later with nothing changed: no new events
     expect((await request(app.getHttpServer()).post(`/v1/links/${apiLink}/sync`).set(auth(A.key)).expect(200)).body.decision).toMatch(/minimum 1 h/);
     expect((await sync.run(apiLink, 'MANUAL', { now: hours(2) })).status).toBe('OK');
-    expect(await prisma.outboxEvent.count({ where: { tenantId: A.id } })).toBe(3);
+    // the same three, plus one SyncResult; the second run changed nothing, so nothing new
+    expect(await prisma.outboxEvent.count({ where: { tenantId: A.id } })).toBe(4);
     expect(await prisma.balanceSnapshot.count()).toBe(1);
   });
 
@@ -226,9 +227,11 @@ describe('LoyaltySync service', () => {
   });
 
   it('signed webhook delivery, at least once, verifiable by the tenant', async () => {
+    // a live MFA wait delivers at once (the tenant must ask the member now); the rest goes out here
+    const early = received.length;
     const n = await app.get(OutboxService).deliver(new Date());
     expect(n).toBeGreaterThan(0);
-    expect(received.length).toBe(n);
+    expect(received.length - early).toBe(n);
     for (const r of received) {
       expect(verifySignature(A.secret, r.body, r.sig)).toBe(true);
       expect(JSON.parse(r.body)).toMatchObject({ id: r.id, schema: 'sync-platform/event@1', service: 'loyaltysync' });
@@ -238,7 +241,7 @@ describe('LoyaltySync service', () => {
     expect(pts.observations.find((o: { field: string }) => o.field === 'balance').value).toBe(125000);
     expect(await app.get(OutboxService).deliver(new Date())).toBe(0);
     const pulled = await request(app.getHttpServer()).get('/v1/events').set(auth(A.key)).expect(200);
-    expect(pulled.body.length).toBeGreaterThanOrEqual(n);
+    expect(pulled.body.length).toBeGreaterThanOrEqual(received.length);
     expect((await request(app.getHttpServer()).get('/v1/events').set(auth(B.key)).expect(200)).body).toEqual([]);
   });
 

@@ -5,6 +5,7 @@ import { Badge, Button, EmptyState, ErrorText, Field, Panel, Select, Spinner } f
 import { AccountView } from '@/lib/loyalty';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import { shortDate } from '@/lib/format';
+import { LivePrompts } from '@/components/live-prompts';
 
 /**
  * Settings → Integrations: connections made through the separate sync services (LoyaltySync for loyalty programs,
@@ -16,7 +17,7 @@ export interface SyncServiceStatus {
   enabled: boolean;
   /** enabled: the provider is turned on (its terms accepted); engine LOCAL = read in the member's own browser by PointWise Sync */
   connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string } | null }>;
-  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null }>;
+  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null }>;
 }
 export type LoyaltySyncStatus = SyncServiceStatus;
 
@@ -54,7 +55,7 @@ export function BenefitSyncPanel() {
 export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
   const spec = SERVICES[service];
   const base = `/integrations/${service}`;
-  const KEY = [['integrations', service], ['loyalty'], ['offer-automation']] as const;
+  const KEY = [['integrations', service], ['integrations', service, 'prompts'], ['loyalty'], ['offer-automation']] as const;
   const q = useAuthedQuery<SyncServiceStatus>(['integrations', service], base);
   const accounts = useAuthedQuery<AccountView[]>(['loyalty', 'accounts'], '/loyalty/accounts');
   const [form, setForm] = useState({ connector: '', accountId: '' });
@@ -63,7 +64,7 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
     const [provider, tier] = (form.connector || '').split(':');
     return { path: `${base}/links`, method: 'POST', body: { provider, tier, ...(spec.needsAccount ? { loyaltyAccountId: tier === 'EMAIL' ? undefined : form.accountId || undefined } : {}) } };
   }, KEY);
-  const sync = useApiMutation<string, { status: string; decision: string }>((id) => ({ path: `${base}/links/${id}/sync`, method: 'POST' }), KEY);
+  const sync = useApiMutation<string, { status: string; decision: string; changed?: boolean }>((id) => ({ path: `${base}/links/${id}/sync`, method: 'POST' }), KEY);
   const resume = useApiMutation<string>((id) => ({ path: `${base}/links/${id}/resume`, method: 'POST' }), KEY);
   const remove = useApiMutation<string>((id) => ({ path: `${base}/links/${id}`, method: 'DELETE' }), KEY);
   const cards = useApiMutation<void, { pushed: number }>(() => ({ path: `${base}/cards/sync`, method: 'POST' }), KEY);
@@ -85,6 +86,7 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
 
   return (
     <div className="space-y-6">
+      <LivePrompts service={service} />
       <Panel title={service === 'loyaltysync' ? 'Connected loyalty accounts (LoyaltySync)' : 'Connected card issuers (BenefitSync)'} data-testid={`${service}-links`}>
         {!s.links.length ? (
           <EmptyState title="No connections yet">Connect an account below. You give consent on {spec.name}&apos;s own page; PointWise never sees a password.</EmptyState>
@@ -99,7 +101,8 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                     <div className="font-medium">{a ? `${a.programName} · ${a.member}` : (s.connectors.find((c) => c.provider === l.provider)?.name ?? l.provider)}</div>
                     <div className="text-slate-600">
                       {TIER_LABEL[l.tier] ?? l.tier}
-                      {l.lastEventAt ? ` · last update ${shortDate(l.lastEventAt)}` : ''}
+                      {l.lastResultAt ? ` · changed ${shortDate(l.lastResultAt)}` : l.lastEventAt ? ` · last update ${shortDate(l.lastEventAt)}` : ''}
+                      {l.lastCheckedAt && (!l.lastResultAt || new Date(l.lastCheckedAt) > new Date(l.lastResultAt)) ? ` · checked ${shortDate(l.lastCheckedAt)}, no changes` : ''}
                       {l.permissions?.includes('ADD_OFFERS') ? ' · adds offers you approve' : ''}
                     </div>
                     {l.notice ? <div className="mt-1 text-amber-800">{l.notice}</div> : null}
@@ -132,9 +135,13 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
         {sync.data ? (
           <p className="mt-3 text-sm text-slate-700" role="status" data-testid={`${service}-sync-result`}>
             {sync.data.status === 'OK' || sync.data.status === 'PARTIAL'
-              ? 'Updated.'
+              ? sync.data.changed === false
+                ? 'Checked: nothing changed.'
+                : 'Updated.'
               : sync.data.status === 'QUEUED'
-                ? 'Started in PointWise Sync on your computer. If its window asks, sign in there; the balance updates when it finishes.'
+                ? /own browser/.test(sync.data.decision)
+                  ? 'Started in PointWise Sync on your computer. If its window asks, sign in there; the balance updates when it finishes.'
+                  : 'Still running. If the program sends you a verification code, enter it above when PointWise asks.'
                 : `Not now: ${sync.data.decision}.`}
           </p>
         ) : null}
