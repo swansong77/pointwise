@@ -82,6 +82,55 @@ x-backend-env: &backend-env
   GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
   MICROSOFT_OAUTH_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
   MICROSOFT_OAUTH_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+  # the sync services (install.sh / deploy.sh generate these keys; empty = that service is off for PointWise)
+  LOYALTYSYNC_URL: ${LOYALTYSYNC_URL-http://loyaltysync:4100}
+  LOYALTYSYNC_API_KEY: ${LOYALTYSYNC_API_KEY:-}
+  LOYALTYSYNC_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-}
+  BENEFITSYNC_URL: ${BENEFITSYNC_URL-http://benefitsync:4200}
+  BENEFITSYNC_API_KEY: ${BENEFITSYNC_API_KEY:-}
+  BENEFITSYNC_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-}
+
+# LoyaltySync and BenefitSync: separate services with their own databases on the same Postgres. Members open their consent and
+# approval pages at <PW_PUBLIC_URL>/loyaltysync/… and /benefitsync/… (Caddy passes only those pages through; the APIs stay inside).
+x-loyaltysync-env: &loyaltysync-env
+  NODE_ENV: production
+  LS_PORT: "4100"
+  LS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/loyaltysync?schema=public
+  LS_REDIS_URL: redis://redis:6379/2
+  LS_MASTER_KEY: ${LS_MASTER_KEY:?set LS_MASTER_KEY in .env (run bash deploy/deploy.sh to generate it)}
+  LS_ADMIN_KEY: ${LS_ADMIN_KEY:-}
+  LS_VAULT: ${LS_VAULT:-local}
+  LS_HCV_ADDR: ${LS_HCV_ADDR:-}
+  LS_HCV_TOKEN: ${LS_HCV_TOKEN:-}
+  LS_PUBLIC_URL: ${PW_PUBLIC_URL:?set PW_PUBLIC_URL in .env}/loyaltysync
+  LS_BOOTSTRAP_TENANT_KEY: ${LOYALTYSYNC_API_KEY:-}
+  LS_BOOTSTRAP_WEBHOOK_SECRET: ${LOYALTYSYNC_WEBHOOK_SECRET:-}
+  LS_BOOTSTRAP_WEBHOOK_URL: http://backend:4000/api/v1/integrations/loyaltysync/webhook
+  LS_WEBHOOK_HTTP_HOSTS: backend
+  LS_GOOGLE_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+  LS_GOOGLE_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+  LS_MICROSOFT_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
+  LS_MICROSOFT_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+
+x-benefitsync-env: &benefitsync-env
+  NODE_ENV: production
+  BS_PORT: "4200"
+  BS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/benefitsync?schema=public
+  BS_REDIS_URL: redis://redis:6379/3
+  BS_MASTER_KEY: ${BS_MASTER_KEY:?set BS_MASTER_KEY in .env (run bash deploy/deploy.sh to generate it)}
+  BS_ADMIN_KEY: ${BS_ADMIN_KEY:-}
+  BS_VAULT: ${BS_VAULT:-local}
+  BS_HCV_ADDR: ${BS_HCV_ADDR:-}
+  BS_HCV_TOKEN: ${BS_HCV_TOKEN:-}
+  BS_PUBLIC_URL: ${PW_PUBLIC_URL:?set PW_PUBLIC_URL in .env}/benefitsync
+  BS_BOOTSTRAP_TENANT_KEY: ${BENEFITSYNC_API_KEY:-}
+  BS_BOOTSTRAP_WEBHOOK_SECRET: ${BENEFITSYNC_WEBHOOK_SECRET:-}
+  BS_BOOTSTRAP_WEBHOOK_URL: http://backend:4000/api/v1/integrations/benefitsync/webhook
+  BS_WEBHOOK_HTTP_HOSTS: backend
+  BS_GOOGLE_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+  BS_GOOGLE_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+  BS_MICROSOFT_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
+  BS_MICROSOFT_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
 
 services:
   postgres:
@@ -173,6 +222,50 @@ services:
       disable: true
     depends_on:
       backend: { condition: service_healthy }
+
+  loyaltysync:
+    build: { context: ./loyaltysync }
+    image: ${PW_LOYALTYSYNC_IMAGE:-pointwise/loyaltysync:prod}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      <<: *loyaltysync-env
+      ROLE: api
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  loyaltysync-worker:
+    image: ${PW_LOYALTYSYNC_IMAGE:-pointwise/loyaltysync:prod}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      <<: *loyaltysync-env
+      ROLE: worker
+    depends_on:
+      loyaltysync: { condition: service_healthy }
+
+  benefitsync:
+    build: { context: ./benefitsync }
+    image: ${PW_BENEFITSYNC_IMAGE:-pointwise/benefitsync:prod}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      <<: *benefitsync-env
+      ROLE: api
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  benefitsync-worker:
+    image: ${PW_BENEFITSYNC_IMAGE:-pointwise/benefitsync:prod}
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      <<: *benefitsync-env
+      ROLE: worker
+    depends_on:
+      benefitsync: { condition: service_healthy }
 
   frontend:
     build:

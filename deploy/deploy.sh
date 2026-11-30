@@ -39,6 +39,8 @@ echo "──── deploy $(date -u '+%Y-%m-%d %H:%M:%S UTC') ────"
 
 check_docker
 [ -f "$PW_ENV_FILE" ] || die "No settings file at $PW_ENV_FILE. Run deploy/install.sh first."
+# servers installed before LoyaltySync and BenefitSync existed get their keys now (existing values are kept)
+ensure_sync_keys
 pw_compose config -q || die "The settings are not valid."
 
 LOCK="$PW_ROOT/.deploy.lock"
@@ -116,6 +118,8 @@ for svc in postgres redis; do wait_healthy "$svc" 120 || rollback; done
 wait_healthy backend 300 || rollback
 wait_healthy frontend 180 || rollback
 wait_healthy caddy 60 || rollback
+wait_healthy loyaltysync 180 || warn "LoyaltySync is not healthy (PointWise keeps working). See: docker compose -f docker-compose.prod.yml logs loyaltysync"
+wait_healthy benefitsync 180 || warn "BenefitSync is not healthy (PointWise keeps working). See: docker compose -f docker-compose.prod.yml logs benefitsync"
 
 URL="$(env_get PW_PUBLIC_URL)"
 if command -v curl >/dev/null 2>&1 && [ -n "$URL" ]; then

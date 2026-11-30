@@ -33,9 +33,28 @@ The folders you will meet: `backend/` (NestJS API and background jobs), `fronten
 ## 2. Path A: start everything in Docker
 
 ```bash
-docker compose up -d --build
-docker compose ps          # wait until backend and frontend say (healthy); the first build takes several minutes
+bash start.sh
 ```
+
+That one command:
+1. Checks Docker and the ports.
+2. Writes `.env` from `.env.example` if you have none (`--fresh-secrets` uses random secrets instead of the development defaults).
+3. Builds everything and starts it: the web app, the API and its workers, LoyaltySync, BenefitSync and their fictional demo providers. The first build takes 5–15 minutes.
+4. Waits until each service is healthy.
+5. Checks, by signing in as the demo member, that PointWise reaches both sync services.
+6. Prints every address and the sample accounts.
+
+Other useful forms:
+
+| Command | What it does |
+|---|---|
+| `bash start.sh --no-build` | Starts quickly with the images you already have |
+| `bash start.sh --status` | Only checks what is running |
+| `bash start.sh --stop` | Stops everything; data is kept |
+| `bash start.sh --reset` | Deletes all local data (it asks first) |
+| `bash start.sh --no-demo-providers` | Leaves the mock providers out |
+
+The plain Docker way still works: `docker compose up -d --build`, then `docker compose ps`.
 
 Open http://localhost:3000.
 
@@ -158,21 +177,18 @@ Or run the backend tests entirely inside Docker, without installing Node: `docke
 
 Test files sit next to what they test: `backend/test/unit`, `backend/test/integration`, `frontend/src/**/*.test.tsx`, `playwright/tests`, `cypress/cypress/e2e`.
 
-## LoyaltySync (optional)
+## LoyaltySync
 
-[LoyaltySync](../loyaltysync-architecture.md) is a separate service that keeps loyalty balances up to date and sends them to PointWise as signed events. PointWise itself never signs in to a loyalty program. LoyaltySync is off unless you turn it on.
+[LoyaltySync](../loyaltysync-architecture.md) is a separate service that keeps loyalty balances up to date and sends them to PointWise as signed events. PointWise itself never signs in to a loyalty program. **It is on by default.**
 
-1. Put the shared values in `.env`. The key must look like `lsk_<prefix>_<secret>`:
+1. `bash start.sh` (or `docker compose up -d`) starts:
+   - `loyaltysync` on port 4100;
+   - `loyaltysync-worker`;
+   - the fictional `loyaltysync-mock` program on 4199.
 
-   ```
-   LOYALTYSYNC_URL=http://loyaltysync:4100
-   LOYALTYSYNC_API_KEY=lsk_pointwise01_<at least 16 random characters>
-   LOYALTYSYNC_WEBHOOK_SECRET=<at least 32 random characters>
-   LS_MASTER_KEY=<at least 32 random characters>
-   ```
-
-2. Start it: `docker compose --profile loyaltysync up -d`. This adds `loyaltysync` on port 4100 and `loyaltysync-worker`. At first start it creates its own `loyaltysync` database and registers PointWise as a tenant from the values above.
-3. To try it without any real program, add the fictional provider. Set `LS_MOCK_PROVIDER_URL=http://loyaltysync-mock:4199` and `LS_MOCK_PROVIDER_PUBLIC_URL=http://localhost:4199`, then add `--profile loyaltysync-demo`.
+   At first start it creates its own `loyaltysync` database and registers PointWise as a tenant. The key and secret come from `.env`, or from the development defaults in `docker-compose.yml`.
+2. To turn it off for PointWise, set `LOYALTYSYNC_URL=` (empty) in `.env`. To leave out the mock program, set `LS_MOCK_PROVIDER_URL=` (or use `bash start.sh --no-demo-providers`).
+3. To use your own secrets, see the LoyaltySync block in `.env.example`, or run `bash start.sh --fresh-secrets`. Keys look like `lsk_<prefix>_<secret>`.
 4. Open **Settings → Integrations**, choose **Mock Airline (demo) — Account pages**, and pick an account. On LoyaltySync's page, sign in with `demo` / `demo-pass`. Two other test users exist: `mfa` / `mfa-pass` asks for code `123456`, and `captcha` shows a CAPTCHA, which LoyaltySync stops on.
 5. Mailbox sync needs free OAuth clients: `LS_GOOGLE_CLIENT_ID`/`_SECRET` or `LS_MICROSOFT_CLIENT_ID`/`_SECRET`, with the redirect URI `<LS_PUBLIC_URL>/oauth/callback`.
 6. Operator API: send `Authorization: Bearer $LS_ADMIN_KEY` to `/v1/admin/providers/health` (also served as an `.html` page), `/v1/admin/audit` and `PUT /v1/admin/providers/:provider/:tier` (terms review, frequency, caps).
@@ -184,12 +200,12 @@ Test files sit next to what they test: `backend/test/unit`, `backend/test/integr
    npm run core:check
    ```
 
-## BenefitSync (optional)
+## BenefitSync
 
-[BenefitSync](../benefitsync-architecture.md) tracks card benefits and merchant offers and, when you allow it, adds the offers you approve. PointWise never signs in to an issuer.
+[BenefitSync](../benefitsync-architecture.md) tracks card benefits and merchant offers and, when you allow it, adds the offers you approve. PointWise never signs in to an issuer. **It is on by default.**
 
-1. In `.env`, set `BENEFITSYNC_URL=http://benefitsync:4200`, `BENEFITSYNC_API_KEY=lsk_<prefix>_<16+ random>`, `BENEFITSYNC_WEBHOOK_SECRET=<32+ random>` and `BS_MASTER_KEY=<32+ random>`.
-2. Start it: `docker compose --profile benefitsync up -d` (port 4200). For the fictional issuer, set `BS_MOCK_ISSUER_URL=http://benefitsync-mock:4299` and `BS_MOCK_ISSUER_PUBLIC_URL=http://localhost:4299`, then add `--profile benefitsync-demo`.
+1. It runs as `benefitsync` on port 4200 and `benefitsync-worker`, with the fictional `benefitsync-mock` issuer on 4299.
+2. To turn it off for PointWise, set `BENEFITSYNC_URL=` (empty). To leave out the mock issuer, set `BS_MOCK_ISSUER_URL=`.
 3. In **Settings → Integrations**, choose **Mock Bank (demo)**. On BenefitSync's page, tick "also add offers I approve" if you want that, and sign in with `demo` / `demo-pass`. Its offers appear in Offers → Automation. Approving one sends it to BenefitSync, which adds it on its next run.
 4. Both services share [sync-platform](../sync-platform.md). After editing it, run `cd sync-platform && npm run sync:all`. `npm run check:all` must pass.
 5. Tests, from `benefitsync/`, use a `benefitsync_test` database:
@@ -211,7 +227,9 @@ Test files sit next to what they test: `backend/test/unit`, `backend/test/integr
 | `Type '…' is not assignable` after pulling new code | `npx prisma generate` in `backend/` (the data model changed) |
 | the data model changed and the API refuses to start | `npx prisma migrate deploy` |
 | emails do not arrive | they go to MailHog at http://localhost:8025, never to real inboxes |
-| you want a clean slate | `docker compose down -v`, then start again from step 2 or 4 |
+| you want a clean slate | `bash start.sh --reset`, then `bash start.sh` |
+| `start.sh` says a port is taken (4100, 4200, 4199, 4299 too) | another program listens there; `lsof -nP -iTCP:<port> -sTCP:LISTEN` shows which |
+| Settings → Integrations says a sync service is not set up | `bash start.sh --status`; check `docker compose logs loyaltysync benefitsync` |
 
 ## Rules for this project
 

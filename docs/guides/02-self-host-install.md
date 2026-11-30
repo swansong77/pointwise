@@ -10,6 +10,7 @@ This guide takes you from an empty server to a working PointWise that you and yo
 - One administrator account (you). No sample accounts, no published passwords.
 - A real-card catalog loaded, an encrypted nightly backup, and automatic restarts after a reboot.
 - Only ports 80 and 443 open. The database, Redis and the API are not reachable from outside.
+- LoyaltySync and BenefitSync running and connected. Members connect loyalty programs and card issuers in Settings → Integrations, and sign in on the services' own pages at `<your address>/loyaltysync/…` and `/benefitsync/…`. PointWise never signs in anywhere itself. No real program or issuer connector is turned on until you review its terms ([sync safety](../loyaltysync-sync-safety.md)).
 
 ## Before you start
 
@@ -132,8 +133,8 @@ Leave out the options and the installer asks.
 ### What the installer does
 
 1. Checks Docker and OpenSSL.
-2. Writes `.env` (mode 600, never committed) with freshly generated random secrets: database password, session secrets, the key that encrypts stored logins, and the backup passphrase.
-3. Builds the images and starts seven containers: database, Redis, API, background worker, scheduler, notification service, web app, plus Caddy for HTTPS. The first build takes **5 to 15 minutes**. The API applies the database migrations and loads the real-card catalog by itself.
+2. Writes `.env` (mode 600, never committed) with freshly generated random secrets: database password, session secrets, the key that encrypts stored logins, the backup passphrase, and the LoyaltySync and BenefitSync keys (`LS_MASTER_KEY`, `BS_MASTER_KEY`, the admin keys, and PointWise's tenant keys and webhook secrets).
+3. Builds the images and starts the containers: database, Redis, API, background worker, scheduler, notification service, web app, LoyaltySync and BenefitSync (each with a worker), plus Caddy for HTTPS. Caddy passes only the sync services' consent and approval pages through; their APIs stay on the internal network. The first build takes **5 to 15 minutes**. The API applies the database migrations and loads the real-card catalog by itself.
 4. Waits until each is healthy.
 5. Creates your administrator account and prints a one-time password.
 
@@ -142,7 +143,11 @@ Leave out the options and the installer asks.
 At the end you see:
 
 - **Administrator e-mail and a generated password.** Shown once. Sign in, then change it (Settings).
-- **`.env` location.** It holds every secret. Copy it into your password manager or an encrypted drive. If you lose `TOKEN_ENC_KEY`, stored bank, mailbox and offer logins become unreadable; if you lose `BACKUP_PASSPHRASE`, backups cannot be opened.
+- **`.env` location.** It holds every secret. Copy it into your password manager or an encrypted drive.
+  - If you lose `TOKEN_ENC_KEY`, stored bank and mailbox logins become unreadable.
+  - If you lose `LS_MASTER_KEY` or `BS_MASTER_KEY`, members must reconnect their loyalty programs or card issuers.
+  - If you lose `BACKUP_PASSPHRASE`, backups cannot be opened.
+- **Upgrading a server installed earlier:** `bash deploy/deploy.sh` adds any missing LoyaltySync and BenefitSync keys and starts both services. Existing values are never changed.
 - **The backup passphrase.** Write it down separately from the server.
 
 To pick your own administrator password instead, set it in the environment, not on the command line:
@@ -158,7 +163,7 @@ PW_ADMIN_PASSWORD='a long phrase with a number 7' bash deploy/install.sh --domai
 Open your address in a browser (`https://pointwise.example.com`). You should see the sign-in page. On the server:
 
 ```bash
-docker compose -p pointwise-prod ps      # every service Up; backend, frontend, postgres, redis (healthy)
+docker compose -p pointwise-prod ps      # every service Up; backend, frontend, postgres, redis, loyaltysync, benefitsync (healthy)
 ```
 
 If something is wrong, jump to "When something goes wrong" below.

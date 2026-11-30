@@ -15,6 +15,9 @@ project-analysis/
 ├── tests/           test-cases/ catalog (134 cases, CSV) + generator
 ├── playwright/      E2E suite (+ axe accessibility) — Dockerfile
 ├── cypress/         E2E suite — Dockerfile
+├── loyaltysync/     LoyaltySync: separate loyalty sync service (on by default)
+├── benefitsync/     BenefitSync: separate card benefit and offer sync service (on by default)
+├── sync-platform/   shared code of the sync services (vault, safety rules, connectors, events, tenancy)
 ├── docker/          postgres init, pgAdmin servers
 ├── screenshots/     written by Playwright runs
 ├── raw/             reverse-engineering evidence (strings, symbols, models)
@@ -40,11 +43,12 @@ The stock `docker-compose.yml` is for development only (sample accounts with pub
 ## Quick start (Docker)
 
 ```bash
-cp .env.example .env        # change secrets for anything non-local
-docker compose up -d --build
+bash start.sh               # checks Docker, writes .env, builds, starts everything, waits until healthy, prints the addresses
 # Web http://localhost:3000 · API docs http://localhost:4000/api/docs
+# LoyaltySync http://localhost:4100 · BenefitSync http://localhost:4200 (on by default, with fictional demo providers)
 # MailHog http://localhost:8025 · pgAdmin http://localhost:5050
 # Demo user: demo@pointwise.local / Demo12345!  ·  Admin: admin@pointwise.local / Admin12345!
+bash start.sh --status      # --stop · --reset · --no-build · --no-demo-providers · --fresh-secrets
 docker compose --profile test run --rm backend-tests
 docker compose --profile e2e run --rm e2e
 docker compose --profile cypress run --rm cypress
