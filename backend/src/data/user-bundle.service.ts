@@ -149,7 +149,7 @@ export class UserBundleService {
     const add = (kind: string, count: number, note: string) => count && out.push({ kind, count, note });
     add('bank', await n(this.prisma.bankConnection.count({ where: { userId } })), 'Reconnect each bank link in Import.');
     add('mailbox', await n(this.prisma.mailbox.count({ where: { userId } })), 'Reconnect each mailbox in Settings.');
-    add('offerLogin', await n(this.prisma.offerAccount.count({ where: { userId, credentialEnc: { not: null } } })), 'Offer accounts come back without their login; enter it again and turn server-side login on if you want it.');
+    add('syncConnections', await n(this.prisma.benefitSyncLink.count({ where: { userId } })), 'BenefitSync connections are not moved; connect them again in Settings → Integrations.');
     add('extensionToken', await n(this.prisma.personalAccessToken.count({ where: { userId, revokedAt: null } })), 'Create new extension and assistant tokens.');
     add('forwardingAddress', await n(this.prisma.emailInbox.count({ where: { userId } })), 'Your forwarding address is created again for this server.');
     add('aiConsent', await n(this.prisma.aiSettings.count({ where: { userId, consentedAt: { not: null } } })), 'Confirm your AI consent again before using the assistant.');

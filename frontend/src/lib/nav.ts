@@ -187,7 +187,7 @@ export const SECTIONS: NavSection[] = [
     tabs: [
       { href: '/settings', label: 'Settings' },
       { href: '/import', label: 'Import' },
-      { href: '/settings/integrations', label: 'Integrations', stub: true },
+      { href: '/settings/integrations', label: 'Integrations' },
       { href: '/offers/automation?tab=sync', label: 'Sync Status' },
       { href: '/brands', label: 'Brand Logos' },
       { href: '/admin', label: 'Admin', adminOnly: true },

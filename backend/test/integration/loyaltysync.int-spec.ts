@@ -1,0 +1,137 @@
+import { INestApplication } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+import { createHmac, randomUUID } from 'crypto';
+import { createServer, Server } from 'http';
+import { AddressInfo } from 'net';
+import { api, bearer, createApp, register } from './helpers';
+
+/**
+ * PointWise as a LoyaltySync tenant: starting a connection (against a stand-in LoyaltySync), and signed events
+ * landing in the loyalty ingest funnel — verified, deduplicated, with provenance from the sync tier. Synthetic data.
+ */
+const V = '/api/v1';
+const prisma = new PrismaClient();
+const SECRET = 'integration-loyaltysync-webhook-secret';
+let app: INestApplication;
+let token: string;
+let userId: string;
+let me: string;
+let accountId: string;
+let fake: Server;
+const calls: Array<{ method: string; url: string; body: unknown; auth: string | undefined }> = [];
+
+const sign = (body: string) => {
+  const t = Math.floor(Date.now() / 1000);
+  return `t=${t},v1=${createHmac('sha256', SECRET).update(`${t}.${body}`).digest('hex')}`;
+};
+const hook = (event: object, sig?: string) => {
+  const body = JSON.stringify(event);
+  return api(app).post(`${V}/integrations/loyaltysync/webhook`).set('Content-Type', 'application/json').set('X-LoyaltySync-Signature', sig ?? sign(body)).send(body);
+};
+const event = (o: Record<string, unknown>) => ({ id: randomUUID(), type: 'PointsUpdated', occurredAt: new Date().toISOString(), household: { id: 'rh', externalRef: 'h_x' }, member: { id: 'rm-1', externalRef: 'm_x', displayName: 'Alex' }, account: { id: 'ra', provider: 'MOCK_HOTEL_API', programType: 'HOTEL', last4: '5678' }, link: { id: 'rl-1', tier: 'API' }, reliability: 100, observations: [], detail: {}, ...o });
+
+beforeAll(async () => {
+  fake = createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      calls.push({ method: req.method!, url: req.url!, body: b ? JSON.parse(b) : null, auth: req.headers.authorization });
+      const json = (o: unknown) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(o));
+      if (req.url!.startsWith('/v1/households/') && req.method === 'PUT') return json({ id: 'rh' });
+      if (req.url!.endsWith('/members')) return json({ id: 'rm-1' });
+      if (req.url === '/v1/links') return json({ link: { id: 'rl-1', provider: 'MOCK_HOTEL_API', tier: 'API', status: 'PENDING_CONSENT' }, connectUrl: 'http://ls.test/connect/tok' });
+      if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_HOTEL_API', tier: 'API', name: 'Mock', kinds: ['HOTEL'] }] });
+      if (req.url === '/v1/links/rl-1' && req.method === 'GET') return json({ id: 'rl-1', status: 'ACTIVE' });
+      if (req.url === '/v1/links/rl-1/sync') return json({ status: 'SKIPPED', decision: 'last sync 0.1 h ago (minimum 1 h)' });
+      if (req.url === '/v1/links/rl-1' && req.method === 'DELETE') return json({ revoked: true });
+      res.writeHead(404).end('{"message":"nope"}');
+    });
+  });
+  await new Promise<void>((r) => fake.listen(0, '127.0.0.1', () => r()));
+  process.env.LOYALTYSYNC_URL = `http://127.0.0.1:${(fake.address() as AddressInfo).port}`;
+  process.env.LOYALTYSYNC_API_KEY = 'lsk_testtenant1_0123456789abcdef0123456789';
+  process.env.LOYALTYSYNC_WEBHOOK_SECRET = SECRET;
+  app = await createApp();
+  const a = await register(app);
+  token = a.token;
+  userId = (await prisma.user.findFirstOrThrow({ where: { email: a.email } })).id;
+  me = (await api(app).get(`${V}/household/members`).set(bearer(token)).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary).id;
+  await prisma.loyaltyProgram.upsert({ where: { code: 'HH_HONORS' }, update: {}, create: { code: 'HH_HONORS', name: 'Hilton Honors', kind: 'HOTEL', centsPerPoint: 0.5, policyType: 'ACTIVITY', policyMonths: 15, policySource: 'test', policyVerified: true } });
+  accountId = (await api(app).post(`${V}/loyalty/accounts`).set(bearer(token)).send({ profileId: me, programCode: 'HH_HONORS', balance: 1000 }).expect(201)).body.id;
+});
+
+afterAll(async () => {
+  await app.close();
+  await prisma.$disconnect();
+  await new Promise((r) => fake.close(r));
+  for (const k of ['LOYALTYSYNC_URL', 'LOYALTYSYNC_API_KEY', 'LOYALTYSYNC_WEBHOOK_SECRET']) delete process.env[k];
+});
+
+describe('LoyaltySync integration', () => {
+  it('starts a connection: opaque references, no credentials, LoyaltySync’s own consent page', async () => {
+    const st = await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200);
+    expect(st.body).toMatchObject({ enabled: true, links: [] });
+    await api(app).post(`${V}/integrations/loyaltysync/links`).set(bearer(token)).send({ provider: 'MOCK_HOTEL_API', tier: 'AGENT' }).expect(400);
+    const r = await api(app).post(`${V}/integrations/loyaltysync/links`).set(bearer(token)).send({ provider: 'MOCK_HOTEL_API', tier: 'API', loyaltyAccountId: accountId }).expect(201);
+    expect(r.body.connectUrl).toBe('http://ls.test/connect/tok');
+    const sent = JSON.stringify(calls);
+    expect(sent).not.toContain(userId);
+    expect(sent).not.toContain(me);
+    expect(calls.every((c) => c.auth === `Bearer ${process.env.LOYALTYSYNC_API_KEY}`)).toBe(true);
+    expect(calls.find((c) => c.url.endsWith('/members'))!.body).toMatchObject({ relationship: 'SELF', externalRef: expect.stringMatching(/^m_[0-9a-f]{32}$/) });
+    const links = (await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body.links;
+    // a link waiting for consent is refreshed from LoyaltySync when the page loads (the stand-in says it is active now)
+    expect(links).toEqual([expect.objectContaining({ provider: 'MOCK_HOTEL_API', tier: 'API', status: 'ACTIVE', loyaltyAccountId: accountId })]);
+  });
+
+  it('applies a signed event to the linked account with the tier’s provenance, once', async () => {
+    const e = event({ observations: [{ provider: 'MOCK_HOTEL_API', entity: 'ACCOUNT', field: 'balance', value: 125000, rule: 'api:MOCK_HOTEL_API', ruleConfidence: 95, observedAt: new Date().toISOString() }] });
+    await hook(e, 't=1,v1=00').expect(401);
+    expect((await hook(e).expect(200)).body.outcome).toMatch(/^APPLIED_/);
+    const a = await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: accountId } });
+    expect(a.balance).toBe(125000);
+    expect((a.provenance as Record<string, { sourceType: string; reliability: number }>).balance).toMatchObject({ sourceType: 'OFFICIAL_API', reliability: 100 });
+    expect((await hook(e).expect(200)).body.outcome).toBe('DUPLICATE');
+    const link = await prisma.loyaltySyncLink.findFirstOrThrow({ where: { userId } });
+    expect(link.status).toBe('ACTIVE');
+    expect(await prisma.loyaltySyncRun.count({ where: { userId, method: 'API' } })).toBe(1);
+  });
+
+  it('certificates and status arrive; an agent-tier value cannot overrule the official one', async () => {
+    const at = new Date().toISOString();
+    await hook(event({ type: 'CertificateAdded', observations: [{ provider: 'MOCK_HOTEL_API', entity: 'CERTIFICATE', field: 'certificate', value: { category: 'FREE_NIGHT', name: 'Free Night', expiresAt: new Date(Date.now() + 25 * 86_400_000).toISOString(), quantity: 1 }, rule: 'api', ruleConfidence: 95, observedAt: at }] })).expect(200);
+    expect(await prisma.loyaltyCertificate.count({ where: { userId, accountId } })).toBe(1);
+    await hook(event({ type: 'StatusChanged', observations: [{ provider: 'MOCK_HOTEL_API', entity: 'STATUS', field: 'status', value: { level: 'Gold', expiresAt: new Date(Date.now() + 50 * 86_400_000).toISOString() }, rule: 'api', ruleConfidence: 95, observedAt: at }] })).expect(200);
+    expect((await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: accountId } })).statusLevel).toBe('Gold');
+    // the same second, a lower-reliability source disagrees: it is kept as evidence, not applied
+    await hook(event({ link: { id: 'rl-1', tier: 'AGENT' }, reliability: 70, observations: [{ provider: 'MOCK_HOTEL_API', entity: 'ACCOUNT', field: 'balance', value: 1, rule: 'agent', ruleConfidence: 95, observedAt: new Date(Date.now() - 60_000).toISOString() }] })).expect(200);
+    expect((await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: accountId } })).balance).toBe(125000);
+    // the daily expiry scan sends events without a link: they still reach the account the link was made for
+    const exp = new Date(Date.now() + 40 * 86_400_000).toISOString();
+    const r = await hook(event({ type: 'PointsExpiring', link: null, observations: [{ provider: 'MOCK_HOTEL_API', entity: 'ACCOUNT', field: 'expiresAt', value: exp, rule: 'scan:expiry', ruleConfidence: 100, observedAt: new Date().toISOString() }], detail: { thresholdDays: 60, points: 125000 } })).expect(200);
+    expect(r.body.outcome).toMatch(/^APPLIED_/);
+    expect((await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: accountId } })).expiresAt?.toISOString()).toBe(exp);
+  });
+
+  it('notices update the connection and tell the member', async () => {
+    await hook(event({ type: 'ApprovalRequested', account: null, observations: [], detail: { kind: 'MFA', prompt: 'Enter the verification code the program sent you', approveUrl: 'http://ls.test/approve/x' } })).expect(200);
+    const link = await prisma.loyaltySyncLink.findFirstOrThrow({ where: { userId } });
+    expect(link).toMatchObject({ status: 'NEEDS_ATTENTION', actionUrl: 'http://ls.test/approve/x' });
+    expect(await prisma.notification.count({ where: { userId, type: 'LOYALTY_STALE' } })).toBe(1);
+    // unknown members and malformed bodies
+    expect((await hook(event({ member: { id: 'nobody', externalRef: null, displayName: 'x' }, link: { id: 'zz', tier: 'API' } })).expect(200)).body.outcome).toBe('UNKNOWN_MEMBER');
+    const bad = '{"nope":1}';
+    await api(app).post(`${V}/integrations/loyaltysync/webhook`).set('Content-Type', 'application/json').set('X-LoyaltySync-Signature', sign(bad)).send(bad).expect(400);
+  });
+
+  it('manage the connection: refresh, sync (governed remotely), disconnect; nobody else can', async () => {
+    const id = (await prisma.loyaltySyncLink.findFirstOrThrow({ where: { userId } })).id;
+    const other = await register(app);
+    await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(other.token)).expect(404);
+    expect((await api(app).get(`${V}/integrations/loyaltysync/links/${id}`).set(bearer(token)).expect(200)).body.status).toBe('ACTIVE');
+    expect((await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(token)).expect(200)).body.decision).toMatch(/minimum/);
+    await api(app).delete(`${V}/integrations/loyaltysync/links/${id}`).set(bearer(token)).expect(200);
+    expect(await prisma.loyaltySyncLink.count({ where: { userId } })).toBe(0);
+    expect(calls.some((c) => c.method === 'DELETE' && c.url === '/v1/links/rl-1')).toBe(true);
+  });
+});

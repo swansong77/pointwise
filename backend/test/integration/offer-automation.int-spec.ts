@@ -4,13 +4,14 @@ import { ToolRegistry } from '../../src/ai/tools';
 import { CaptureService } from '../../src/capture/capture.service';
 import { OfferAutomationJobs } from '../../src/offer-automation/offer-automation.jobs';
 import { OfferSyncService } from '../../src/offer-automation/offer-sync.service';
-import { defaultMockOffers, expireMockSessions, getMockOffers, MOCK_MFA_CODE, resetMock, setMockOffers } from '../../src/offer-automation/mock-connector';
+import { defaultMockOffers, getMockOffers, resetMock, setMockOffers } from '../../src/offer-automation/mock-connector';
 import { api, bearer, createApp, register } from './helpers';
 
 /**
- * Merchant offer automation against the mock issuer: accounts and the encrypted vault, sync (discover, diff, score,
- * decide), enrollment modes and rules, verification outcomes, MFA, failures, retries, household separation, the
- * extension intake, notifications and the audit trail. All data is synthetic; no real issuer is contacted.
+ * Merchant offer automation against the mock issuer (read without any sign-in): accounts, sync (discover, diff,
+ * score, decide), enrollment modes and rules, verification outcomes, failures, retries, household separation, the
+ * extension intake, notifications and the audit trail. PointWise holds no issuer credentials: issuer sign-ins live in
+ * BenefitSync (benefitsync.int-spec.ts). All data is synthetic; no real issuer is contacted.
  */
 const V = '/api/v1/offer-automation';
 const prisma = new PrismaClient();
@@ -24,6 +25,7 @@ let issuerId: string;
 let cardA: string;
 let cardB: string;
 let spouseId: string;
+/** anything password-like must never appear anywhere */
 const PASSWORD = 'hunter2-not-a-real-password';
 
 const get = (path: string, t = token) => api(app).get(`${V}${path}`).set(bearer(t));
@@ -34,11 +36,11 @@ const del = (path: string, t = token) => api(app).delete(`${V}${path}`).set(bear
 let n = 0;
 const unique = (p: string) => `${p}${++n}${Date.now() % 100000}`;
 
+/** The mock issuer is keyed by the account's holder label ("username" below is that label). */
 async function makeAccount(opts: { username?: string; walletCardId?: string; profileId?: string; holder?: string; optIn?: boolean; kind?: string; issuer?: string } = {}) {
-  const username = opts.username ?? unique('user');
+  const username = opts.holder ?? opts.username ?? unique('user');
   const kind = opts.kind ?? 'MOCK';
-  const body: Record<string, unknown> = { issuerId: opts.issuer ?? issuerId, holderLabel: opts.holder ?? `Holder ${username}`, connectorKind: kind, walletCardIds: [opts.walletCardId ?? cardA], automationOptIn: opts.optIn ?? true, ackTermsRisk: opts.optIn ?? true, profileId: opts.profileId };
-  if (kind === 'MOCK' || kind === 'ISSUER_LOGIN') Object.assign(body, { username, password: PASSWORD });
+  const body: Record<string, unknown> = { issuerId: opts.issuer ?? issuerId, holderLabel: username, connectorKind: kind, walletCardIds: [opts.walletCardId ?? cardA], automationOptIn: opts.optIn ?? true, ackTermsRisk: opts.optIn ?? true, profileId: opts.profileId };
   const r = await post('/accounts', body);
   return { res: r, username, id: r.body.id as string };
 }
@@ -68,61 +70,50 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-describe('accounts and the credential vault', () => {
-  it('stores the login encrypted and never returns it', async () => {
-    const { res, username } = await makeAccount({ holder: 'Alex Platinum' });
+describe('accounts (no issuer credentials in PointWise)', () => {
+  it('an account holds no login; credentials sent anyway are refused', async () => {
+    const { res } = await makeAccount({ holder: 'Alex Platinum' });
     expect(res.status).toBe(201);
-    const text = JSON.stringify((await get('/accounts').expect(200)).body);
-    expect(text).not.toContain(PASSWORD);
-    expect(text).not.toContain(username);
-    expect(text).not.toMatch(/credentialEnc|sessionEnc|deviceTrustEnc/);
-    expect(res.body.hasCredential).toBe(true);
-    expect(res.body.credentialRef).toMatch(/•/);
-    const row = await prisma.offerAccount.findUniqueOrThrow({ where: { id: res.body.id } });
-    expect(row.credentialEnc).toMatch(/^v1\./);
-    expect(row.credentialEnc).not.toContain(PASSWORD);
-    expect(row.credentialEnc).not.toContain(username);
-  });
-
-  it('refuses server-side login without the terms-risk acknowledgement', async () => {
-    const r = await post('/accounts', { issuerId, holderLabel: 'No ack', connectorKind: 'MOCK', username: 'a1', password: 'b2', automationOptIn: true });
+    expect(res.body).not.toHaveProperty('hasCredential');
+    expect(res.body.canSync).toBe(true);
+    const r = await post('/accounts', { issuerId, holderLabel: 'With pw', connectorKind: 'MOCK', username: 'u', password: PASSWORD });
     expect(r.status).toBe(400);
-    expect(r.body.message).toMatch(/terms-risk/);
-    const noLogin = await post('/accounts', { issuerId, holderLabel: 'No pw', connectorKind: 'MOCK', username: 'only' });
-    expect(noLogin.status).toBe(400);
+    expect(JSON.stringify((await get('/accounts').expect(200)).body)).not.toContain(PASSWORD);
   });
 
-  it('real issuer logins stay off unless the server switch is on, and need a connector for the issuer', async () => {
+  it('automatic reading needs the acknowledgement', async () => {
+    const r = await post('/accounts', { issuerId, holderLabel: 'No ack', connectorKind: 'MOCK', automationOptIn: true });
+    expect(r.status).toBe(400);
+    expect(r.body.message).toMatch(/note/);
+  });
+
+  it('issuer sign-ins are refused: they moved to BenefitSync', async () => {
     const chase = await prisma.issuer.upsert({ where: { name: 'Chase' }, update: {}, create: { name: 'Chase' } });
-    const { res, id } = await makeAccount({ kind: 'ISSUER_LOGIN', issuer: chase.id, holder: 'Chase login' });
-    expect(res.status).toBe(201);
-    expect(res.body.canSync).toBe(false);
-    expect(res.body.cannotSyncBecause).toMatch(/switched off/);
-    expect(res.body.connector.unverifiedFlow).toBe(true);
-    expect(res.body.connector.termsNote).toMatch(/robots, spiders, scripts/);
-    const r = await post('/sync', { accountId: id, wait: true });
-    expect(r.status).toBe(400);
-    const none = await post('/accounts', { issuerId, holderLabel: 'x', connectorKind: 'ISSUER_LOGIN', username: 'u', password: 'p' });
+    const none = await post('/accounts', { issuerId: chase.id, holderLabel: 'Chase login', connectorKind: 'ISSUER_LOGIN' });
     expect(none.status).toBe(400);
-    expect(none.body.message).toMatch(/no connector/i);
+    expect(none.body.message).toMatch(/BenefitSync/);
+    const c = (await get('/connectors').expect(200)).body;
+    expect(c).toMatchObject({ serverSignIns: false });
+    // an old server-login account (as the migration leaves it) is not synced from PointWise
+    const old = await prisma.offerAccount.create({ data: { userId, issuerId: chase.id, holderLabel: 'old', connectorKind: 'ISSUER_LOGIN', automationOptIn: true } });
+    const view = (await get('/accounts').expect(200)).body.find((a: { id: string }) => a.id === old.id);
+    expect(view).toMatchObject({ canSync: false, cannotSyncBecause: expect.stringMatching(/BenefitSync/) });
+    expect((await post('/sync', { accountId: old.id, wait: true })).status).toBe(400);
+    await prisma.offerAccount.delete({ where: { id: old.id } });
   });
 
-  it('replaces, disconnects and deletes; rejects other members', async () => {
-    const { id, username } = await makeAccount();
-    const upd = await put(`/accounts/${id}`, { holderLabel: 'Renamed', username: 'new-user', password: 'new-pass-1' }).expect(200);
+  it('renames, turns automatic reading off and deletes; rejects other members', async () => {
+    const { id } = await makeAccount();
+    const upd = await put(`/accounts/${id}`, { holderLabel: 'Renamed' }).expect(200);
     expect(upd.body.holderLabel).toBe('Renamed');
-    expect(JSON.stringify(upd.body)).not.toContain('new-pass-1');
-    expect((await put(`/accounts/${id}`, { username: 'half' })).status).toBe(400);
     expect((await put(`/accounts/${id}`, { holderLabel: 'x' }, other)).status).toBe(404);
     expect((await post(`/accounts/${id}/disconnect`, {}, other)).status).toBe(404);
     await post(`/accounts/${id}/disconnect`).expect(201);
     const row = await prisma.offerAccount.findUniqueOrThrow({ where: { id } });
-    expect(row.credentialEnc).toBeNull();
     expect(row.automationOptIn).toBe(false);
     expect(row.syncHealth).toBe('DISABLED');
     await del(`/accounts/${id}`).expect(204);
     expect(await prisma.offerAccount.count({ where: { id } })).toBe(0);
-    void username;
   });
 
   it('validates the time zone and a card that is not yours', async () => {
@@ -340,7 +331,7 @@ describe('enrollment modes and rules', () => {
   });
 });
 
-describe('verification outcomes, MFA and failures', () => {
+describe('verification outcomes and failures', () => {
   it('reports a click that the issuer does not show as added as partial', async () => {
     const { id } = await makeAccount({ username: 'partial' });
     seed('partial');
@@ -360,55 +351,6 @@ describe('verification outcomes, MFA and failures', () => {
     expect(r.body[0].result).toBe('FAILURE');
     expect((await item(id, 'hilton-250')).decision).toBe('FAILED');
     expect(await prisma.notification.count({ where: { userId, type: 'OFFER_ENROLL_FAILED' } })).toBeGreaterThan(0);
-  });
-
-  it('logs in again when the issuer has ended the session behind our back', async () => {
-    const { id, username } = await makeAccount();
-    seed(username);
-    await syncNow(id);
-    const h = await item(id, 'hilton-250');
-    expireMockSessions();
-    const acct = await prisma.offerAccount.findUniqueOrThrow({ where: { id } });
-    expect(acct.sessionEnc).not.toBeNull();
-    const r = await post('/approve', { itemIds: [h.id] }).expect(201);
-    expect(r.body[0].result).toBe('SUCCESS');
-    expect((await item(id, 'hilton-250')).status).toBe('ENROLLED');
-  });
-
-  it('pauses for a verification code, rejects a wrong one, resumes with the right one and remembers the device', async () => {
-    const { id } = await makeAccount({ username: 'mfa' });
-    seed('mfa');
-    const first = await syncNow(id);
-    const run = await prisma.offerSyncRun.findUniqueOrThrow({ where: { id: first.runs[0] } });
-    expect(run.status).toBe('NEEDS_MFA');
-    expect((await prisma.offerAccount.findUniqueOrThrow({ where: { id } })).syncHealth).toBe('NEEDS_MFA');
-    const bad = await sync.submitMfa(userId, id, '000000');
-    expect(bad.ok).toBe(false);
-    const ok = await sync.submitMfa(userId, id, MOCK_MFA_CODE);
-    expect(ok.ok).toBe(true);
-    const done = await prisma.offerSyncRun.findFirstOrThrow({ where: { accountId: id }, orderBy: { createdAt: 'desc' } });
-    expect(done.status).toBe('SUCCESS');
-    expect(done.found).toBe(3);
-    expect((await prisma.offerAccount.findUniqueOrThrow({ where: { id } })).deviceTrustEnc).toMatch(/^v1\./);
-    expireMockSessions();
-    await prisma.offerAccount.update({ where: { id }, data: { sessionEnc: null } });
-    const trusted = await syncNow(id);
-    expect((await prisma.offerSyncRun.findUniqueOrThrow({ where: { id: trusted.runs[0] } })).status).toBe('SUCCESS');
-    expect((await post(`/accounts/${id}/mfa`, { code: '123456' })).status).toBe(400);
-  });
-
-  it('locks an account after repeated bad logins and unlocks on request', async () => {
-    const { id } = await makeAccount({ username: 'badpass' });
-    for (let i = 0; i < 3; i++) await syncNow(id).catch(() => undefined);
-    const a = await prisma.offerAccount.findUniqueOrThrow({ where: { id } });
-    expect(a.failedLogins).toBe(3);
-    expect(a.syncHealth).toBe('LOCKED');
-    expect(a.lockedAt).not.toBeNull();
-    const blocked = await syncNow(id);
-    expect((await prisma.offerSyncRun.findUniqueOrThrow({ where: { id: blocked.runs[0] } })).error).toMatch(/locked/i);
-    expect(await prisma.notification.count({ where: { userId, type: 'OFFER_SYNC_FAILED' } })).toBeGreaterThan(0);
-    const un = await put(`/accounts/${id}`, { unlock: true }).expect(200);
-    expect(un.body.locked).toBe(false);
   });
 
   it('retries a transient failure with backoff and closes stuck runs', async () => {
@@ -458,7 +400,7 @@ describe('scheduling and jobs', () => {
     await prisma.notificationPreference.upsert({ where: { userId }, update: { offerAutomation: false }, create: { userId, offerAutomation: false } });
     const before = await prisma.notification.count({ where: { userId, type: 'OFFER_NEW_HIGH_VALUE' } });
     await put('/policy', { mode: 'RECOMMEND', autoFilter: {} }).expect(200);
-    const { id, username } = await makeAccount({ username: 'badpass' });
+    const { id, username } = await makeAccount({ username: 'flaky' });
     seed(username);
     await syncNow(id).catch(() => undefined);
     expect(await prisma.notification.count({ where: { userId, type: 'OFFER_NEW_HIGH_VALUE' } })).toBe(before);
@@ -561,7 +503,7 @@ describe('savings, history and the audit trail', () => {
     expect((await post('/sync', { accountId: mine, wait: true }, other)).status).toBe(404);
     const someone = await prisma.offerSnapshotItem.findFirstOrThrow({ where: { userId } });
     expect((await post('/approve', { itemIds: [someone.id] }, other)).status).toBe(404);
-    expect((await get('/connectors').expect(200)).body.flows).toHaveLength(6);
+    expect((await get('/connectors').expect(200)).body).toMatchObject({ serverSignIns: false });
   });
 });
 
@@ -582,7 +524,7 @@ describe('the merchant offer agent tools', () => {
     await expect(reg.get('explain_offer_decision')!.handler(ctx, { merchant: 'Nonexistent Shop' })).rejects.toThrow(/No discovered offer/);
     const all = JSON.stringify([inboxTool, status, why]);
     expect(all).not.toContain(PASSWORD);
-    expect(all).not.toMatch(/credentialEnc|sessionEnc/);
+    expect(all).not.toMatch(/credentialEnc|sessionEnc|password/i);
   });
 });
 

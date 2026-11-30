@@ -2,39 +2,18 @@ import { FailureKind } from '../domain/offer-sync-plan';
 import { InvItem } from '../domain/offer-snapshot-diff';
 
 /**
- * The connector contract. A connector turns one issuer account into an inventory of offers and (optionally) adds
- * offers. New issuers are added by writing a connector (or a flow definition) and registering it; nothing else changes.
- *
- * Server-side connectors are OFF by default (OFFER_CONNECTORS_ENABLED) and each account must opt in after
- * acknowledging the terms risk. Credentials arrive decrypted only for the length of one call and are never logged.
+ * The connector contract for sources PointWise reads WITHOUT signing in anywhere. PointWise holds no issuer
+ * credentials and makes no issuer sign-ins: automated reading and member-approved adding live in the separate
+ * BenefitSync service (docs/benefitsync-architecture.md), whose results arrive as signed events. What is left here is
+ * the in-process mock issuer (tests and demos); the extension, email and manual paste feed the same funnel.
  */
-export interface Credentials {
-  username: string;
-  password: string;
-}
-
-export type LoginResult =
-  | { ok: true; session: SessionBlob }
-  | { ok: false; needsMfa: true; method: 'SMS' | 'APP' | 'AUTHENTICATOR' | 'PASSKEY'; session: SessionBlob }
-  | { ok: false; needsMfa?: false; kind: FailureKind; message: string };
-
-/** What a connector needs to continue talking to the issuer; stored encrypted and never returned by the API. */
-export interface SessionBlob {
-  token: string;
-  expiresAt: string;
-  /** set while waiting for an MFA code */
-  pendingMfa?: boolean;
-  /** remembered-device marker so MFA is not asked every time */
-  deviceTrust?: string;
-}
-
 export interface InventoryResult {
   items: InvItem[];
   /** card labels the issuer shows for the account, e.g. last four digits (used to link offers to wallet cards) */
   cards: Array<{ cardKey: string; label: string; lastFour: string | null }>;
 }
 
-export type EnrollOutcome = 'SUCCESS' | 'ALREADY_ADDED' | 'FAILURE' | 'SESSION_TIMEOUT' | 'MFA_FAILURE' | 'PARTIAL';
+export type EnrollOutcome = 'SUCCESS' | 'ALREADY_ADDED' | 'FAILURE' | 'PARTIAL';
 
 export interface EnrollRequest {
   externalId: string;
@@ -49,6 +28,7 @@ export interface EnrollResponse {
 }
 
 export interface ConnectorContext {
+  accountId: string;
   /** the account's label, never a credential */
   accountLabel: string;
   /** public offers page of the issuer (Issuer.offersUrl), when known */
@@ -59,14 +39,12 @@ export interface OfferConnector {
   id: string;
   /** issuer names this connector serves (matched case-insensitively against Issuer.name and aliases) */
   issuers: string[];
-  /** false = built from the generic flow and never checked against the real site */
+  /** false = never checked against a real site */
   verified: boolean;
   canEnroll: boolean;
-  login(creds: Credentials, ctx: ConnectorContext, deviceTrust?: string): Promise<LoginResult>;
-  submitMfa(session: SessionBlob, code: string, ctx: ConnectorContext): Promise<LoginResult>;
-  fetchInventory(session: SessionBlob, ctx: ConnectorContext): Promise<InventoryResult>;
-  fetchEnrollments(session: SessionBlob, ctx: ConnectorContext): Promise<Array<{ externalId: string; cardKey: string }>>;
-  enroll(session: SessionBlob, req: EnrollRequest, ctx: ConnectorContext): Promise<EnrollResponse>;
+  fetchInventory(ctx: ConnectorContext): Promise<InventoryResult>;
+  /** the result is verified by reading the inventory again */
+  enroll(req: EnrollRequest, ctx: ConnectorContext): Promise<EnrollResponse>;
   healthCheck(ctx: ConnectorContext): Promise<{ ok: boolean; message: string }>;
 }
 
@@ -79,8 +57,6 @@ export class ConnectorError extends Error {
     super(message);
   }
 }
-
-export const connectorsEnabled = (): boolean => process.env.OFFER_CONNECTORS_ENABLED === 'true';
 
 export class ConnectorRegistry {
   private readonly byId = new Map<string, OfferConnector>();

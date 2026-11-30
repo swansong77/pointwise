@@ -2,8 +2,10 @@ import { BadRequestException, Inject, Injectable, NotFoundException, forwardRef 
 import { EnrollResult, EnrollmentMode, OfferSource, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { redact } from './credential-vault';
+import { createHmac } from 'crypto';
 import { Handle, OfferSyncService } from './offer-sync.service';
+import { redact } from './redact';
+import { OFFER_REMOTE, RemoteOffers } from './remote';
 
 export interface EnrollItemResult {
   itemId: string;
@@ -12,9 +14,10 @@ export interface EnrollItemResult {
 }
 
 /**
- * Enrolls offers and verifies the outcome. Server-side accounts add the offer through their connector and the result
- * is checked by reading the enrollments back; accounts fed by the extension, email or hand queue the offer for the
- * member's own browser. Every attempt is recorded (EnrollmentAttempt) and audited (OfferEvent). Enrollments are always
+ * Enrolls offers and verifies the outcome. The mock issuer adds the offer in-process and the result is checked by
+ * reading the inventory back; a BenefitSync account forwards the member's approval (who and when) to BenefitSync,
+ * which adds it on its next governed run and reports back; accounts fed by the extension, email or hand queue the
+ * offer for the member's own browser. PointWise never signs in to an issuer. Every attempt is recorded (EnrollmentAttempt) and audited (OfferEvent). Enrollments are always
  * tied to the item's own card: an offer on two cards is two enrollments.
  */
 @Injectable()
@@ -23,6 +26,7 @@ export class EnrollmentService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     @Inject(forwardRef(() => OfferSyncService)) private readonly sync: OfferSyncService,
+    @Inject(OFFER_REMOTE) private readonly remote: RemoteOffers,
   ) {}
 
   /** Creates the Offer and UserOffer rows for an enrolled item so the rest of PointWise (missed offers, activation checks) sees it. */
@@ -72,7 +76,33 @@ export class EnrollmentService {
       for (const i of group.filter((x) => x.status !== 'AVAILABLE')) out.push({ itemId: i.id, result: i.status === 'ENROLLED' ? 'ALREADY_ADDED' : 'FAILURE', message: i.status === 'ENROLLED' ? 'Already added.' : `The offer is ${i.status.toLowerCase()}.` });
       if (!live.length) continue;
 
-      if (!this.sync.canLogin(account).ok) {
+      if (account.connectorKind === 'BENEFITSYNC') {
+        // automatic mode never adds through BenefitSync: only offers the member approved, one by one
+        if (opts.actor !== 'USER') {
+          for (const i of live) out.push({ itemId: i.id, result: 'QUEUED', message: 'Recommended: approve it to have BenefitSync add it.' });
+          continue;
+        }
+        const approvedBy = createHmac('sha256', process.env.BENEFITSYNC_WEBHOOK_SECRET ?? '').update(`approver:${userId}`).digest('hex').slice(0, 32);
+        let results: Array<{ offerId: string; status: string; reason?: string }> = [];
+        try {
+          results = await this.remote.enroll(account.id, live, approvedBy, now);
+        } catch (e) {
+          const message = e instanceof Error ? e.message : 'BenefitSync could not be reached';
+          for (const i of live) out.push({ itemId: i.id, result: 'FAILURE', message });
+          continue;
+        }
+        for (const i of live) {
+          const r = results.find((x) => x.offerId === i.externalId);
+          const queued = !r || r.status === 'PENDING';
+          await this.prisma.offerSnapshotItem.update({ where: { id: i.id }, data: { decision: 'APPROVED', decisionReason: queued ? 'Approved: BenefitSync adds it on its next careful sync and confirms it.' : `BenefitSync: ${r!.reason ?? r!.status}`.slice(0, 200) } });
+          await this.sync.event(userId, 'DECISION', 'USER', { itemId: i.id, action: 'approved', via: 'benefitsync', status: r?.status ?? 'PENDING', mode: opts.mode });
+          out.push({ itemId: i.id, result: 'QUEUED', message: queued ? 'Sent to BenefitSync.' : (r!.reason ?? r!.status) });
+        }
+        continue;
+      }
+
+      const handle = opts.handle && opts.handle.ctx.accountId === account.id ? opts.handle : this.sync.connectorFor(account) && this.sync.canSync(account).ok ? { connector: this.sync.connectorFor(account)!, ctx: this.sync.ctxFor(account) } : undefined;
+      if (!handle) {
         // extension, email and manual accounts: queue for the member's own browser
         await this.prisma.offerSnapshotItem.updateMany({ where: { id: { in: live.map((i) => i.id) } }, data: { decision: 'APPROVED', decisionReason: 'Approved: your browser extension adds it when you click Enroll selected, or add it on the issuer\'s page and mark it done.' } });
         for (const i of live) {
@@ -82,54 +112,19 @@ export class EnrollmentService {
         continue;
       }
 
-      let handle = opts.handle && opts.handle.ctx.accountLabel === account.holderLabel ? opts.handle : undefined;
-      if (!handle) {
-        const login = await this.sync.ensureSession(account, now);
-        if (!login.ok) {
-          const result: EnrollResult = login.needsMfa || login.kind === 'MFA_FAILED' ? 'MFA_FAILURE' : login.kind === 'SESSION_TIMEOUT' ? 'SESSION_TIMEOUT' : 'FAILURE';
-          for (const i of live) {
-            await this.prisma.offerSnapshotItem.update({ where: { id: i.id }, data: { decision: 'FAILED', decisionReason: login.message.slice(0, 200) } });
-            await this.record(userId, i, opts.mode, opts.actor, result, { message: login.message });
-            out.push({ itemId: i.id, result, message: login.message });
-          }
-          await this.notifyFailure(userId, account.holderLabel, live.length, login.message, now);
-          continue;
-        }
-        handle = login.handle;
-      }
-
       const outcomes = new Map<string, { outcome: EnrollResult; message?: string }>();
       for (const i of live) {
         try {
-          const r = await handle.connector.enroll(handle.session, { externalId: i.externalId, cardKey: i.cardKey }, handle.ctx);
+          const r = await handle.connector.enroll({ externalId: i.externalId, cardKey: i.cardKey }, handle.ctx);
           outcomes.set(i.id, { outcome: r.outcome, message: r.message });
         } catch (e) {
           outcomes.set(i.id, { outcome: 'FAILURE', message: e instanceof Error ? e.message : 'The request failed' });
         }
       }
-      // the issuer ended the session behind our back: log in once more and retry what timed out
-      const timedOut = live.filter((i) => outcomes.get(i.id)?.outcome === 'SESSION_TIMEOUT');
-      if (timedOut.length) {
-        await this.prisma.offerAccount.update({ where: { id: account.id }, data: { sessionEnc: null, sessionExpiresAt: null } });
-        const fresh = await this.sync.ensureSession({ ...account, sessionEnc: null }, now);
-        if (fresh.ok) {
-          handle = fresh.handle;
-          for (const i of timedOut) {
-            try {
-              const r = await handle.connector.enroll(handle.session, { externalId: i.externalId, cardKey: i.cardKey }, handle.ctx);
-              outcomes.set(i.id, { outcome: r.outcome, message: r.message });
-            } catch (e) {
-              outcomes.set(i.id, { outcome: 'FAILURE', message: e instanceof Error ? e.message : 'The request failed' });
-            }
-          }
-        } else {
-          for (const i of timedOut) outcomes.set(i.id, { outcome: fresh.needsMfa ? 'MFA_FAILURE' : 'SESSION_TIMEOUT', message: fresh.message });
-        }
-      }
       // verification: read the enrollments back; a click that is not shown as added is only a partial success
       let verified: Set<string> | null = null;
       try {
-        verified = new Set((await handle.connector.fetchEnrollments(handle.session, handle.ctx)).map((e) => `${e.cardKey}|${e.externalId}`));
+        verified = new Set((await handle.connector.fetchInventory(handle.ctx)).items.filter((e) => e.enrolled).map((e) => `${e.cardKey}|${e.externalId}`));
       } catch {
         verified = null;
       }

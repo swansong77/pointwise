@@ -1,5 +1,7 @@
 # Offer automation
 
+> **Update 2026-11-30:** server-side issuer sign-ins were removed from PointWise. PointWise holds no issuer credentials and signs in to no issuer. Automated reading of issuer benefits and offers, and adding offers the member approves one by one, now live in the separate [BenefitSync](benefitsync-architecture.md) service under the [shared safety rules](benefitsync-safety.md). The mock demo issuer (no sign-in), the browser extension, email and manual paste remain in PointWise. Sections below that describe PointWise logging in to issuers are historical.
+
 PointWise finds the merchant offers on every card in your household, scores them, adds the valuable ones by your rules, and keeps a record of everything. Open **Offer Automation** in the menu.
 
 ## What is real and what is not

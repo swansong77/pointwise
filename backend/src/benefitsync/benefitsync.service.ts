@@ -1,0 +1,213 @@
+/**
+ * PointWise as a BenefitSync tenant. Starting connections (the member consents and signs in on BenefitSync's own page),
+ * pushing the wallet cards BenefitSync should track, and receiving its signed events: benefit uses land as
+ * BenefitUsage on the member's UserBenefit, offer events go through the same snapshot funnel as every other source,
+ * and enrollment results mark offers added. PointWise never signs in to an issuer.
+ */
+import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { PrismaService } from '../common/prisma.service';
+import { BenefitUseDetail, matchUserBenefit, OFFER_EVENTS, OfferDetail, offerItem } from '../domain/benefitsync-events';
+import { isFor, SyncEvent, verifySyncSignature } from '../domain/sync-events';
+import { NotificationsService } from '../notifications/notifications.service';
+import { EnrollmentService } from '../offer-automation/enrollment.service';
+import { OfferSyncService } from '../offer-automation/offer-sync.service';
+import { BenefitSyncClient, benefitSyncConfigured } from './benefitsync.client';
+
+const REL = new Set(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'BUSINESS_PARTNER']);
+/** BenefitSync issuer codes → PointWise issuer names (the offer account belongs to one). */
+const ISSUER_NAME: Record<string, string> = { AMEX: 'American Express', CHASE: 'Chase', CITI: 'Citi', CAPITAL_ONE: 'Capital One', BOA: 'Bank of America', WELLS_FARGO: 'Wells Fargo', MOCK_ISSUER_WEB: 'Mock Bank', MOCK_ISSUER_API: 'Mock Bank' };
+const productOf = (slug: string) => slug.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+
+@Injectable()
+export class BenefitSyncService {
+  private readonly log = new Logger('BenefitSync');
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly client: BenefitSyncClient,
+    private readonly notifications: NotificationsService,
+    private readonly offers: OfferSyncService,
+    private readonly enrollment: EnrollmentService,
+  ) {}
+
+  async status(userId: string) {
+    const enabled = benefitSyncConfigured();
+    let links = await this.prisma.benefitSyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+    let connectors: Array<{ provider: string; tier: string; name: string; actions?: string[] }> = [];
+    if (enabled) {
+      connectors = (await this.client.providers().catch(() => ({ connectors: [] }))).connectors;
+      const waiting = links.filter((l) => l.status === 'PENDING_CONSENT');
+      for (const l of waiting) {
+        const remote = await this.client.link(l.remoteLinkId).catch(() => null);
+        if (remote && (remote.status !== l.status || (remote.permissions ?? []).join() !== l.permissions.join())) await this.prisma.benefitSyncLink.update({ where: { id: l.id }, data: { status: remote.status, permissions: remote.permissions ?? [] } });
+      }
+      if (waiting.length) links = await this.prisma.benefitSyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+    }
+    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions, notice: l.notice, actionUrl: l.actionUrl, offerAccountId: l.offerAccountId, lastEventAt: l.lastEventAt })) };
+  }
+
+  private async remoteMember(userId: string, profileId?: string) {
+    const profile = profileId ? await this.prisma.profile.findFirst({ where: { id: profileId, userId } }) : await this.prisma.profile.findFirst({ where: { userId, relationship: 'SELF' } });
+    if (!profile) throw new NotFoundException('Household member not found');
+    const h = await this.client.household(userId, 'PointWise household');
+    const m = await this.client.member(h.id, profile.id, profile.nickname, REL.has(profile.relationship) ? profile.relationship : 'OTHER');
+    return { profile, householdId: h.id, memberId: m.id };
+  }
+
+  /** Tells BenefitSync about the member's wallet cards, so their benefits are tracked even before an issuer link. */
+  async pushCards(userId: string) {
+    const cards = await this.prisma.walletCard.findMany({ where: { wallet: { userId }, closedAt: null }, include: { card: { select: { slug: true, issuer: { select: { name: true } } } } } });
+    let pushed = 0;
+    for (const w of cards) {
+      const { memberId } = await this.remoteMember(userId, w.profileId ?? undefined);
+      const r = await this.client.card(memberId, { issuer: w.card.issuer.name.toUpperCase().replace(/[^A-Z]+/g, '_'), product: productOf(w.card.slug), last4: w.lastFour ?? undefined, walletCardId: w.id });
+      await this.prisma.benefitSyncCard.upsert({ where: { walletCardId: w.id }, create: { userId, walletCardId: w.id, remoteCardId: r.card.id, remoteMemberId: memberId }, update: { remoteCardId: r.card.id, remoteMemberId: memberId } });
+      pushed++;
+    }
+    return { pushed };
+  }
+
+  /** Starts a connection on BenefitSync's own consent page. Issuer links also get an offer account here. */
+  async connect(userId: string, dto: { provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; profileId?: string }) {
+    const { profile, memberId } = await this.remoteMember(userId, dto.profileId);
+    const r = await this.client.createLink(memberId, dto.provider, dto.tier);
+    let offerAccountId: string | null = null;
+    if (dto.tier !== 'EMAIL') {
+      const name = ISSUER_NAME[r.link.provider] ?? r.link.provider;
+      const issuer = await this.prisma.issuer.upsert({ where: { name }, create: { name }, update: {} });
+      const existing = await this.prisma.benefitSyncLink.findFirst({ where: { userId, remoteLinkId: r.link.id } });
+      offerAccountId = existing?.offerAccountId ?? (await this.prisma.offerAccount.create({ data: { userId, issuerId: issuer.id, profileId: profile.id, holderLabel: `${profile.nickname} · ${name} (BenefitSync)`.slice(0, 80), connectorKind: 'BENEFITSYNC', syncHealth: 'HEALTHY', cadence: 'MANUAL' } })).id;
+    }
+    await this.prisma.benefitSyncLink.upsert({
+      where: { userId_remoteLinkId: { userId, remoteLinkId: r.link.id } },
+      create: { userId, profileId: profile.id, offerAccountId, remoteMemberId: memberId, remoteLinkId: r.link.id, provider: r.link.provider, tier: r.link.tier, status: r.link.status },
+      update: { status: r.link.status },
+    });
+    return { connectUrl: r.connectUrl };
+  }
+
+  private async own(userId: string, id: string) {
+    const l = await this.prisma.benefitSyncLink.findFirst({ where: { id, userId } });
+    if (!l) throw new NotFoundException('Connection not found');
+    return l;
+  }
+
+  async syncNow(userId: string, id: string) {
+    return this.client.sync((await this.own(userId, id)).remoteLinkId);
+  }
+
+  async resume(userId: string, id: string) {
+    const l = await this.own(userId, id);
+    const r = await this.client.resume(l.remoteLinkId);
+    await this.prisma.benefitSyncLink.update({ where: { id }, data: { status: 'ACTIVE', notice: null, actionUrl: null } });
+    return r;
+  }
+
+  async disconnect(userId: string, id: string) {
+    const l = await this.own(userId, id);
+    await this.client.disconnect(l.remoteLinkId).catch((e) => this.log.warn(`remote disconnect failed: ${(e as Error).message}`));
+    await this.prisma.benefitSyncLink.delete({ where: { id } });
+    // the offer account and its history stay; it becomes manual
+    if (l.offerAccountId) await this.prisma.offerAccount.update({ where: { id: l.offerAccountId }, data: { connectorKind: 'MANUAL', syncHealth: 'DISABLED' } });
+    return { removed: true };
+  }
+
+  async optimize(userId: string, body: { merchant: string; category?: string | null; amountCents: number; kind?: string }) {
+    const h = await this.client.household(userId, 'PointWise household');
+    return this.client.optimize(h.id, body);
+  }
+
+  // ───────── events ─────────
+
+  async webhook(raw: Buffer, signature: string | undefined, now = new Date()): Promise<{ outcome: string }> {
+    const body = raw.toString('utf8');
+    if (!verifySyncSignature(process.env.BENEFITSYNC_WEBHOOK_SECRET ?? '', body, signature, now)) throw new UnauthorizedException('Bad signature');
+    let e: SyncEvent;
+    try {
+      e = JSON.parse(body) as SyncEvent;
+    } catch {
+      throw new BadRequestException('Not JSON');
+    }
+    if (!e?.id || !e.type || !e.member?.id || !isFor(e, 'benefitsync')) throw new BadRequestException('Not a BenefitSync event');
+    if (await this.prisma.syncReceipt.findUnique({ where: { eventId: e.id } })) return { outcome: 'DUPLICATE' };
+    const r = await this.handle(e, now);
+    await this.prisma.syncReceipt.create({ data: { eventId: e.id.slice(0, 64), service: 'benefitsync', userId: r.userId, type: e.type.slice(0, 40), outcome: r.outcome.slice(0, 40) } }).catch(() => undefined);
+    return { outcome: r.outcome };
+  }
+
+  private async userFor(e: SyncEvent) {
+    const link = e.link ? await this.prisma.benefitSyncLink.findFirst({ where: { remoteLinkId: e.link.id } }) : null;
+    if (link) return { userId: link.userId, link };
+    const anyLink = await this.prisma.benefitSyncLink.findFirst({ where: { remoteMemberId: e.member.id }, orderBy: { offerAccountId: 'asc' } });
+    if (anyLink) return { userId: anyLink.userId, link: anyLink };
+    const card = await this.prisma.benefitSyncCard.findFirst({ where: { remoteMemberId: e.member.id } });
+    return card ? { userId: card.userId, link: null } : null;
+  }
+
+  private async handle(e: SyncEvent, now: Date): Promise<{ userId: string | null; outcome: string }> {
+    const who = await this.userFor(e);
+    if (!who) return { userId: null, outcome: 'UNKNOWN_MEMBER' };
+    const { userId, link } = who;
+    if (e.type === 'SyncDisabled' || e.type === 'ApprovalRequested') {
+      if (!link) return { userId, outcome: 'IGNORED' };
+      const d = e.detail as { status?: string; message?: string; prompt?: string; approveUrl?: string };
+      const text = (d.message ?? d.prompt ?? 'BenefitSync needs you to act.').slice(0, 300);
+      await this.prisma.benefitSyncLink.update({ where: { id: link.id }, data: { status: e.type === 'SyncDisabled' ? (d.status ?? 'DISABLED') : 'NEEDS_ATTENTION', notice: text, actionUrl: d.approveUrl ?? null, lastEventAt: now } });
+      await this.notifications.notify(userId, 'OFFER_SYNC_FAILED', `${link.provider}: ${e.type === 'SyncDisabled' ? 'automatic sync is off' : 'action needed'}`, text, '/settings/integrations', `bs:${e.id}`, { profileId: link.profileId });
+      return { userId, outcome: 'NOTICE' };
+    }
+    if (link) await this.prisma.benefitSyncLink.update({ where: { id: link.id }, data: { lastEventAt: now, ...(link.status === 'PENDING_CONSENT' || link.status === 'NEEDS_ATTENTION' ? { status: 'ACTIVE', notice: null, actionUrl: null } : {}) } });
+    if (e.type === 'BenefitUsed') return { userId, outcome: await this.benefitUsed(userId, e, now) };
+    if (OFFER_EVENTS.has(e.type)) return { userId, outcome: await this.offerEvent(userId, link, e, now) };
+    return { userId, outcome: 'IGNORED' };
+  }
+
+  /** The wallet card a BenefitSync card is: a card PointWise pushed, else the member's card with the same last digits. */
+  private async walletCardFor(userId: string, e: SyncEvent) {
+    const s = e.subject;
+    if (!s) return null;
+    const known = await this.prisma.benefitSyncCard.findFirst({ where: { userId, remoteCardId: s.id } });
+    if (known) return known.walletCardId;
+    if (!s.last4) return null;
+    const hits = await this.prisma.walletCard.findMany({ where: { wallet: { userId }, lastFour: { endsWith: s.last4.slice(-4) } }, select: { id: true } });
+    if (hits.length !== 1) return null;
+    await this.prisma.benefitSyncCard.upsert({ where: { walletCardId: hits[0].id }, create: { userId, walletCardId: hits[0].id, remoteCardId: s.id, remoteMemberId: e.member.id }, update: { remoteCardId: s.id } });
+    return hits[0].id;
+  }
+
+  private async benefitUsed(userId: string, e: SyncEvent, now: Date): Promise<string> {
+    const d = e.detail as unknown as BenefitUseDetail;
+    const walletCardId = await this.walletCardFor(userId, e);
+    if (!walletCardId) return 'UNKNOWN_CARD';
+    const benefits = await this.prisma.userBenefit.findMany({ where: { walletCardId, enabled: true }, include: { category: { select: { slug: true } } } });
+    const ub = matchUserBenefit(d, benefits.map((b) => ({ ...b, categorySlug: b.category?.slug ?? null })));
+    if (!ub) return 'UNMATCHED';
+    await this.prisma.benefitUsage.create({
+      data: { userBenefitId: ub.id, periodStart: new Date(d.periodStart), amountCents: d.amountCents, usedOn: new Date(e.occurredAt), source: 'BENEFITSYNC', status: 'CONFIRMED', detectionMethod: 'BSYNC', confidence: d.source === 'USER' ? 60 : (e.reliability ?? 70), verification: d.source === 'API' || d.source === 'AGENT' ? 'VERIFIED' : 'UNVERIFIED', note: `BenefitSync (${d.source.toLowerCase()}): ${d.name}`.slice(0, 200), evidence: { eventId: e.id, definition: d.definitionCode } },
+    });
+    void now;
+    return 'APPLIED';
+  }
+
+  private async offerEvent(userId: string, link: { offerAccountId: string | null } | null, e: SyncEvent, now: Date): Promise<string> {
+    const accountId = link?.offerAccountId ?? (await this.prisma.benefitSyncLink.findFirst({ where: { userId, remoteMemberId: e.member.id, offerAccountId: { not: null } } }))?.offerAccountId;
+    if (!accountId) return 'NO_OFFER_ACCOUNT';
+    const d = e.detail as unknown as OfferDetail;
+    const account = await this.offers.loadAccount(userId, accountId);
+    const item = offerItem(e, d);
+    await this.offers.applyInventory(account, { items: [item], cards: [{ cardKey: item.cardKey, label: e.subject?.label ?? e.subject?.type ?? 'Card', lastFour: e.subject?.last4 ?? null }] }, { source: 'BENEFITSYNC', actor: 'SYSTEM', now, partial: true });
+    const stored = await this.prisma.offerSnapshotItem.findFirst({ where: { accountId, externalId: d.offerId } });
+    if (!stored) return 'APPLIED';
+    if (d.state === 'USED' && stored.status !== 'REDEEMED') await this.prisma.offerSnapshotItem.update({ where: { id: stored.id }, data: { status: 'REDEEMED' } });
+    if (e.type === 'OfferEnrollmentResult') {
+      if (d.status === 'DONE') {
+        await this.prisma.offerSnapshotItem.update({ where: { id: stored.id }, data: { status: 'ENROLLED', enrolledAt: now, decision: 'ENROLLED', decisionReason: 'Added by BenefitSync after your approval, and confirmed.' } });
+        await this.enrollment.ensureUserOffer(stored.id, { by: 'USER', source: 'BENEFITSYNC' });
+      } else if (d.status === 'FAILED' || d.status === 'EXPIRED') await this.prisma.offerSnapshotItem.update({ where: { id: stored.id }, data: { decision: 'FAILED', decisionReason: `BenefitSync: ${d.result ?? d.status}`.slice(0, 200) } });
+    } else if (item.enrolled && stored.status === 'AVAILABLE') {
+      await this.prisma.offerSnapshotItem.update({ where: { id: stored.id }, data: { status: 'ENROLLED', enrolledAt: now, decision: 'ENROLLED', decisionReason: 'Shown as added by the issuer (via BenefitSync).' } });
+      await this.enrollment.ensureUserOffer(stored.id, { by: 'USER', source: 'BENEFITSYNC' });
+    }
+    return 'APPLIED';
+  }
+}

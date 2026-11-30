@@ -128,3 +128,7 @@ These coming-soon pages are now real ([loyalty-tracker-spreadsheet.md](loyalty-t
 
 Also new on existing pages: the household summary on the Loyalty overview, cash-back balances on Shopping Programs, the redemption planner on Planning, and the tracker import and export on Import.
 
+
+## 7. Update (2026-11-29): LoyaltySync
+
+`/settings/integrations` is no longer a coming-soon page. It lists LoyaltySync connections (state, notices and "Act on it" links, Sync now, Resume and Disconnect) and starts new ones on LoyaltySync's own consent page. When LoyaltySync is not configured, it says so and points to the other sources. See [loyaltysync-architecture.md](loyaltysync-architecture.md).

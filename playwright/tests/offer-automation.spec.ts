@@ -22,7 +22,7 @@ async function setup(request: APIRequestContext) {
   void card;
   const acct = await request.post('/api/v1/offer-automation/accounts', {
     headers: auth(u.token),
-    data: { issuerId, holderLabel: 'Alex Gold', connectorKind: 'MOCK', username: `pw${Date.now()}`, password: 'e2e-mock-password', automationOptIn: true, ackTermsRisk: true, walletCardIds: [wc.id] },
+    data: { issuerId, holderLabel: 'Alex Gold', connectorKind: 'MOCK', automationOptIn: true, ackTermsRisk: true, walletCardIds: [wc.id] },
   });
   expect(acct.status(), await acct.text()).toBe(201);
   return { ...u, walletCardId: wc.id as string, issuerId, accountId: (await acct.json()).id as string };
@@ -110,7 +110,7 @@ test.describe('Offer automation', () => {
     await expect(page.getByTestId('inbox-item').filter({ hasText: 'DraftKings' })).toContainText('Ignored');
   });
 
-  test('PW-OA-04 accounts: the risk note, the acknowledgement, and an extension token shown once', async ({ page, request }) => {
+  test('PW-OA-04 accounts: no sign-ins in PointWise (BenefitSync instead), the demo acknowledgement, and an extension token shown once', async ({ page, request }) => {
     const u = await setup(request);
     await uiLogin(page, u.email);
     await page.goto('/offers/automation');
@@ -118,17 +118,12 @@ test.describe('Offer automation', () => {
     const acct = page.getByTestId('account').first();
     await expect(acct).toContainText('Alex Gold');
     await expect(acct).toContainText('Healthy');
-    await expect(acct).not.toContainText('e2e-mock-password');
     await page.getByRole('button', { name: 'Add Account' }).click();
-    await page.locator('#oa-kind').selectOption('ISSUER_LOGIN');
-    await expect(page.getByTestId('risk-note')).toContainText('may lock the account');
-    await expect(page.getByTestId('risk-note')).toContainText('never been tested against the real sites');
-    await page.locator('#oa-issuer').selectOption({ index: 1 });
-    await page.locator('#oa-holder').fill('Chase login');
-    await page.locator('#oa-user').fill('someone');
-    await page.locator('#oa-pass').fill('a-password-1');
-    await page.getByTestId('add-account').click();
-    await expect(page.getByRole('alert').or(page.getByText(/no connector|terms-risk/i)).first()).toBeVisible();
+    await expect(page.getByTestId('benefitsync-note')).toContainText('PointWise never signs in to your bank');
+    await expect(page.locator('#oa-kind option[value="ISSUER_LOGIN"]')).toHaveCount(0);
+    await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    await page.locator('#oa-kind').selectOption('MOCK');
+    await expect(page.getByTestId('risk-note')).toContainText('fictional');
     await page.getByTestId('new-token').click();
     await expect(page.getByTestId('token-once')).toContainText('pw_pat_');
     await noSeriousA11y(page);

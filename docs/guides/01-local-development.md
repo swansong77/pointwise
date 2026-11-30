@@ -158,6 +158,48 @@ Or run the backend tests entirely inside Docker, without installing Node: `docke
 
 Test files sit next to what they test: `backend/test/unit`, `backend/test/integration`, `frontend/src/**/*.test.tsx`, `playwright/tests`, `cypress/cypress/e2e`.
 
+## LoyaltySync (optional)
+
+[LoyaltySync](../loyaltysync-architecture.md) is a separate service that keeps loyalty balances up to date and sends them to PointWise as signed events. PointWise itself never signs in to a loyalty program. LoyaltySync is off unless you turn it on.
+
+1. Put the shared values in `.env`. The key must look like `lsk_<prefix>_<secret>`:
+
+   ```
+   LOYALTYSYNC_URL=http://loyaltysync:4100
+   LOYALTYSYNC_API_KEY=lsk_pointwise01_<at least 16 random characters>
+   LOYALTYSYNC_WEBHOOK_SECRET=<at least 32 random characters>
+   LS_MASTER_KEY=<at least 32 random characters>
+   ```
+
+2. Start it: `docker compose --profile loyaltysync up -d`. This adds `loyaltysync` on port 4100 and `loyaltysync-worker`. At first start it creates its own `loyaltysync` database and registers PointWise as a tenant from the values above.
+3. To try it without any real program, add the fictional provider. Set `LS_MOCK_PROVIDER_URL=http://loyaltysync-mock:4199` and `LS_MOCK_PROVIDER_PUBLIC_URL=http://localhost:4199`, then add `--profile loyaltysync-demo`.
+4. Open **Settings → Integrations**, choose **Mock Airline (demo) — Account pages**, and pick an account. On LoyaltySync's page, sign in with `demo` / `demo-pass`. Two other test users exist: `mfa` / `mfa-pass` asks for code `123456`, and `captcha` shows a CAPTCHA, which LoyaltySync stops on.
+5. Mailbox sync needs free OAuth clients: `LS_GOOGLE_CLIENT_ID`/`_SECRET` or `LS_MICROSOFT_CLIENT_ID`/`_SECRET`, with the redirect URI `<LS_PUBLIC_URL>/oauth/callback`.
+6. Operator API: send `Authorization: Bearer $LS_ADMIN_KEY` to `/v1/admin/providers/health` (also served as an `.html` page), `/v1/admin/audit` and `PUT /v1/admin/providers/:provider/:tier` (terms review, frequency, caps).
+7. Run its tests from `loyaltysync/`. The integration tests use a `loyaltysync_test` database on the local Postgres:
+
+   ```
+   npm test
+   npm run test:integration
+   npm run core:check
+   ```
+
+## BenefitSync (optional)
+
+[BenefitSync](../benefitsync-architecture.md) tracks card benefits and merchant offers and, when you allow it, adds the offers you approve. PointWise never signs in to an issuer.
+
+1. In `.env`, set `BENEFITSYNC_URL=http://benefitsync:4200`, `BENEFITSYNC_API_KEY=lsk_<prefix>_<16+ random>`, `BENEFITSYNC_WEBHOOK_SECRET=<32+ random>` and `BS_MASTER_KEY=<32+ random>`.
+2. Start it: `docker compose --profile benefitsync up -d` (port 4200). For the fictional issuer, set `BS_MOCK_ISSUER_URL=http://benefitsync-mock:4299` and `BS_MOCK_ISSUER_PUBLIC_URL=http://localhost:4299`, then add `--profile benefitsync-demo`.
+3. In **Settings → Integrations**, choose **Mock Bank (demo)**. On BenefitSync's page, tick "also add offers I approve" if you want that, and sign in with `demo` / `demo-pass`. Its offers appear in Offers → Automation. Approving one sends it to BenefitSync, which adds it on its next run.
+4. Both services share [sync-platform](../sync-platform.md). After editing it, run `cd sync-platform && npm run sync:all`. `npm run check:all` must pass.
+5. Tests, from `benefitsync/`, use a `benefitsync_test` database:
+
+   ```
+   npm test
+   npm run test:integration
+   npm run platform:check
+   ```
+
 ## When something goes wrong
 
 | Symptom | Fix |

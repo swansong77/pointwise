@@ -8,30 +8,30 @@ import { InvItem, StoredItem, contentHash, diffInventory, inventoryHash } from '
 import { AutoFilter, EnrollmentModeName, SmartContext, decide, duplicateCounts } from '../domain/offer-smart-enroll';
 import { DAILY_RUN_CAP, FailureKind, MAX_ATTEMPTS, STALE_RUN_MS, healthAfterFailure, isDue, isStaleRun, pacingDelayMs, retryDelay } from '../domain/offer-sync-plan';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ConnectorContext, ConnectorError, ConnectorRegistry, InventoryResult, OfferConnector, SessionBlob, connectorsEnabled } from './connector';
-import { openCredentials, openSession, openText, redact, sealSession, sealText, sessionUsable } from './credential-vault';
+import { ConnectorContext, ConnectorError, ConnectorRegistry, InventoryResult, OfferConnector } from './connector';
 import { EnrollmentService } from './enrollment.service';
+import { OFFER_REMOTE, RemoteOffers } from './remote';
+import { redact } from './redact';
 
 export const CONNECTORS = 'OFFER_CONNECTORS';
 
 type AccountFull = OfferAccount & { issuer: { id: string; name: string; offersUrl: string | null }; cards: Array<{ walletCardId: string; walletCard: { lastFour: string | null } }> };
 
-/** A live connection to one account, kept for the length of one run so a sync can log in once and enroll in the same session. */
+/** The in-process source used for one run (the mock issuer); never a session or a credential. */
 export interface Handle {
   connector: OfferConnector;
-  session: SessionBlob;
   ctx: ConnectorContext;
 }
 
-export type LoginOutcome = { ok: true; handle: Handle } | { ok: false; kind: FailureKind; message: string; needsMfa?: boolean };
-
-const SOURCE_BY_KIND: Record<string, OfferSource> = { MOCK: 'CONNECTOR', ISSUER_LOGIN: 'CONNECTOR', EXTENSION: 'EXTENSION', EMAIL: 'EMAIL', MANUAL: 'USER_ENTERED' };
+const SOURCE_BY_KIND: Record<string, OfferSource> = { MOCK: 'CONNECTOR', ISSUER_LOGIN: 'CONNECTOR', BENEFITSYNC: 'BENEFITSYNC', EXTENSION: 'EXTENSION', EMAIL: 'EMAIL', MANUAL: 'USER_ENTERED' };
+export const MOVED_TO_BENEFITSYNC = 'Issuer sign-ins moved out of PointWise to BenefitSync. Connect this account through BenefitSync in Settings → Integrations.';
 const noWait = () => process.env.NODE_ENV === 'test' || process.env.OFFER_SYNC_PACING === 'off';
 
 /**
- * The one pipeline for scheduled, manual and retried syncs and for snapshots pushed by the extension, email or a
- * paste: login, read the inventory and the enrollments, diff against the previous snapshot, score, decide, enroll
- * according to the member's mode and rules, notify. Every step is written to the OfferEvent audit trail.
+ * The one pipeline for scheduled, manual and retried syncs and for inventories pushed by BenefitSync, the extension,
+ * email or a paste: read the inventory, diff against the previous snapshot, score, decide, enroll according to the
+ * member's mode and rules, notify. Every step is written to the OfferEvent audit trail. PointWise signs in nowhere:
+ * a BenefitSync account's sync is a request to BenefitSync, whose results come back as signed events.
  */
 @Injectable()
 export class OfferSyncService {
@@ -42,6 +42,7 @@ export class OfferSyncService {
     private readonly notifications: NotificationsService,
     @Inject(CONNECTORS) private readonly registry: ConnectorRegistry,
     @Inject(forwardRef(() => EnrollmentService)) private readonly enrollment: EnrollmentService,
+    @Inject(OFFER_REMOTE) private readonly remote: RemoteOffers,
   ) {}
 
   // ───────────── helpers ─────────────
@@ -60,73 +61,30 @@ export class OfferSyncService {
     return a;
   }
 
-  connectorFor(a: { connectorKind: string; issuer: { name: string } }): OfferConnector | null {
+  connectorFor(a: { connectorKind: string }): OfferConnector | null {
     if (a.connectorKind === 'MOCK') return process.env.OFFER_MOCK_ENABLED === 'false' ? null : (this.registry.get('mock') ?? null);
-    if (a.connectorKind === 'ISSUER_LOGIN') return this.registry.forIssuer(a.issuer.name) ?? null;
     return null;
   }
 
-  /** Whether the server may log in to this account: a login connector, opted in, and (for real issuers) the server switch is on. */
-  canLogin(a: { connectorKind: string; automationOptIn: boolean; credentialEnc: string | null; issuer: { name: string } }): { ok: boolean; reason?: string } {
-    if (a.connectorKind !== 'MOCK' && a.connectorKind !== 'ISSUER_LOGIN') return { ok: false, reason: 'This account is fed by the extension, email or manual entry, not a server login.' };
-    if (a.connectorKind === 'ISSUER_LOGIN' && !connectorsEnabled()) return { ok: false, reason: 'Issuer logins are switched off on this server (OFFER_CONNECTORS_ENABLED).' };
-    if (!a.automationOptIn) return { ok: false, reason: 'Server-side login is not enabled for this account.' };
-    if (!a.credentialEnc) return { ok: false, reason: 'No login is saved for this account.' };
-    if (!this.connectorFor(a)) return { ok: false, reason: 'There is no connector for this issuer.' };
+  /**
+   * Whether this account can be synced from here: the mock issuer (opted in), or a BenefitSync connection (the sync is
+   * a request to BenefitSync). Server-side issuer sign-ins no longer exist in PointWise.
+   */
+  canSync(a: { connectorKind: string; automationOptIn: boolean }): { ok: boolean; remote?: boolean; reason?: string } {
+    if (a.connectorKind === 'BENEFITSYNC') return this.remote.configured() ? { ok: true, remote: true } : { ok: false, reason: 'BenefitSync is not configured on this PointWise.' };
+    if (a.connectorKind === 'ISSUER_LOGIN') return { ok: false, reason: MOVED_TO_BENEFITSYNC };
+    if (a.connectorKind !== 'MOCK') return { ok: false, reason: 'This account is fed by the extension, email or manual entry.' };
+    if (!a.automationOptIn) return { ok: false, reason: 'Automatic reading is not turned on for this account.' };
+    if (!this.connectorFor(a)) return { ok: false, reason: 'The mock issuer is switched off.' };
     return { ok: true };
   }
 
-  private ctxFor(a: AccountFull): ConnectorContext {
-    return { accountLabel: a.holderLabel, offersUrl: a.issuer.offersUrl };
+  ctxFor(a: { id: string; holderLabel: string; issuer: { offersUrl: string | null } }): ConnectorContext {
+    return { accountId: a.id, accountLabel: a.holderLabel, offersUrl: a.issuer.offersUrl };
   }
 
-  /** Uses the stored session if it is still good, otherwise logs in. Never throws; reports why a login did not complete. */
-  async ensureSession(a: AccountFull, now = new Date()): Promise<LoginOutcome> {
-    const check = this.canLogin(a);
-    if (!check.ok) return { ok: false, kind: 'DISABLED', message: check.reason! };
-    if (a.lockedAt) return { ok: false, kind: 'LOCKED', message: 'This account is locked after repeated login failures. Re-enable it in Accounts.' };
-    const connector = this.connectorFor(a)!;
-    const ctx = this.ctxFor(a);
-    if (a.sessionEnc) {
-      try {
-        const stored = openSession(a.sessionEnc);
-        if (sessionUsable(stored, now)) return { ok: true, handle: { connector, session: stored, ctx } };
-      } catch {
-        // an unreadable blob is treated as no session
-      }
-    }
-    const creds = openCredentials(a.credentialEnc!);
-    let deviceTrust: string | undefined;
-    try {
-      deviceTrust = a.deviceTrustEnc ? openText(a.deviceTrustEnc) : undefined;
-    } catch {
-      deviceTrust = undefined;
-    }
-    try {
-      const res = await connector.login(creds, ctx, deviceTrust);
-      if (res.ok) {
-        await this.prisma.offerAccount.update({ where: { id: a.id }, data: { sessionEnc: sealSession(res.session), sessionExpiresAt: new Date(res.session.expiresAt), lastLoginAt: now, failedLogins: 0, syncHealth: 'HEALTHY', lastError: null, deviceTrustEnc: res.session.deviceTrust ? sealText(res.session.deviceTrust) : a.deviceTrustEnc } });
-        return { ok: true, handle: { connector, session: res.session, ctx } };
-      }
-      if (res.needsMfa) {
-        await this.prisma.offerAccount.update({ where: { id: a.id }, data: { sessionEnc: sealSession(res.session), sessionExpiresAt: new Date(res.session.expiresAt), syncHealth: 'NEEDS_MFA', lastError: `Waiting for your ${res.method.toLowerCase()} verification code.` } });
-        return { ok: false, kind: 'MFA_REQUIRED', needsMfa: true, message: `Enter the ${res.method === 'PASSKEY' ? 'passkey approval in your own browser' : 'verification code'} to continue.` };
-      }
-      await this.failAccount(a, res.kind, res.message);
-      return { ok: false, kind: res.kind, message: res.message };
-    } catch (e) {
-      const kind = e instanceof ConnectorError ? e.kind : 'NETWORK';
-      const message = e instanceof Error ? e.message : 'Login failed';
-      await this.failAccount(a, kind, message);
-      return { ok: false, kind, message };
-    }
-  }
-
-  private async failAccount(a: Pick<OfferAccount, 'id' | 'failedLogins'>, kind: FailureKind, message: string) {
-    const loginFailure = kind === 'BAD_CREDENTIALS' || kind === 'MFA_FAILED';
-    const failed = a.failedLogins + (loginFailure ? 1 : 0);
-    const health = healthAfterFailure(kind, failed);
-    await this.prisma.offerAccount.update({ where: { id: a.id }, data: { failedLogins: failed, syncHealth: health, lastError: message.slice(0, 300), lockedAt: health === 'LOCKED' ? new Date() : undefined, sessionEnc: kind === 'SESSION_TIMEOUT' ? null : undefined } });
+  private async failAccount(a: Pick<OfferAccount, 'id'>, kind: FailureKind, message: string) {
+    await this.prisma.offerAccount.update({ where: { id: a.id }, data: { syncHealth: healthAfterFailure(kind, 0), lastError: message.slice(0, 300) } });
   }
 
   // ───────────── starting runs ─────────────
@@ -140,7 +98,7 @@ export class OfferSyncService {
     const runs: OfferSyncRun[] = [];
     const skipped: Array<{ accountId: string; holder: string; reason: string }> = [];
     for (const a of accounts) {
-      const check = this.canLogin(a);
+      const check = this.canSync(a);
       if (!check.ok) {
         skipped.push({ accountId: a.id, holder: a.holderLabel, reason: check.reason! });
         continue;
@@ -170,38 +128,25 @@ export class OfferSyncService {
     const account = await this.prisma.offerAccount.findUnique({ where: { id: run.accountId }, include: { issuer: { select: { id: true, name: true, offersUrl: true } }, cards: { include: { walletCard: { select: { lastFour: true } } } } } });
     if (!account) return this.finish(run.id, 'FAILED', { error: 'The account was removed.' });
     const set = (progress: string, data: Prisma.OfferSyncRunUpdateInput = {}) => this.prisma.offerSyncRun.update({ where: { id: run.id }, data: { progress, ...data } });
-    await set('Logging in', { status: 'RUNNING', startedAt: now });
-    const login = await this.ensureSession(account, now);
-    if (!login.ok) {
-      await this.event(run.userId, 'SYNC', 'SYSTEM', { action: 'login-failed', accountId: account.id, kind: login.kind, message: login.message, runId });
-      if (login.needsMfa) return this.finish(run.id, 'NEEDS_MFA', { error: login.message });
-      await this.notifyFailure(run.userId, account, login.message, now);
-      return this.finish(run.id, 'FAILED', { error: login.message, kind: login.kind });
-    }
-    let handle = login.handle;
-    try {
-      await set('Opening the offers page');
-      await set('Reading the offer inventory');
-      let inv: InventoryResult;
+    await set('Starting', { status: 'RUNNING', startedAt: now });
+    if (account.connectorKind === 'BENEFITSYNC') {
+      // BenefitSync decides when it is safe to read (its own governor); the results come back as signed events
       try {
-        inv = await handle.connector.fetchInventory(handle.session, handle.ctx);
+        const r = await this.remote.requestSync(account.id);
+        await this.event(run.userId, 'SYNC', 'SYSTEM', { action: 'requested', accountId: account.id, via: 'benefitsync', status: r.status, decision: r.decision, runId });
+        return this.finish(run.id, r.status === 'OK' || r.status === 'PARTIAL' ? 'SUCCESS' : 'PARTIAL', { messages: [{ benefitsync: r.status, decision: r.decision }] as never });
       } catch (e) {
-        // the issuer ended a session we thought was good: drop it and log in once more
-        if (!(e instanceof ConnectorError) || e.kind !== 'SESSION_TIMEOUT') throw e;
-        await this.prisma.offerAccount.update({ where: { id: account.id }, data: { sessionEnc: null, sessionExpiresAt: null } });
-        const fresh = await this.ensureSession({ ...account, sessionEnc: null }, now);
-        if (!fresh.ok) {
-          if (fresh.needsMfa) return this.finish(run.id, 'NEEDS_MFA', { error: fresh.message });
-          await this.notifyFailure(run.userId, account, fresh.message, now);
-          return this.finish(run.id, 'FAILED', { error: fresh.message, kind: fresh.kind });
-        }
-        handle = fresh.handle;
-        inv = await handle.connector.fetchInventory(handle.session, handle.ctx);
+        const message = e instanceof Error ? e.message : 'BenefitSync could not be reached';
+        return this.finish(run.id, 'FAILED', { error: message, kind: 'NETWORK' });
       }
-      await set('Reading existing enrollments');
-      const enrolled = await handle.connector.fetchEnrollments(handle.session, handle.ctx);
-      const enrolledKeys = new Set(enrolled.map((e) => `${e.cardKey}|${e.externalId}`));
-      const items = inv.items.map((i) => (enrolledKeys.has(`${i.cardKey}|${i.externalId}`) ? { ...i, enrolled: true } : i));
+    }
+    const connector = this.connectorFor(account);
+    if (!connector) return this.finish(run.id, 'FAILED', { error: this.canSync(account).reason ?? 'There is no source for this account.', kind: 'DISABLED' });
+    const handle: Handle = { connector, ctx: this.ctxFor(account) };
+    try {
+      await set('Reading the offer inventory');
+      const inv = await connector.fetchInventory(handle.ctx);
+      const items = inv.items;
       await set('Comparing with the previous snapshot');
       const result = await this.applyInventory(account, { items, cards: inv.cards }, { source: 'CONNECTOR', actor: 'SYSTEM', run, now, handle });
       await this.prisma.offerAccount.update({ where: { id: account.id }, data: { lastSyncAt: now, syncHealth: result.warnings.length ? 'DEGRADED' : 'HEALTHY', lastError: null } });
@@ -321,7 +266,7 @@ export class OfferSyncService {
 
     // enrollment: automatic mode enrolls what the member's rules and filter allow; other accounts queue it for the extension
     if (toEnroll.length) {
-      const lo = this.canLogin(account).ok && opts.handle;
+      const lo = this.canSync(account).ok && opts.handle;
       if (lo) {
         const r = await this.enrollment.enroll(userId, toEnroll, { actor: 'SYSTEM', mode: 'AUTO', handle: opts.handle, now });
         out.enrolled += r.filter((x) => x.result === 'SUCCESS' || x.result === 'ALREADY_ADDED').length;
@@ -392,38 +337,14 @@ export class OfferSyncService {
     return { ctx, spendMerchants: new Set(count.keys()) };
   }
 
-  // ───────────── MFA ─────────────
-
-  /** Completes a sync that stopped for a verification code, then runs it again. */
-  async submitMfa(userId: string, accountId: string, code: string, wait = true) {
-    const a = await this.loadAccount(userId, accountId);
-    if (!a.sessionEnc) throw new BadRequestException('No verification is pending for this account.');
-    const connector = this.connectorFor(a);
-    if (!connector) throw new BadRequestException('There is no connector for this account.');
-    const pending = openSession(a.sessionEnc);
-    if (!pending.pendingMfa) throw new BadRequestException('No verification is pending for this account.');
-    const res = await connector.submitMfa(pending, code.trim(), this.ctxFor(a));
-    if (!res.ok) {
-      const kind = 'kind' in res ? res.kind : 'MFA_FAILED';
-      const message = 'message' in res ? res.message : 'That code was not accepted.';
-      await this.failAccount(a, kind, message);
-      await this.event(userId, 'SYNC', 'USER', { action: 'mfa-failed', accountId });
-      return { ok: false as const, message, health: healthAfterFailure(kind, a.failedLogins + 1) };
-    }
-    await this.prisma.offerAccount.update({ where: { id: a.id }, data: { sessionEnc: sealSession(res.session), sessionExpiresAt: new Date(res.session.expiresAt), lastLoginAt: new Date(), failedLogins: 0, syncHealth: 'HEALTHY', lastError: null, deviceTrustEnc: res.session.deviceTrust ? sealText(res.session.deviceTrust) : a.deviceTrustEnc } });
-    await this.event(userId, 'SYNC', 'USER', { action: 'mfa-ok', accountId });
-    const started = await this.start(userId, { accountId, trigger: 'MANUAL', wait });
-    return { ok: true as const, ...started };
-  }
-
   // ───────────── scheduled work ─────────────
 
   /** Starts scheduled runs for every login account that is due (daily at its local hour, weekly, monthly). */
   async runDue(now: Date, onlyUserId?: string): Promise<number> {
-    const accounts = await this.prisma.offerAccount.findMany({ where: { ...(onlyUserId ? { userId: onlyUserId } : {}), connectorKind: { in: ['MOCK', 'ISSUER_LOGIN'] }, automationOptIn: true, cadence: { not: 'MANUAL' }, lockedAt: null }, include: { issuer: { select: { id: true, name: true, offersUrl: true } }, cards: { include: { walletCard: { select: { lastFour: true } } } } } });
+    const accounts = await this.prisma.offerAccount.findMany({ where: { ...(onlyUserId ? { userId: onlyUserId } : {}), connectorKind: 'MOCK', automationOptIn: true, cadence: { not: 'MANUAL' }, lockedAt: null }, include: { issuer: { select: { id: true, name: true, offersUrl: true } }, cards: { include: { walletCard: { select: { lastFour: true } } } } } });
     let n = 0;
     for (const a of accounts) {
-      if (!this.canLogin(a).ok) continue;
+      if (!this.canSync(a).ok) continue;
       const lastScheduled = await this.prisma.offerSyncRun.findFirst({ where: { accountId: a.id, trigger: 'SCHEDULED' }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
       if (!isDue(a, lastScheduled?.createdAt ?? null, now)) continue;
       const today = await this.prisma.offerSyncRun.count({ where: { accountId: a.id, createdAt: { gte: new Date(now.getTime() - 86_400_000) } } });

@@ -1,0 +1,71 @@
+/**
+ * HTTP client for the separate LoyaltySync service. Off unless LOYALTYSYNC_URL and LOYALTYSYNC_API_KEY are set.
+ * What PointWise sends: opaque household/member references (HMACs of its ids), a display name, and which account to
+ * connect. Never credentials — the member types those into LoyaltySync's own page.
+ */
+import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { createHmac } from 'crypto';
+
+export interface LsLinkView {
+  id: string;
+  provider: string;
+  tier: 'API' | 'EMAIL' | 'AGENT';
+  status: string;
+  lastSyncAt: string | null;
+  lastSuccessAt: string | null;
+  nextRunAt: string | null;
+  backoffUntil: string | null;
+  disabledReason: string | null;
+}
+
+export const loyaltySyncConfigured = () => !!(process.env.LOYALTYSYNC_URL && process.env.LOYALTYSYNC_API_KEY && process.env.LOYALTYSYNC_WEBHOOK_SECRET);
+
+@Injectable()
+export class LoyaltySyncClient {
+  private get base() {
+    return (process.env.LOYALTYSYNC_URL ?? '').replace(/\/$/, '');
+  }
+
+  /** Stable, opaque reference for a PointWise id: LoyaltySync never learns PointWise's own ids. */
+  ref(kind: 'household' | 'member', id: string): string {
+    return `${kind[0]}_${createHmac('sha256', process.env.LOYALTYSYNC_WEBHOOK_SECRET ?? '').update(`${kind}:${id}`).digest('hex').slice(0, 32)}`;
+  }
+
+  private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
+    if (!loyaltySyncConfigured()) throw new ServiceUnavailableException('LoyaltySync is not configured');
+    let r: Response;
+    try {
+      r = await fetch(`${this.base}${path}`, { method, headers: { Authorization: `Bearer ${process.env.LOYALTYSYNC_API_KEY}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+    } catch {
+      throw new ServiceUnavailableException('LoyaltySync is unreachable');
+    }
+    const text = await r.text();
+    if (!r.ok) throw new BadGatewayException(`LoyaltySync: ${(() => { try { return JSON.parse(text).message; } catch { return r.status; } })()}`);
+    return (text ? JSON.parse(text) : null) as T;
+  }
+
+  household(userId: string, name: string) {
+    return this.call<{ id: string }>('PUT', `/v1/households/${this.ref('household', userId)}`, { name });
+  }
+  member(householdId: string, profileId: string, displayName: string, relationship: string) {
+    return this.call<{ id: string }>('POST', `/v1/households/${householdId}/members`, { displayName, relationship, externalRef: this.ref('member', profileId) });
+  }
+  createLink(memberId: string, provider: string, tier: string) {
+    return this.call<{ link: LsLinkView; connectUrl: string }>('POST', '/v1/links', { memberId, provider, tier });
+  }
+  link(id: string) {
+    return this.call<LsLinkView>('GET', `/v1/links/${id}`);
+  }
+  sync(id: string) {
+    return this.call<{ status: string; decision: string }>('POST', `/v1/links/${id}/sync`);
+  }
+  resume(id: string) {
+    return this.call<{ status: string; decision: string }>('POST', `/v1/links/${id}/resume`);
+  }
+  disconnect(id: string) {
+    return this.call<{ revoked: boolean }>('DELETE', `/v1/links/${id}`);
+  }
+  providers() {
+    return this.call<{ connectors: Array<{ provider: string; tier: string; name: string; kinds: string[] }> }>('GET', '/v1/providers');
+  }
+}

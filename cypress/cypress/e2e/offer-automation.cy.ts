@@ -3,7 +3,7 @@ const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
 const V = '/api/v1/offer-automation';
 
 describe('Offer automation API', () => {
-  it('CY-OA-01 add a mock account, sync, see scored offers, approve one, read the audit trail; credentials never come back', () => {
+  it('CY-OA-01 add a mock account, sync, see scored offers, approve one, read the audit trail; no credentials anywhere', () => {
     const email = `cy.oa.${Date.now()}@e2e.test`;
     const password = 'cy-mock-password-9';
     cy.request('POST', '/api/v1/auth/register', { email, password: 'e2e-password-1', name: 'Offer Tester' }).then((reg) => {
@@ -11,8 +11,8 @@ describe('Offer automation API', () => {
       cy.request('/api/v1/cards/contoso-gold').then((card) => {
         cy.request('/api/v1/issuers').then((iss) => {
         cy.request({ method: 'POST', url: '/api/v1/wallet/cards', headers: auth(token), body: { cardId: card.body.id } }).then((w) => {
-          cy.request({ method: 'POST', url: `${V}/accounts`, headers: auth(token), body: { issuerId: iss.body[0].id, holderLabel: 'Cypress Gold', connectorKind: 'MOCK', username: `cy${Date.now()}`, password, automationOptIn: true, ackTermsRisk: true, walletCardIds: [w.body.id] } }).then((a) => {
-            expect(a.body.hasCredential).to.eq(true);
+          cy.request({ method: 'POST', url: `${V}/accounts`, headers: auth(token), body: { issuerId: iss.body[0].id, holderLabel: 'Cypress Gold', connectorKind: 'MOCK', automationOptIn: true, ackTermsRisk: true, walletCardIds: [w.body.id] } }).then((a) => {
+            expect(a.body).not.to.have.property('hasCredential');
             expect(JSON.stringify(a.body)).not.to.contain(password);
             const id = a.body.id as string;
             cy.request({ method: 'POST', url: `${V}/sync`, headers: auth(token), body: { accountId: id, wait: true } }).its('body.runs').should('have.length', 1);

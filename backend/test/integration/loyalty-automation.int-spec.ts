@@ -139,7 +139,10 @@ describe("TC-PROV: a lower-confidence source never overwrites a higher one", () 
     const sample = (await post("/loyalty/import/email-sample", { fromDomain: "e.marriott.com", subject: "Your Bonvoy summary", text: "Your current points balance is 92,000.", apply: true }).expect(200)).body;
     expect(sample.result.applied).toBeGreaterThanOrEqual(1);
     expect(await account()).toMatchObject({ balance: 92_000, balanceSource: "EMAIL", balanceReliability: 80 });
-    const pdf = makePdf([["Marriott Bonvoy Account Statement", "Statement period: 11/01/2026 - 11/30/2026", "Beginning balance 90,000", "11/10/2026  Hotel stay Courtyard  +3,000", "Ending balance 93,000"]]);
+    // the period ends after "now", so the statement counts as observed now (fresher than the email): a real disagreement
+    const us = (d: Date) => `${String(d.getUTCMonth() + 1).padStart(2, "0")}/${String(d.getUTCDate()).padStart(2, "0")}/${d.getUTCFullYear()}`;
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000);
+    const pdf = makePdf([["Marriott Bonvoy Account Statement", `Statement period: ${us(day(-28))} - ${us(day(2))}`, "Beginning balance 90,000", `${us(day(-10))}  Hotel stay Courtyard  +3,000`, "Ending balance 93,000"]]);
     const imp = (await api(app).post(`${V}/loyalty/import/statement`).set(bearer(token)).field("apply", "true").attach("file", pdf, "stmt.pdf").expect(200)).body;
     expect(imp).toMatchObject({ applied: true, program: "Marriott Bonvoy", opening: 90_000, closing: 93_000, validation: { status: "PASS" } });
     expect(imp.result.conflicts).toBe(1); // 93,000 (statement, 75) vs 92,000 (email, 80): sources disagree

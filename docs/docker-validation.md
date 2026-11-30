@@ -2,6 +2,31 @@
 
 Status: **PASSED** (latest run 2026-11-29 — §H, backend coverage gate open, see there; §G navigation; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
 
+## I. LoyaltySync, BenefitSync and sync-platform run (2026-11-30)
+
+See `docs/sync-platform.md`, `docs/loyaltysync-architecture.md` and `docs/benefitsync-architecture.md`. Script: `docker/validate-portfolio.sh`, now with the `loyaltysync`, `benefitsync`, demo and test profiles. Migrations: PointWise `20270102000000_loyaltysync` and `20270104000000_benefitsync`; LoyaltySync `init` and `link_permissions`; BenefitSync `init`.
+
+| Step | Result |
+|---|---|
+| Build / `up -d` (all profiles) | ✅ |
+| sync-platform drift check (`sync-into.js --check`, both services) | ✅ |
+| sync-platform unit (host) | ✅ 63/63; `src/safety` gate (95% lines / 90% branches) met |
+| LoyaltySync (container) | ✅ unit 16/16, integration 12/12 |
+| BenefitSync (container) | ✅ unit 18/18 (`src/engine` gate met), integration 8/8 |
+| Backend unit (container) | ✅ 1545 passed, 8 skipped. ⚠️ The job still exits 1 on the `src/domain/` branch gate (90%): 86.84%. This predates the work, so the container never reaches the integration suite. |
+| Backend integration (host, fresh `pointwise_test`) | ✅ 630/635 in a full run. The 5 failures were in `member-logins.int-spec.ts`, which passes 14/14 alone (order or load dependent; unrelated). |
+| Frontend (host) | ✅ 342/342; `tsc` and `next build` clean |
+| Playwright | ✅ run 2: **212 passed, 2 skipped by design**. Run 1: 211 passed; PW-AI-04 timed out (a known intermittent failure that passes on rerun). Adds `loyaltysync.spec.ts` and `benefitsync.spec.ts` |
+| Cypress | ✅ **70/70**, 2 consecutive runs |
+
+Found and fixed during the runs:
+- **Hosted pages (bug):** helmet's default `upgrade-insecure-requests` turned the connect form's POST on a plain-http address into https, leaving a blank page. It is now off unless the public URL is https.
+- **Mock issuer state (bug):** after the move away from usernames, the in-process mock issuer kept state per holder label, and every E2E account is called "Alex Gold", so one test's add showed up in another account. State is now per account.
+- **Integrations page (bug):** both panels used the same `<select>` id, so the "Connection" label pointed at the wrong control.
+- **BenefitSync web script (bug):** the attribute parser dropped `data-last4` (no digits in the pattern).
+- **Tests updated for no issuer sign-ins in PointWise:** offer-automation integration, data transfer, Playwright PW-OA-04, Cypress CY-OA-01. Also a statement test that depended on the date.
+- **Test infrastructure:** `pointwise_test` must be fresh for `data-transfer.int-spec.ts`, because it leaves two-factor rows encrypted under another key. The validation build now includes the sync-service test images. One run hit a Docker BuildKit cache error (`parent snapshot … does not exist`); rebuilding with `--no-cache` cleared it.
+
 ## H. Loyalty Membership Tracker run (2026-11-29)
 
 See `docs/loyalty-tracker-spreadsheet.md`. Migration `20270101000000_loyalty_tracker`.

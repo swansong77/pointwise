@@ -1,0 +1,37 @@
+# syntax=docker/dockerfile:1.7
+# BenefitSync: one image, two roles (ROLE=api serves HTTP and the hosted pages; ROLE=worker runs the scheduler).
+FROM node:22-bookworm-slim AS base
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+
+FROM base AS build
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund --omit=optional
+COPY prisma ./prisma
+RUN npx prisma generate
+COPY tsconfig.json tsconfig.build.json nest-cli.json ./
+COPY src ./src
+RUN npx nest build
+
+FROM build AS test
+COPY jest.config.js ./
+COPY test ./test
+COPY mock-site ./mock-site
+ENV NODE_ENV=test
+CMD ["sh", "-c", "npx jest --config jest.config.js --coverage && npx jest --config test/jest-integration.config.js --runInBand"]
+
+FROM base AS runtime
+ENV NODE_ENV=production
+COPY package.json package-lock.json ./
+# playwright-core (the browser driver) is optional: the default agent driver is plain HTTP
+RUN npm ci --omit=dev --omit=optional --no-audit --no-fund && npm cache clean --force
+COPY prisma ./prisma
+RUN npx prisma generate
+COPY scripts ./scripts
+COPY --from=build /app/dist ./dist
+RUN chown -R node:node /app
+USER node
+EXPOSE 4200
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=5 \
+  CMD node -e "if(process.env.ROLE==='worker')process.exit(0);fetch('http://127.0.0.1:'+(process.env.BS_PORT||4200)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["sh", "-c", "node scripts/ensure-db.js && npx prisma migrate deploy && node dist/main.js"]

@@ -1,12 +1,12 @@
 # Loyalty automation architecture
 
-_Date: 2026-11-29 · Related: [loyalty-tracker-spreadsheet.md](loyalty-tracker-spreadsheet.md), [card-refresh-engine.md](card-refresh-engine.md)_
+_Date: 2026-11-29 · Updated with [LoyaltySync](loyaltysync-architecture.md) · Related: [loyalty-tracker-spreadsheet.md](loyalty-tracker-spreadsheet.md), [card-refresh-engine.md](card-refresh-engine.md)_
 
 These are the ten roadmap items for automating loyalty data, with what exists today and how each one extends it. All of them are designed to plug into the current schema without redesigning it.
 
 **Constraints that apply to everything here**
 - **Free only.** Paid aggregators and APIs are described as options and are not built.
-- **No sign-ins, scraping or bots on issuer, airline, hotel or portal sites.** PointWise reads only what the member sends it (emails, statements, their own browser) or what a program publishes for that purpose.
+- **PointWise itself does no sign-ins, scraping or bots on issuer, airline, hotel or portal sites.** It reads what the member sends it (emails, statements, their own browser), what a program publishes for that purpose, and events from the separate LoyaltySync service, which does any automated reading under its own [safety rules](loyaltysync-sync-safety.md).
 - **Raw account data never goes to an AI provider.** Only the opt-in pseudonymized RedactedView may reach an allow-listed cloud model.
 
 ## The one contract every source uses
@@ -33,8 +33,8 @@ source ──► ParsedObservation[] ──► LoyaltyIngestService.apply(ctx) �
 
 | # | Item | Today | Design |
 |---|---|---|---|
-| 1 | Automated balance synchronization | `refresh-loyalty` job (hourly). It plans refreshes by priority and freshness (`domain/loyalty-refresh.ts`) and asks the member for the source it needs (forward an email, upload a statement, run the extension). | Keep the planner, and add source adapters behind it. Each adapter implements `refresh(account) → ParsedObservation[]`. Priority stays CRITICAL > HIGH > NORMAL > LOW, driven by value at risk and days to expiry. |
-| 2 | Reading balances from supported providers | No provider integration. Balances come from email, statements, the extension, manual entry and the spreadsheet import. | **Official program APIs**, where a program offers one to members: an OAuth adapter with `sourceType = OFFICIAL_API`, the token encrypted like other secrets (`common/crypto`), read-only scopes only. **Aggregators** (paid, so documented only): an adapter with `sourceType = AGGREGATOR`. Both feed `apply`. Never stored passwords; never a login made on the member's behalf. |
+| 1 | Automated balance synchronization | `refresh-loyalty` job (hourly) plans refreshes by priority and freshness and asks the member for a source. **Now also LoyaltySync:** a separate service whose scheduler syncs connected accounts under the [sync-safety rules](loyaltysync-sync-safety.md) and sends signed events to PointWise. | Done through LoyaltySync. PointWise never signs in; LoyaltySync does, with frequency tiers, activity scoring, adaptive backoff, session reuse and per-provider caps. |
+| 2 | Reading balances from supported providers | **LoyaltySync connector SDK** ([connector-sdk](loyaltysync-connector-sdk.md)): an API tier (OAuth + PKCE), an email tier (Gmail and Outlook read-only, plus forwarded mail) and an agent tier (a browser engine reading the member's own pages). Only the fictional mock provider and mailboxes are registered; real program connectors wait for a terms review. | Add a connector per provider after its terms are reviewed. Events land in `LoyaltyIngestService.apply` with `OFFICIAL_API` (API), `EMAIL` or `AGGREGATOR` (agent) provenance. |
 | 3 | Parsing email statements and loyalty updates | Done for every registry program: `domain/loyalty-email.ts` (`PROGRAM_RULES`, sender domains, tier lists), the live inbound address in `capture/capture.service.ts`, PDF statements in `domain/loyalty-statement.ts`, and a preview tester at `POST /loyalty/import/email-sample`. | Add rules for the new merchant, gas and entertainment programs as members forward samples. Rules stay data (sender domains plus patterns) with a `verified` flag, so adding one is a code-free change. |
 | 4 | Tracking certificate issuance automatically | Email rules recognise free-night, companion and upgrade notices (`CERT_RES`) and create certificates through `apply` (entity CERTIFICATE, `externalKey` for dedupe). | Extend `CERT_RES` to travel credits (TravelBank, vouchers) now that `TRAVEL_CREDIT` exists. Anniversary certificates can be *expected* from the card's renewal date (a card benefit), shown as "expected" until the email confirms them. |
 | 5 | Elite status qualification progress | `EliteStatus` keeps one row per qualification period (`progress`, `required`, `metric`, `maintained`). `eliteView` gives risk, pace and actions, and the email rules read tier and qualifying-night updates. | Store each progress observation as an `ADJUST`-style event on the status, so pace is computed from history instead of one number. A `STATUS_REQUAL` Chief of Staff item already exists. |

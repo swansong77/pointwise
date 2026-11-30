@@ -79,9 +79,4 @@ export const STUBS: Record<string, StubInfo> = {
     description: 'What each member can see and do.',
     related: [{ href: '/household', label: 'Members' }],
   },
-  '/settings/integrations': {
-    title: 'Integrations',
-    description: 'Connected data sources, imports and their sync state.',
-    related: [{ href: '/import', label: 'Import' }, { href: '/offers/automation?tab=sync', label: 'Sync status' }, { href: '/settings', label: 'Settings' }],
-  },
 };

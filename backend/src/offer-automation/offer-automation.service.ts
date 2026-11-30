@@ -9,10 +9,8 @@ import { parseOfferText } from '../domain/offer-import';
 import { nextRunAt, validTimezone } from '../domain/offer-sync-plan';
 import { normalizeMerchant } from '../domain/offer-enrollment-rules';
 import { WalletService } from '../wallet/wallet.service';
-import { CONNECTORS, OfferSyncService } from './offer-sync.service';
-import { ConnectorRegistry, connectorsEnabled } from './connector';
-import { credentialHint, sealCredentials } from './credential-vault';
-import { ISSUER_FLOWS } from './issuer-flows';
+import { CONNECTORS, MOVED_TO_BENEFITSYNC, OfferSyncService } from './offer-sync.service';
+import { ConnectorRegistry } from './connector';
 import { CreateOfferAccountDto, EnrollResultsDto, IngestSnapshotDto, InboxQuery, PolicyDto, RuleDto, UpdateOfferAccountDto } from './offer-automation.dto';
 import { EnrollmentService } from './enrollment.service';
 
@@ -34,23 +32,15 @@ export class OfferAutomationService {
 
   // ───────────── accounts ─────────────
 
-  private flowFor(issuerName: string) {
-    const n = issuerName.toLowerCase();
-    return ISSUER_FLOWS.find((f) => f.issuers.some((i) => i.toLowerCase() === n));
-  }
-
   /** An account as the API shows it: never any credential, session or device-trust data. */
   async view(a: Prisma.OfferAccountGetPayload<{ include: { issuer: { select: { id: true; name: true; offersUrl: true } }; cards: true } }>, now = new Date()) {
-    const flow = this.flowFor(a.issuer.name);
-    const check = this.sync.canLogin({ ...a, issuer: a.issuer });
+    const check = this.sync.canSync(a);
     return {
       id: a.id,
       issuer: { id: a.issuer.id, name: a.issuer.name, offersUrl: a.issuer.offersUrl },
       profileId: a.profileId,
       holderLabel: a.holderLabel,
       connectorKind: a.connectorKind,
-      hasCredential: !!a.credentialEnc,
-      credentialRef: a.credentialRef,
       mfaMethod: a.mfaMethod,
       syncHealth: a.syncHealth,
       lastLoginAt: a.lastLoginAt,
@@ -66,7 +56,7 @@ export class OfferAutomationService {
       canSync: check.ok,
       cannotSyncBecause: check.ok ? null : check.reason,
       walletCardIds: a.cards.map((c) => c.walletCardId),
-      connector: { verified: a.connectorKind === 'MOCK', unverifiedFlow: !!flow, termsNote: flow?.termsNote ?? null, serverSwitchOn: connectorsEnabled() },
+      viaBenefitSync: a.connectorKind === 'BENEFITSYNC',
     };
   }
 
@@ -93,24 +83,21 @@ export class OfferAutomationService {
     await this.assertCards(userId, dto.walletCardIds);
     const tz = dto.timezone ?? 'America/New_York';
     if (!validTimezone(tz)) throw new BadRequestException('Unknown time zone');
-    const login = dto.connectorKind === 'MOCK' || dto.connectorKind === 'ISSUER_LOGIN';
-    if (dto.connectorKind === 'ISSUER_LOGIN' && !this.flowFor(issuer.name)) throw new BadRequestException(`There is no connector for ${issuer.name}. Use the extension, email or manual entry.`);
+    if (dto.connectorKind === 'ISSUER_LOGIN') throw new BadRequestException(MOVED_TO_BENEFITSYNC);
     if (dto.connectorKind === 'MOCK' && process.env.OFFER_MOCK_ENABLED === 'false') throw new BadRequestException('The mock issuer is switched off.');
-    if (login && (!dto.username || !dto.password)) throw new BadRequestException('A username and password are needed for a server-side login.');
-    if (dto.automationOptIn && !dto.ackTermsRisk) throw new BadRequestException('Confirm that you have read the terms-risk note before turning on server-side login.');
+    if (dto.automationOptIn && !dto.ackTermsRisk) throw new BadRequestException('Confirm that you have read the note before turning on automatic reading.');
+    const auto = dto.connectorKind === 'MOCK';
     const a = await this.prisma.offerAccount.create({
       data: {
         userId, issuerId: issuer.id, profileId: dto.profileId ?? null, holderLabel: dto.holderLabel, connectorKind: dto.connectorKind,
-        credentialEnc: login ? sealCredentials({ username: dto.username!, password: dto.password! }) : null,
-        credentialRef: login ? credentialHint(dto.username!) : null,
         mfaMethod: dto.mfaMethod ?? 'NONE', cadence: dto.cadence ?? 'DAILY', syncHour: dto.syncHour ?? 2, timezone: tz,
         automationOptIn: !!dto.automationOptIn, optInAckAt: dto.automationOptIn ? new Date() : null,
-        syncHealth: login ? (dto.automationOptIn ? 'HEALTHY' : 'DISABLED') : 'HEALTHY',
+        syncHealth: auto ? (dto.automationOptIn ? 'HEALTHY' : 'DISABLED') : 'HEALTHY',
         cards: { create: (dto.walletCardIds ?? []).map((walletCardId) => ({ walletCardId })) },
       },
       include: this.include(),
     });
-    await this.sync.audit(userId, 'offer-account.create', 'OfferAccount', a.id, { issuer: issuer.name, connectorKind: dto.connectorKind, holder: dto.holderLabel, optIn: !!dto.automationOptIn, credential: login ? 'stored encrypted' : 'none' });
+    await this.sync.audit(userId, 'offer-account.create', 'OfferAccount', a.id, { issuer: issuer.name, connectorKind: dto.connectorKind, holder: dto.holderLabel, optIn: !!dto.automationOptIn });
     return this.view(a);
   }
 
@@ -127,27 +114,11 @@ export class OfferAutomationService {
       data.timezone = dto.timezone;
       changed.timezone = dto.timezone;
     }
-    if (dto.username !== undefined || dto.password !== undefined) {
-      if (!dto.username || !dto.password) throw new BadRequestException('Send the username and password together.');
-      if (a.connectorKind !== 'MOCK' && a.connectorKind !== 'ISSUER_LOGIN') throw new BadRequestException('This account does not use a login.');
-      data.credentialEnc = sealCredentials({ username: dto.username, password: dto.password });
-      data.credentialRef = credentialHint(dto.username);
-      data.sessionEnc = null;
-      data.sessionExpiresAt = null;
-      data.deviceTrustEnc = null;
-      data.failedLogins = 0;
-      data.lockedAt = null;
-      changed.credential = 'replaced (encrypted)';
-    }
     if (dto.automationOptIn !== undefined) {
-      if (dto.automationOptIn && !dto.ackTermsRisk && !a.optInAckAt) throw new BadRequestException('Confirm that you have read the terms-risk note before turning on server-side login.');
+      if (dto.automationOptIn && !dto.ackTermsRisk && !a.optInAckAt) throw new BadRequestException('Confirm that you have read the note before turning on automatic reading.');
       data.automationOptIn = dto.automationOptIn;
       if (dto.automationOptIn && dto.ackTermsRisk) data.optInAckAt = new Date();
-      if (!dto.automationOptIn) {
-        data.sessionEnc = null;
-        data.sessionExpiresAt = null;
-        data.syncHealth = 'DISABLED';
-      }
+      if (!dto.automationOptIn) data.syncHealth = 'DISABLED';
       changed.automationOptIn = dto.automationOptIn;
     }
     if (dto.unlock) {
@@ -168,11 +139,11 @@ export class OfferAutomationService {
     return this.view(upd);
   }
 
-  /** Forgets the stored login, session and device trust; the account stays and can be fed by other sources. */
+  /** Turns automatic reading off; the account stays and can be fed by other sources. */
   async disconnect(userId: string, id: string) {
     await this.sync.loadAccount(userId, id);
-    await this.prisma.offerAccount.update({ where: { id }, data: { credentialEnc: null, credentialRef: null, sessionEnc: null, sessionExpiresAt: null, deviceTrustEnc: null, automationOptIn: false, syncHealth: 'DISABLED', failedLogins: 0, lockedAt: null } });
-    await this.sync.audit(userId, 'offer-account.disconnect', 'OfferAccount', id, { credential: 'deleted' });
+    await this.prisma.offerAccount.update({ where: { id }, data: { automationOptIn: false, syncHealth: 'DISABLED', failedLogins: 0, lockedAt: null } });
+    await this.sync.audit(userId, 'offer-account.disconnect', 'OfferAccount', id, { automation: 'off' });
     return { ok: true };
   }
 

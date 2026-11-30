@@ -1,0 +1,48 @@
+{
+  "name": "sync-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Shared infrastructure for the sync services (LoyaltySync, BenefitSync, \u2026): vault, governor and safety rules, connector SDK, scheduler, approvals, events, audit, tenancy. Copied into each service by scripts/sync-into.js.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "jest --config jest.config.js",
+    "test:cov": "jest --config jest.config.js --coverage",
+    "sync:all": "node scripts/sync-into.js ../loyaltysync && node scripts/sync-into.js ../benefitsync",
+    "check:all": "node scripts/sync-into.js ../loyaltysync --check && node scripts/sync-into.js ../benefitsync --check",
+    "prepare-dev": "node scripts/dev-schema.js && prisma generate"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.0.0",
+    "@nestjs/core": "^11.0.0",
+    "@nestjs/platform-express": "^11.0.0",
+    "@prisma/client": "6.12.0",
+    "bullmq": "^5.40.0",
+    "helmet": "^8.0.0",
+    "ioredis": "^5.4.2",
+    "prisma": "6.12.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.0",
+    "@nestjs/schematics": "^11.0.0",
+    "@nestjs/testing": "^11.0.0",
+    "@types/express": "^5.0.0",
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.13.0",
+    "@types/supertest": "^6.0.2",
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0",
+    "ts-jest": "^29.2.5",
+    "ts-node": "^10.9.2",
+    "typescript": "~5.7.3"
+  },
+  "optionalDependencies": {
+    "playwright-core": "1.56.1"
+  },
+  "prisma": {
+    "schema": "prisma/dev-schema.prisma"
+  }
+}

@@ -123,9 +123,15 @@ export const DATA_RULES: Record<string, ModelRule> = {
   AwardTrip: { cls: 'USER', scope: U },
   LoyaltyObservation: { cls: 'USER', scope: U, natural: ['userId', 'dedupeKey'] },
   LoyaltySyncRun: { cls: 'USER', scope: U },
+  /** remote ids and status only; the connection itself lives in LoyaltySync and is re-made after a move */
+  LoyaltySyncLink: { cls: 'USER', scope: U, importable: false },
+  SyncReceipt: { cls: 'EPHEMERAL' },
+  /** remote ids and status only; re-made through BenefitSync after a move */
+  BenefitSyncLink: { cls: 'USER', scope: U, importable: false },
+  BenefitSyncCard: { cls: 'USER', scope: U, importable: false },
 
   // ───────── offer automation
-  OfferAccount: { cls: 'USER', scope: U, drop: ['credentialRef', 'lastError'], force: { automationOptIn: false, optInAckAt: null, syncHealth: 'DISABLED', failedLogins: 0, lockedAt: null, lastLoginAt: null, sessionExpiresAt: null } },
+  OfferAccount: { cls: 'USER', scope: U, drop: ['lastError'], force: { automationOptIn: false, optInAckAt: null, syncHealth: 'DISABLED', failedLogins: 0, lockedAt: null, lastLoginAt: null } },
   OfferAccountCard: { cls: 'USER', scope: 'account.userId', natural: ['accountId', 'walletCardId'] },
   OfferSnapshot: { cls: 'USER', scope: 'account.userId', refs: { runId: 'OfferSyncRun' } },
   OfferSnapshotItem: { cls: 'USER', scope: U, refs: { userId: 'User', walletCardId: 'WalletCard', merchantId: 'Merchant', userOfferId: 'UserOffer', ruleId: 'EnrollmentRule' }, natural: ['accountId', 'cardKey', 'externalId'] },
@@ -174,7 +180,6 @@ export const DATA_RULES: Record<string, ModelRule> = {
 export const SECRET_COLUMNS: Record<string, string[]> = {
   BankConnection: ['accessTokenEnc'],
   Mailbox: ['secretEnc'],
-  OfferAccount: ['credentialEnc', 'sessionEnc', 'deviceTrustEnc'],
   LoyaltyAccount: ['accountNumberEnc'],
   Membership: ['memberNumberEnc'],
   AiProvider: ['apiKeyEnc'],

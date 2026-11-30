@@ -6,7 +6,7 @@ export type ItemStatus = 'AVAILABLE' | 'ENROLLED' | 'REDEEMED' | 'EXPIRED' | 'RE
 export type Decision = 'NEW' | 'RECOMMENDED' | 'PENDING_REVIEW' | 'IGNORED' | 'APPROVED' | 'ENROLLED' | 'AUTO_ENROLLED' | 'FAILED';
 export type SyncHealth = 'HEALTHY' | 'DEGRADED' | 'NEEDS_MFA' | 'NEEDS_LOGIN' | 'ERROR' | 'LOCKED' | 'DISABLED';
 export type RunStatus = 'QUEUED' | 'RUNNING' | 'NEEDS_MFA' | 'SUCCESS' | 'PARTIAL' | 'FAILED';
-export type ConnectorKind = 'MOCK' | 'EXTENSION' | 'EMAIL' | 'MANUAL' | 'ISSUER_LOGIN';
+export type ConnectorKind = 'MOCK' | 'EXTENSION' | 'EMAIL' | 'MANUAL' | 'ISSUER_LOGIN' | 'BENEFITSYNC';
 export type Mode = 'RECOMMEND' | 'BULK_APPROVAL' | 'AUTO';
 export type InboxTab = 'all' | 'new' | 'review' | 'queued' | 'enrolled' | 'auto' | 'expiring' | 'redeemed';
 
@@ -38,8 +38,6 @@ export interface OfferAccountView {
   issuer: { id: string; name: string; offersUrl: string | null };
   holderLabel: string;
   connectorKind: ConnectorKind;
-  hasCredential: boolean;
-  credentialRef: string | null;
   mfaMethod: string;
   syncHealth: SyncHealth;
   lastLoginAt: string | null;
@@ -54,7 +52,7 @@ export interface OfferAccountView {
   canSync: boolean;
   cannotSyncBecause: string | null;
   walletCardIds: string[];
-  connector: { verified: boolean; unverifiedFlow: boolean; termsNote: string | null; serverSwitchOn: boolean };
+  viaBenefitSync: boolean;
 }
 
 export interface SyncRunView {
@@ -160,7 +158,8 @@ export const KIND_LABEL: Record<ConnectorKind, string> = {
   EXTENSION: 'Browser Extension',
   EMAIL: 'Offer Emails',
   MANUAL: 'Manual Paste',
-  ISSUER_LOGIN: 'Server-Side Login (Opt-In)',
+  ISSUER_LOGIN: 'Former Server Login (Reconnect via BenefitSync)',
+  BENEFITSYNC: 'BenefitSync',
 };
 
 export const FACTOR_LABEL: Record<string, string> = {

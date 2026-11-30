@@ -1,0 +1,219 @@
+// GENERATED from sync-platform/src by sync-platform/scripts/sync-into.js. Do not edit here; edit sync-platform and run `npm run platform:sync`.
+/**
+ * Platform tenant API (households, members, links, approvals, events, webhook). A service adds its own data routes. Every query is scoped by the API key's tenant (tenantOf); ids from the URL are always checked against
+ * it, so another tenant's id behaves exactly like one that does not exist.
+ */
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Post, Put, Query, Req as R, UseGuards } from '@nestjs/common';
+import { z } from 'zod';
+import { PlatformConfig as Config, CONFIG } from '../config';
+import { PROVIDER_CATALOG, ProviderCatalog, Tier } from '../core/types';
+import { CONNECTOR_REGISTRY, ConnectorRegistry } from '../connectors/sdk/registry';
+import { PrismaService } from '../prisma.service';
+import { SyncService } from '../sync/sync.service';
+import { ApiKeyGuard, Scopes } from '../tenancy/auth.guard';
+import { signToken } from '../tenancy/keys';
+import { TenancyService } from '../tenancy/tenancy.service';
+import { SECRET_VAULT, SecretVault } from '../vault/vault';
+import { AuditService } from '../audit/audit.service';
+import { mask, parse, Req, tenantOf } from './util';
+
+const REL = ['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'BUSINESS_PARTNER', 'OTHER'] as const;
+const CONNECT_TTL = 30 * 60;
+
+@Controller('v1')
+@UseGuards(ApiKeyGuard)
+export class TenantController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sync: SyncService,
+    private readonly tenancy: TenancyService,
+    private readonly audit: AuditService,
+    @Inject(CONNECTOR_REGISTRY) private readonly registry: ConnectorRegistry,
+    @Inject(SECRET_VAULT) private readonly vault: SecretVault,
+    @Inject(CONFIG) private readonly cfg: Config,
+    @Inject(PROVIDER_CATALOG) private readonly catalog: ProviderCatalog,
+  ) {}
+
+  private async member(tenantId: string, id: string) {
+    const m = await this.prisma.member.findFirst({ where: { id, tenantId } });
+    if (!m) throw new NotFoundException('Member not found');
+    return m;
+  }
+
+  private async link(tenantId: string, id: string) {
+    const l = await this.prisma.providerLink.findFirst({ where: { id, tenantId }, include: { state: true } });
+    if (!l) throw new NotFoundException('Link not found');
+    return l;
+  }
+
+  // ───────── households and members ─────────
+
+  @Put('households/:externalRef')
+  @Scopes('connect:write')
+  async upsertHousehold(@R() req: Req, @Param('externalRef') externalRef: string, @Body() body: unknown) {
+    const tenantId = tenantOf(req);
+    const b = parse(z.object({ name: z.string().min(1).max(120) }), body);
+    return this.prisma.household.upsert({ where: { tenantId_externalRef: { tenantId, externalRef: externalRef.slice(0, 120) } }, create: { tenantId, externalRef: externalRef.slice(0, 120), name: b.name }, update: { name: b.name }, include: { members: true } });
+  }
+
+  @Post('households/:id/members')
+  @Scopes('connect:write')
+  async addMember(@R() req: Req, @Param('id') id: string, @Body() body: unknown) {
+    const tenantId = tenantOf(req);
+    const b = parse(z.object({ displayName: z.string().min(1).max(80), relationship: z.enum(REL).default('SELF'), externalRef: z.string().max(120).optional() }), body);
+    const h = await this.prisma.household.findFirst({ where: { id, tenantId }, include: { _count: { select: { members: true } } } });
+    if (!h) throw new NotFoundException('Household not found');
+    if (b.externalRef) {
+      const existing = await this.prisma.member.findFirst({ where: { householdId: id, externalRef: b.externalRef } });
+      if (existing) return this.prisma.member.update({ where: { id: existing.id }, data: { displayName: b.displayName, relationship: b.relationship } });
+    }
+    if (h._count.members >= 100) throw new BadRequestException('A household can have at most 100 members');
+    const m = await this.prisma.member.create({ data: { tenantId, householdId: id, displayName: b.displayName, relationship: b.relationship, externalRef: b.externalRef ?? null } });
+    if (!h.ownerMemberId && b.relationship === 'SELF') await this.prisma.household.update({ where: { id }, data: { ownerMemberId: m.id } });
+    return m;
+  }
+
+  /** The tenant tells the activity score about upcoming travel and app use. */
+  @Put('members/:id/activity')
+  @Scopes('connect:write')
+  async activity(@R() req: Req, @Param('id') id: string, @Body() body: unknown) {
+    const tenantId = tenantOf(req);
+    await this.member(tenantId, id);
+    const b = parse(z.object({ upcomingTravelAt: z.coerce.date().nullable().optional(), lastActiveAt: z.coerce.date().nullable().optional() }), body);
+    return this.prisma.member.update({ where: { id }, data: b, select: { id: true, upcomingTravelAt: true, lastActiveAt: true } });
+  }
+
+  linkView(l: { id: string; provider: string; tier: string; status: string; username: string | null; permissions?: string[]; consentAt: Date | null; lastSyncAt: Date | null; lastSuccessAt: Date | null; state?: { nextRunAt: Date; backoffUntil: Date | null; failureCount: number; disabledReason: string | null; tierOverride: string | null } | null }) {
+    return { id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions ?? [], username: mask(l.username), consentAt: l.consentAt, lastSyncAt: l.lastSyncAt, lastSuccessAt: l.lastSuccessAt, nextRunAt: l.state?.nextRunAt ?? null, backoffUntil: l.state?.backoffUntil ?? null, failureCount: l.state?.failureCount ?? 0, disabledReason: l.state?.disabledReason ?? null, demotedTo: l.state?.tierOverride ?? null };
+  }
+
+  // ───────── provider links ─────────
+
+  @Get('providers')
+  @Scopes('accounts:read')
+  providers() {
+    const registered = this.registry.list().map((c) => ({ provider: c.meta.provider, tier: c.meta.tier, kinds: c.meta.kinds, actions: c.meta.actions, name: this.catalog.info(c.meta.provider).name }));
+    return { connectors: registered, catalog: this.catalog.list() };
+  }
+
+  /**
+   * Starts a connection. Returns a link and a connectUrl: the member opens it to give consent and, for the agent tier,
+   * to type their credentials into LoyaltySync directly — the tenant never sees them.
+   */
+  @Post('links')
+  @Scopes('connect:write')
+  async createLink(@R() req: Req, @Body() body: unknown) {
+    const tenantId = tenantOf(req);
+    const b = parse(z.object({ memberId: z.string().uuid(), provider: z.string().min(2).max(40), tier: z.enum(['API', 'EMAIL', 'AGENT']) }), body);
+    await this.member(tenantId, b.memberId);
+    const provider = b.provider.toUpperCase();
+    if (!this.registry.get(provider, b.tier)) throw new BadRequestException(`No ${b.tier} connector for ${provider}`);
+    const link = await this.prisma.providerLink.upsert({
+      where: { memberId_provider_tier: { memberId: b.memberId, provider, tier: b.tier } },
+      create: { tenantId, memberId: b.memberId, provider, tier: b.tier },
+      update: {},
+      include: { state: true },
+    });
+    if (link.status === 'REVOKED') await this.prisma.providerLink.update({ where: { id: link.id }, data: { status: 'PENDING_CONSENT', consentAt: null } });
+    await this.audit.log({ tenantId, actor: 'tenant', action: 'API', provider, linkId: link.id, outcome: 'LINK_CREATED' });
+    return { link: this.linkView(link), connectUrl: `${this.cfg.publicUrl}/connect/${signToken(this.cfg.masterKey, 'connect', { l: link.id }, CONNECT_TTL)}` };
+  }
+
+  @Get('links/:id')
+  @Scopes('accounts:read')
+  async getLink(@R() req: Req, @Param('id') id: string) {
+    const l = await this.link(tenantOf(req), id);
+    const runs = await this.prisma.syncRun.findMany({ where: { linkId: id }, orderBy: { startedAt: 'desc' }, take: 10, select: { trigger: true, status: true, decision: true, observations: true, error: true, startedAt: true } });
+    return { ...this.linkView(l), runs };
+  }
+
+  /** A sync the member asked for. Still governed: it may be refused, and says why. */
+  @Post('links/:id/sync')
+  @Scopes('sync:run')
+  @HttpCode(200)
+  async syncNow(@R() req: Req, @Param('id') id: string) {
+    await this.link(tenantOf(req), id);
+    return this.sync.run(id, 'MANUAL');
+  }
+
+  /** Turns automatic sync back on after it was disabled or paused (the member has fixed the cause). */
+  @Post('links/:id/resume')
+  @Scopes('sync:run')
+  @HttpCode(200)
+  async resume(@R() req: Req, @Param('id') id: string) {
+    const tenantId = tenantOf(req);
+    const l = await this.link(tenantId, id);
+    if (l.status === 'REVOKED' || l.status === 'PENDING_CONSENT') throw new BadRequestException('Connect the account first');
+    await this.prisma.linkSyncState.upsert({ where: { linkId: id }, create: { linkId: id, nextRunAt: new Date() }, update: { failureCount: 0, backoffUntil: null, disabledReason: null } });
+    await this.prisma.humanApproval.updateMany({ where: { linkId: id, status: 'OPEN', kind: { in: ['CAPTCHA', 'RESUME', 'CONSENT'] } }, data: { status: 'COMPLETED', resolvedAt: new Date() } });
+    await this.prisma.providerLink.update({ where: { id }, data: { status: 'ACTIVE' } });
+    await this.audit.log({ tenantId, actor: 'tenant', action: 'APPROVAL', provider: l.provider, linkId: id, outcome: 'RESUMED' });
+    return this.sync.run(id, 'RESUME');
+  }
+
+  @Delete('links/:id')
+  @Scopes('connect:write')
+  @HttpCode(200)
+  async disconnect(@R() req: Req, @Param('id') id: string) {
+    const tenantId = tenantOf(req);
+    const l = await this.link(tenantId, id);
+    const c = this.registry.get(l.provider, l.tier as Tier);
+    const refs = (l.vaultRefs ?? {}) as Record<string, string>;
+    if (c) await c.disconnect({ tenantId, linkId: id, memberId: l.memberId, username: l.username, vault: this.vault, vaultRefs: refs, saveRef: async () => undefined, now: new Date(), hintFields: [], permissions: l.permissions, onLogin: async () => undefined, audit: async () => undefined });
+    else for (const ref of Object.values(refs)) await this.vault.delete(tenantId, { ref }).catch(() => undefined);
+    await this.prisma.providerLink.update({ where: { id }, data: { status: 'REVOKED', vaultRefs: {}, consentAt: null, username: null } });
+    await this.audit.log({ tenantId, actor: 'tenant', action: 'SECRET_WRITE', provider: l.provider, linkId: id, outcome: 'DELETED' });
+    return { revoked: true };
+  }
+
+  /** Event-based refresh: a targeted sync of some fields, when the governor allows it. */
+  @Post('sync/hint')
+  @Scopes('sync:run')
+  @HttpCode(200)
+  async hint(@R() req: Req, @Body() body: unknown) {
+    const b = parse(z.object({ linkId: z.string().uuid(), fields: z.array(z.string().regex(/^[a-z][a-zA-Z]{1,30}$/)).min(1).max(10) }), body);
+    await this.link(tenantOf(req), b.linkId);
+    return { nextRunAt: await this.sync.hint(b.linkId, b.fields) };
+  }
+
+  // ───────── approvals ─────────
+
+  @Get('approvals')
+  @Scopes('accounts:read')
+  async approvals(@R() req: Req, @Query('status') status?: string) {
+    const tenantId = tenantOf(req);
+    const rows = await this.prisma.humanApproval.findMany({ where: { tenantId, ...(status ? { status: status as 'OPEN' } : {}) }, orderBy: { createdAt: 'desc' }, take: 100, include: { link: { select: { provider: true, memberId: true } } } });
+    return rows.map((a) => ({ id: a.id, kind: a.kind, status: a.status, prompt: a.prompt, provider: a.link.provider, memberId: a.link.memberId, createdAt: a.createdAt, expiresAt: a.expiresAt, approveUrl: a.status === 'OPEN' ? `${this.cfg.publicUrl}/approve/${signToken(this.cfg.masterKey, 'approve', { a: a.id }, 24 * 3600)}` : null }));
+  }
+
+  @Post('approvals/:id/cancel')
+  @Scopes('sync:run')
+  @HttpCode(200)
+  async cancelApproval(@R() req: Req, @Param('id') id: string) {
+    const tenantId = tenantOf(req);
+    const a = await this.prisma.humanApproval.findFirst({ where: { id, tenantId, status: 'OPEN' } });
+    if (!a) throw new NotFoundException('Approval not found');
+    await this.prisma.humanApproval.update({ where: { id }, data: { status: 'CANCELLED', resolvedAt: new Date() } });
+    await this.prisma.providerLink.update({ where: { id: a.linkId }, data: { status: 'PAUSED' } });
+    return { cancelled: true };
+  }
+
+  // ───────── events and webhook ─────────
+
+  /** Pull alternative to the webhook: events after a cursor (an event's createdAt). */
+  @Get('events')
+  @Scopes('accounts:read')
+  async events(@R() req: Req, @Query('after') after?: string, @Query('limit') limit?: string) {
+    const tenantId = tenantOf(req);
+    const rows = await this.prisma.outboxEvent.findMany({ where: { tenantId, ...(after ? { createdAt: { gt: new Date(after) } } : {}) }, orderBy: { createdAt: 'asc' }, take: Math.min(500, Number(limit ?? 100) || 100) });
+    return rows.map((r) => ({ cursor: r.createdAt.toISOString(), delivered: !!r.deliveredAt, event: r.payload }));
+  }
+
+  @Put('webhook')
+  @Scopes('webhooks:manage')
+  async webhook(@R() req: Req, @Body() body: unknown) {
+    const b = parse(z.object({ url: z.string().url().max(500).nullable(), rotateSecret: z.boolean().default(false) }), body);
+    const secret = await this.tenancy.setWebhook(tenantOf(req), b.url, b.rotateSecret);
+    return { url: b.url, secret: b.rotateSecret ? secret : undefined };
+  }
+}

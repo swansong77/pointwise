@@ -10,6 +10,8 @@ const ACCOUNT_FIELDS = ['balance', 'pendingBalance', 'lifetimePoints', 'statusLe
 type AccountField = (typeof ACCOUNT_FIELDS)[number];
 const DATE_FIELDS = new Set<string>(['statusDeadline', 'expiresAt', 'lastActivityAt']);
 const LOYALTY_SOURCE_OF: Record<SourceType, 'MANUAL' | 'IMPORT' | 'EMAIL'> = { OFFICIAL_API: 'IMPORT', AGGREGATOR: 'IMPORT', EMAIL: 'EMAIL', STATEMENT: 'IMPORT', EXTENSION: 'IMPORT', AI_DETECTED: 'IMPORT', MANUAL: 'MANUAL' };
+/** LoyaltySyncRun.method for each source (≤ 16 chars) */
+const methodOf = (t: SourceType): string => (t === 'OFFICIAL_API' ? 'API' : t === 'AI_DETECTED' ? 'EXTENSION' : t);
 const ACTIVITY_KINDS = new Set(['EARN', 'BONUS', 'PURCHASE', 'REDEEM', 'EXPIRE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUST']);
 
 export interface IngestContext {
@@ -110,11 +112,11 @@ export class LoyaltyIngestService {
       : await this.accountFor(ctx.userId, ctx.programCode, ctx.memberDigits, ctx.profileId);
     if (!account) {
       result.unmatched = why;
-      await this.prisma.loyaltySyncRun.create({ data: { userId: ctx.userId, method: ctx.sourceType === 'EMAIL' ? 'EMAIL' : ctx.sourceType === 'STATEMENT' ? 'STATEMENT' : 'EXTENSION', trigger: 'EVENT', status: 'PARTIAL', finishedAt: new Date(), observations: observations.length, error: why } });
+      await this.prisma.loyaltySyncRun.create({ data: { userId: ctx.userId, method: methodOf(ctx.sourceType), trigger: 'EVENT', status: 'PARTIAL', finishedAt: new Date(), observations: observations.length, error: why } });
       return result;
     }
     result.accountId = account.id;
-    const run = await this.prisma.loyaltySyncRun.create({ data: { userId: ctx.userId, accountId: account.id, method: ctx.sourceType === 'EMAIL' ? 'EMAIL' : ctx.sourceType === 'STATEMENT' ? 'STATEMENT' : ctx.sourceType === 'MANUAL' ? 'MANUAL' : 'EXTENSION', trigger: ctx.force ? 'MANUAL' : 'EVENT', status: 'OK' } });
+    const run = await this.prisma.loyaltySyncRun.create({ data: { userId: ctx.userId, accountId: account.id, method: methodOf(ctx.sourceType), trigger: ctx.force ? 'MANUAL' : 'EVENT', status: 'OK' } });
     const reliability = ctx.reliability ?? SOURCE_RELIABILITY[ctx.sourceType];
     let acct = account;
     const prov: Prov = { ...((account.provenance ?? {}) as Prov) };

@@ -5,9 +5,10 @@ import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { NotificationsModule } from '../notifications/notifications.service';
 import { ConnectorRegistry } from './connector';
 import { EnrollmentService } from './enrollment.service';
-import { FlowConnector, ISSUER_FLOWS } from './issuer-flows';
+import { BenefitSyncClient, benefitSyncConfigured } from '../benefitsync/benefitsync.client';
+import { BenefitSyncRemote, OFFER_REMOTE } from './remote';
 import { MockConnector } from './mock-connector';
-import { CreateOfferAccountDto, EnrollResultsDto, IngestSnapshotDto, InboxQuery, ItemIdsDto, MfaDto, PasteDto, PolicyDto, RuleDto, SyncDto, UpdateOfferAccountDto } from './offer-automation.dto';
+import { CreateOfferAccountDto, EnrollResultsDto, IngestSnapshotDto, InboxQuery, ItemIdsDto, PasteDto, PolicyDto, RuleDto, SyncDto, UpdateOfferAccountDto } from './offer-automation.dto';
 import { OfferAutomationService } from './offer-automation.service';
 import { OfferAutomationJobs } from './offer-automation.jobs';
 import { CONNECTORS, OfferSyncService } from './offer-sync.service';
@@ -15,7 +16,6 @@ import { CONNECTORS, OfferSyncService } from './offer-sync.service';
 /** The default connector set: the mock issuer, and the six issuer flows (which stay inert until the browser add-on is installed and the server switch is on). */
 export function defaultRegistry(): ConnectorRegistry {
   const r = new ConnectorRegistry().register(new MockConnector());
-  for (const f of ISSUER_FLOWS) r.register(new FlowConnector(f, null));
   return r;
 }
 
@@ -46,15 +46,13 @@ export class OfferAutomationController {
     return this.svc.deleteAccount(u.sub, id);
   }
   @Get('connectors') connectors() {
-    return { switchOn: process.env.OFFER_CONNECTORS_ENABLED === 'true', flows: ISSUER_FLOWS.map((f) => ({ id: f.id, issuers: f.issuers, product: f.offersProduct, mfaMethods: f.mfaMethods, verified: false, termsNote: f.termsNote })) };
+    // issuer sign-ins are not done by PointWise; issuer connections are made through BenefitSync
+    return { serverSignIns: false, viaBenefitSync: benefitSyncConfigured(), note: 'PointWise never signs in to an issuer. Connect issuer accounts through BenefitSync in Settings → Integrations.' };
   }
 
   // sync
   @Post('sync') syncNow(@CurrentUser() u: AuthUser, @Body() dto: SyncDto) {
     return this.sync.start(u.sub, { accountId: dto.accountId, trigger: 'MANUAL', wait: dto.wait });
-  }
-  @Post('accounts/:id/mfa') mfa(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MfaDto) {
-    return this.sync.submitMfa(u.sub, id, dto.code, false);
   }
   @Get('sync') dashboard(@CurrentUser() u: AuthUser, @Query('batchId') batchId?: string) {
     return this.svc.syncDashboard(u.sub, batchId);
@@ -151,7 +149,7 @@ export class OfferExtensionController {
 
 @Module({
   imports: [NotificationsModule],
-  providers: [OfferSyncService, EnrollmentService, OfferAutomationService, OfferAutomationJobs, { provide: CONNECTORS, useFactory: defaultRegistry }],
+  providers: [OfferSyncService, EnrollmentService, OfferAutomationService, OfferAutomationJobs, { provide: CONNECTORS, useFactory: defaultRegistry }, BenefitSyncClient, BenefitSyncRemote, { provide: OFFER_REMOTE, useExisting: BenefitSyncRemote }],
   exports: [OfferSyncService, EnrollmentService, OfferAutomationService, OfferAutomationJobs],
 })
 export class OfferAutomationCoreModule {}
