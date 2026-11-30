@@ -1,6 +1,6 @@
 <p align="center"><img src="frontend/public/logo/pointwise-logo.svg" alt="PointWise" width="280" /></p>
 
-claude rc# project-analysis — CardPointers analysis & PointWise web app
+# project-analysis — CardPointers analysis & PointWise web app
 
 Start with **[final-report/final-report.md](final-report/final-report.md)**. Progress log: [docs/progress.md](docs/progress.md).
 
@@ -50,6 +50,7 @@ bash start.sh               # checks Docker, writes .env, builds, starts everyth
 # MailHog http://localhost:8025 · pgAdmin http://localhost:5050
 # Demo user: demo@pointwise.local / Demo12345!  ·  Admin: admin@pointwise.local / Admin12345!
 bash start.sh --status      # --stop · --reset · --no-build · --no-demo-providers · --fresh-secrets
+bash start.sh --timezone America/Chicago   # time zone (TZ in .env); the default is America/New_York (EDT/EST)
 bash sync.sh setup          # real status updates: pick your programs, turn each on, pair this Mac (docs/sync-recipes-and-runner.md)
 docker compose --profile test run --rm backend-tests
 docker compose --profile e2e run --rm e2e
@@ -64,9 +65,12 @@ cd backend && cp .env.example .env && npm ci && npx prisma migrate deploy && npm
 cd frontend && cp .env.example .env.local && npm ci && npm run dev
 ```
 
+Both `.env.example` files set `TZ=America/New_York`; change it to your own zone.
+
 Tests: `backend: npm run test:cov` · `backend: DATABASE_URL=…/pointwise_test npm run test:integration` · `frontend: npm run test:cov`.
 
 ## Notes
 
 - The demo catalog (issuers, cards, merchants) is **fictional**. No CardPointers data, assets, branding or APIs are used by the web app.
+- **Time zone:** `TZ` (an IANA name, default `America/New_York`, which switches between EDT and EST by itself) sets the clocks of the app services: logs, the default hour for scheduled syncs, dates the server renders. The database always stores UTC, and the background job schedule is in UTC, so changing `TZ` later is safe. Local: `bash start.sh --timezone ZONE`. Server: `bash deploy/install.sh --timezone ZONE` (guide 2).
 - Money is integer cents everywhere. Card numbers are never stored (last 4 digits only).

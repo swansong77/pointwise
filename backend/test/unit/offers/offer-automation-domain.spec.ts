@@ -2,7 +2,7 @@ import { issuerNameForDomain } from '../../../src/domain/offer-mail';
 import { categoriesOf, effectiveValueCents, evaluateRules, Rule } from '../../../src/domain/offer-enrollment-rules';
 import { contentHash, diffInventory, InvItem, inventoryHash, StoredItem } from '../../../src/domain/offer-snapshot-diff';
 import { AutoFilter, daysLeft, decide, duplicateCounts, passesAutoFilter, scoreOffer, SmartContext } from '../../../src/domain/offer-smart-enroll';
-import { healthAfterFailure, isDue, isStaleRun, lastBoundary, MAX_ATTEMPTS, nextRunAt, pacingDelayMs, retryDelay, tzOffsetMs, validTimezone, zonedToUtc } from '../../../src/domain/offer-sync-plan';
+import { defaultTimezone, healthAfterFailure, isDue, isStaleRun, lastBoundary, MAX_ATTEMPTS, nextRunAt, pacingDelayMs, retryDelay, tzOffsetMs, validTimezone, zonedToUtc } from '../../../src/domain/offer-sync-plan';
 
 const NOW = new Date('2026-11-26T12:00:00Z');
 const day = (n: number) => new Date(NOW.getTime() + n * 86_400_000);
@@ -295,6 +295,14 @@ describe('sync plan', () => {
     expect(zonedToUtc(2026, 7, 4, 2, 'America/New_York').toISOString()).toBe('2026-07-04T06:00:00.000Z');
     expect(validTimezone('America/Chicago')).toBe(true);
     expect(validTimezone('Mars/Base')).toBe(false);
+  });
+
+  it('a new schedule starts in the server time zone (TZ), else America/New_York', () => {
+    expect(defaultTimezone('America/Chicago')).toBe('America/Chicago');
+    expect(defaultTimezone(':Europe/London')).toBe('Europe/London');
+    expect(defaultTimezone(undefined)).toBe('America/New_York');
+    expect(defaultTimezone('')).toBe('America/New_York');
+    expect(defaultTimezone('Mars/Base')).toBe('America/New_York');
   });
 
   it('daily: boundary and next run around 2 AM local', () => {

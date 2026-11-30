@@ -62,6 +62,35 @@ ensure_sync_keys() {
   fi
 }
 
+# ── time zone ───────────────────────────────────────────────────────────────────
+PW_DEFAULT_TZ=America/New_York
+# true for an IANA time zone name (America/New_York, Europe/London, UTC). Checked against this machine's zone list when it
+# has one; abbreviations such as EDT or EST are not zones (they do not follow daylight saving time) and are refused.
+valid_tz() {
+  local tz=$1
+  printf '%s' "$tz" | grep -Eq '^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+)*$' || return 1
+  case "$tz" in UTC|Etc/UTC) return 0 ;; esac
+  printf '%s' "$tz" | grep -q / || return 1
+  if [ -d /usr/share/zoneinfo ]; then [ -f "/usr/share/zoneinfo/$tz" ]; else return 0; fi
+}
+
+# makes sure TZ is set: to $1 when given, else keeps the file's value, else the default. Changing it later is safe: the
+# database stores UTC, and TZ only changes the clocks the app shows and the default hour for scheduled syncs.
+ensure_timezone() {
+  local want=${1:-} have
+  have="$(env_get TZ)"
+  if [ -n "$want" ]; then
+    valid_tz "$want" || die "Unknown time zone: $want. Use a name such as America/New_York, America/Chicago or Europe/London."
+    [ "$want" = "$have" ] || env_set TZ "$want"
+    ok "Time zone: $want"
+  elif [ -n "$have" ]; then
+    valid_tz "$have" || die "TZ=$have in $PW_ENV_FILE is not a time zone name. Use one such as America/New_York."
+  else
+    env_set TZ "$PW_DEFAULT_TZ"
+    ok "Time zone: $PW_DEFAULT_TZ (the default; change TZ in $PW_ENV_FILE)"
+  fi
+}
+
 # wait until a service's container reports healthy (or give up after $2 seconds)
 wait_healthy() {
   local svc=$1 timeout=${2:-240} waited=0 id status

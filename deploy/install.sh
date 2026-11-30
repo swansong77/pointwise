@@ -12,6 +12,7 @@
 #   --tailscale              reach it only through Tailscale, at this machine's https://name.tailXXXX.ts.net address (needed for
 #                            the phone app and push); Tailscale must be installed and signed in, with HTTPS certificates on
 #   --admin-email EMAIL      the person who will administer this server (created if they have no account yet)
+#   --timezone ZONE          the time zone for the app's clocks, an IANA name (default America/New_York, which follows EDT/EST)
 #   --yes                    do not ask questions; use the options and defaults
 #   --no-start               write .env and check it, but do not start anything
 #
@@ -19,21 +20,23 @@
 #   PW_ADMIN_PASSWORD        the administrator's password (a strong one is generated and shown once when this is unset)
 #   SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD SMTP_SECURE MAIL_FROM    turn on e-mail
 #   PW_PUBLIC_URL PW_SITE_ADDRESS PW_HTTP_PORT PW_HTTPS_PORT             set the address and ports directly
+#   PW_TIMEZONE              the time zone (same as --timezone)
 #   PW_ENV_FILE COMPOSE_PROJECT_NAME                         use another settings file or Docker project
 set -euo pipefail
 # shellcheck source=deploy/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-DOMAIN="" PRIVATE="" TAILSCALE=0 ADMIN_EMAIL="" YES=0 START=1
+DOMAIN="" PRIVATE="" TAILSCALE=0 ADMIN_EMAIL="" TIMEZONE="${PW_TIMEZONE:-}" YES=0 START=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:?--domain needs a value}"; shift 2 ;;
     --private-address) PRIVATE="${2:?--private-address needs a value}"; shift 2 ;;
     --tailscale) TAILSCALE=1; shift ;;
     --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
+    --timezone) TIMEZONE="${2:?--timezone needs a value}"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-start) START=0; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
     *) die "Unknown option: $1 (try --help)" ;;
   esac
 done
@@ -92,6 +95,15 @@ else
     [ -n "${PW_HTTPS_PORT:-}" ] && env_set PW_HTTPS_PORT "$PW_HTTPS_PORT"
   fi
 
+  # the time zone
+  if [ -z "$TIMEZONE" ] && interactive; then
+    while :; do
+      TIMEZONE="$(ask 'Time zone (an IANA name such as America/Chicago)' "$PW_DEFAULT_TZ")"
+      valid_tz "$TIMEZONE" && break
+      warn "Unknown time zone: $TIMEZONE. Use a name such as America/New_York, America/Chicago or Europe/London."
+    done
+  fi
+
   # e-mail (optional)
   if [ -n "${SMTP_HOST:-}" ]; then
     env_set MAIL_DISABLED false
@@ -106,10 +118,11 @@ if [ "$TAILSCALE" = "1" ] && [ "$NEW_ENV" = "0" ] && [ "$(env_get PW_ACCESS)" !=
 fi
 ensure_vapid
 ensure_sync_keys
+ensure_timezone "$TIMEZONE"
 case "$(env_get PW_PUBLIC_URL)" in https://pointwise.example.com) die "$PW_ENV_FILE still has the example address. Set PW_PUBLIC_URL and PW_SITE_ADDRESS to your own." ;; esac
 grep -v '^#' "$PW_ENV_FILE" | grep -q CHANGE_ME && die "$PW_ENV_FILE still has CHANGE_ME values. Replace them (or delete the file and run the installer again)."
 pw_compose config -q || die "The settings are not valid (see the message above)."
-ok "Settings are valid: $(env_get PW_PUBLIC_URL)"
+ok "Settings are valid: $(env_get PW_PUBLIC_URL), time zone $(env_get TZ)"
 
 [ "$START" = "1" ] || { say "Not starting (--no-start). Run: bash deploy/deploy.sh"; exit 0; }
 
@@ -155,7 +168,7 @@ if [ "$NEW_ENV" = "1" ]; then
   warn "Save these now. They cannot be recovered if lost:"
   echo "   $PW_ENV_FILE   holds every secret (copy it to a password manager or an encrypted drive)"
   echo "   Backup passphrase: $BACKUP_PASSPHRASE_NEW   (without it a backup file cannot be read)"
-  echo "   LS_MASTER_KEY / BS_MASTER_KEY in $PW_ENV_FILE encrypt what members connect in LoyaltySync and BenefitSync""
+  echo "   LS_MASTER_KEY / BS_MASTER_KEY in $PW_ENV_FILE encrypt what members connect in LoyaltySync and BenefitSync"
 fi
 echo
 echo "Next: open the address above and follow docs/guides/02-self-host-install.md, part 5 (first sign-in)."
