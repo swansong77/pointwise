@@ -14,7 +14,8 @@ import { shortDate } from '@/lib/format';
  */
 export interface SyncServiceStatus {
   enabled: boolean;
-  connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[] }>;
+  /** enabled: the provider is turned on (its terms accepted); engine LOCAL = read in the member's own browser by PointWise Sync */
+  connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string } | null }>;
   links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null }>;
 }
 export type LoyaltySyncStatus = SyncServiceStatus;
@@ -78,6 +79,8 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
     );
   const accts = Array.isArray(accounts.data) ? accounts.data : [];
   const [, tier] = form.connector.split(':');
+  const usable = s.connectors.filter((c) => c.enabled !== false);
+  const off = s.connectors.filter((c) => c.enabled === false);
   const nameOf = (id: string | null) => accts.find((a) => a.id === id);
 
   return (
@@ -128,7 +131,11 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
         )}
         {sync.data ? (
           <p className="mt-3 text-sm text-slate-700" role="status" data-testid={`${service}-sync-result`}>
-            {sync.data.status === 'OK' || sync.data.status === 'PARTIAL' ? 'Updated.' : `Not now: ${sync.data.decision}.`}
+            {sync.data.status === 'OK' || sync.data.status === 'PARTIAL'
+              ? 'Updated.'
+              : sync.data.status === 'QUEUED'
+                ? 'Started in PointWise Sync on your computer. If its window asks, sign in there; the balance updates when it finishes.'
+                : `Not now: ${sync.data.decision}.`}
           </p>
         ) : null}
         <ErrorText error={sync.error ?? resume.error ?? remove.error} />
@@ -151,9 +158,10 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
           <Field label="Connection" htmlFor={`${service}-connector`}>
             <Select id={`${service}-connector`} value={form.connector} onChange={(e) => setForm({ ...form, connector: e.target.value })} required>
               <option value="">Choose…</option>
-              {s.connectors.map((c) => (
+              {usable.map((c) => (
                 <option key={`${c.provider}:${c.tier}`} value={`${c.provider}:${c.tier}`}>
                   {c.name} — {TIER_LABEL[c.tier] ?? c.tier}
+                  {c.engine === 'LOCAL' ? ' · in your browser' : ''}
                 </option>
               ))}
             </Select>
@@ -186,6 +194,28 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
         ) : null}
         <ErrorText error={connect.error} />
         {!s.connectors.length ? <p className="mt-2 text-sm text-slate-600">No connectors are available on this {spec.name} yet.</p> : null}
+        {s.connectors.find((c) => c.provider === form.connector.split(':')[0] && c.engine === 'LOCAL') ? (
+          <p className="mt-2 text-sm text-slate-600" data-testid={`${service}-local-note`}>
+            This one is read by PointWise Sync in your own browser on your computer: you sign in there yourself, and no password is stored anywhere.
+          </p>
+        ) : null}
+        {off.length ? (
+          <details className="mt-3 text-sm text-slate-600" data-testid={`${service}-not-on`}>
+            <summary className="cursor-pointer">{off.length} more not turned on yet</summary>
+            <p className="mt-2">
+              Each program is turned on by the owner of this PointWise, one by one, after reading its terms note: <code className="rounded bg-slate-100 px-1">bash sync.sh setup</code> or{' '}
+              <code className="rounded bg-slate-100 px-1">bash sync.sh enable &lt;CODE&gt;</code>.
+            </p>
+            <ul className="mt-1 list-disc pl-5">
+              {off.map((c) => (
+                <li key={`${c.provider}:${c.tier}`}>
+                  {c.name} <code className="text-xs">{c.provider}</code>
+                  {c.recipe && !c.recipe.verified ? ' (starter, not verified yet)' : ''}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
         {service === 'benefitsync' ? (
           <p className="mt-3 text-sm">
             <Button variant="secondary" onClick={() => cards.mutate()} disabled={cards.isPending}>

@@ -8,7 +8,7 @@ import { SyncTier } from '@prisma/client';
 import { randomInt } from 'crypto';
 import { PROVIDER_CATALOG, ProviderCatalog, SyncSignal, SyncSignalError, Tier, TIER_RELIABILITY } from '../core/types';
 import { AuditService } from '../audit/audit.service';
-import { ConnectorContext } from '../connectors/sdk/connector';
+import { ConnectorContext, Engine } from '../connectors/sdk/connector';
 import { CONNECTOR_REGISTRY, ConnectorRegistry } from '../connectors/sdk/registry';
 import { OutboxService } from '../events/outbox.service';
 import { PrismaService } from '../prisma.service';
@@ -51,6 +51,25 @@ export class SyncService {
     @Inject(SECRET_VAULT) private readonly vault: SecretVault,
   ) {}
 
+  /** True when this link's runs happen in the member's own browser (the local runner), which can take minutes. */
+  async isLocal(linkId: string): Promise<boolean> {
+    const link = await this.prisma.providerLink.findUnique({ where: { id: linkId }, select: { provider: true, tier: true } });
+    const c = link && this.registry.get(link.provider, link.tier as Tier);
+    if (!c?.meta.engines) return false;
+    const p = await this.prisma.providerPolicy.findUnique({ where: { provider_tier: { provider: link!.provider, tier: link!.tier } }, select: { engine: true } });
+    return ((p?.engine as Engine | null) ?? c.meta.defaultEngine) === 'LOCAL';
+  }
+
+  /**
+   * A run a person is waiting on. In the member's own browser it may wait for them to sign in, so it continues in the
+   * background and the answer is QUEUED; the result arrives as events like any other run.
+   */
+  async runOrQueue(linkId: string, trigger: Trigger, opts: { mfaCode?: string | null } = {}): Promise<Omit<RunReport, 'status'> & { status: RunReport['status'] | 'QUEUED' }> {
+    if (!(await this.isLocal(linkId))) return this.run(linkId, trigger, opts);
+    this.run(linkId, trigger, opts).catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`));
+    return { linkId, status: 'QUEUED', decision: 'reading in your own browser through PointWise Sync', signal: null, observations: 0, changes: 0, rejected: 0 };
+  }
+
   async run(linkId: string, trigger: Trigger, opts: { now?: Date; mfaCode?: string | null } = {}): Promise<RunReport> {
     const now = opts.now ?? new Date();
     const link = await this.prisma.providerLink.findUniqueOrThrow({ where: { id: linkId }, include: { state: true } });
@@ -70,6 +89,10 @@ export class SyncService {
     const activityIn = await this.domain.activityFor(ref, now);
     const activity = activityScore(activityIn);
     const frequency = policy?.frequency ?? this.catalog.info(link.provider).frequency;
+    // recipe connectors run in the member's own browser (LOCAL) or headless here; the runner's profile is its session
+    const engine: Engine | undefined = connector?.meta.engines ? ((policy?.engine as Engine | null) ?? connector.meta.defaultEngine) : undefined;
+    const local = engine === 'LOCAL';
+    const hasSession = !!refs.session || (local && !!link.consentAt);
 
     const decision: Decision = connector
       ? decide({
@@ -86,7 +109,7 @@ export class SyncService {
           caps,
           day,
           week,
-          auth: { hasSession: !!refs.session, sessionExpiresAt: refs.sessionExpiresAt ? new Date(refs.sessionExpiresAt) : null, hasRefreshToken: !!refs.oauth, loginAuthorized: tier === 'AGENT' && !!refs.credential && !!link.consentAt },
+          auth: { hasSession, sessionExpiresAt: !local && refs.sessionExpiresAt ? new Date(refs.sessionExpiresAt) : null, hasRefreshToken: !!refs.oauth, loginAuthorized: tier === 'AGENT' && !!refs.credential && !!link.consentAt },
         })
       : { action: 'SKIP', reason: 'no connector registered for this provider and tier' };
 
@@ -126,6 +149,7 @@ export class SyncService {
       hintFields: trigger === 'HINT' ? state.hintFields : [],
       permissions: link.permissions,
       mfaCode: opts.mfaCode ?? null,
+      engine,
       onLogin: async (ok) => {
         await this.audit.log({ tenantId: link.tenantId, actor: 'connector', action: 'LOGIN_ATTEMPT', provider: link.provider, linkId, outcome: ok ? 'OK' : 'FAILED' });
         await this.counters.bumpHealth(link.provider, link.tier, now, 'logins');
@@ -141,7 +165,7 @@ export class SyncService {
     let result = report('OK', decision.reason);
     try {
       let step = decision.auth;
-      const authIn = { now, hasSession: !!refs.session, sessionExpiresAt: refs.sessionExpiresAt ? new Date(refs.sessionExpiresAt) : null, hasRefreshToken: !!refs.oauth, loginAuthorized: tier === 'AGENT' && !!refs.credential, loginAllowed: (day.logins ?? 0) < caps.loginsPerDay && day.loginFailures < caps.loginFailuresPerDay };
+      const authIn = { now, hasSession, sessionExpiresAt: !local && refs.sessionExpiresAt ? new Date(refs.sessionExpiresAt) : null, hasRefreshToken: !!refs.oauth, loginAuthorized: tier === 'AGENT' && !!refs.credential, loginAllowed: (day.logins ?? 0) < caps.loginsPerDay && day.loginFailures < caps.loginFailuresPerDay };
       for (;;) {
         try {
           await connector!.authenticate(ctx, step);
@@ -184,8 +208,19 @@ export class SyncService {
 
     const update = afterRun(scheduleIn, outcome, rng);
     await this.applyState(link, update, now, null, outcome.ok);
-    if (!outcome.ok && outcome.signal === 'SESSION_EXPIRED') await this.openApproval(link, 'CONSENT', tier === 'AGENT' ? 'Sign in again to reconnect this account' : 'Authorize this connection again', now, 'NEEDS_ATTENTION');
-    if (update.approval) await this.openApproval(link, update.approval, update.approval === 'MFA' ? 'Enter the verification code the program sent you' : 'The site asked for a CAPTCHA. Sign in once in your own browser, then resume.', now, null);
+    if (!outcome.ok && outcome.signal === 'SESSION_EXPIRED') await this.openApproval(link, 'CONSENT', local ? 'Sign in when the PointWise Sync window on your computer asks, then reconnect here' : tier === 'AGENT' ? 'Sign in again to reconnect this account' : 'Authorize this connection again', now, 'NEEDS_ATTENTION');
+    if (update.approval)
+      await this.openApproval(
+        link,
+        update.approval,
+        local
+          ? `${update.approval === 'MFA' ? 'The program asked for a verification code' : 'The program asked for a CAPTCHA'}. Resume, then complete it in the PointWise Sync window on your computer.`
+          : update.approval === 'MFA'
+            ? 'Enter the verification code the program sent you'
+            : 'The site asked for a CAPTCHA. Sign in once in your own browser, then resume.',
+        now,
+        null,
+      );
     return result;
   }
 

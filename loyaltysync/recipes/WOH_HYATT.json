@@ -1,0 +1,58 @@
+{
+  "schema": "pointwise-recipe@1",
+  "provider": "WOH_HYATT",
+  "service": "loyaltysync",
+  "name": "World of Hyatt",
+  "hosts": [
+    "hyatt.com"
+  ],
+  "defaultEngine": "LOCAL",
+  "verified": false,
+  "source": "starter",
+  "termsNote": "World of Hyatt's terms of use were not reviewed for automated access. Many programs restrict it, and a site can lock or close an account it thinks is automated. Turning this on is your decision, for your own account.",
+  "prohibited": false,
+  "login": {
+    "url": "https://www.hyatt.com/en-US/member/sign-in",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i]",
+    "password": "input[type=\"password\"]",
+    "submit": "button[type=\"submit\"], input[type=\"submit\"]",
+    "signedIn": {
+      "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
+    }
+  },
+  "pages": [
+    {
+      "name": "balance",
+      "url": "https://www.hyatt.com/profile/en-US/account-overview",
+      "record": "BALANCE",
+      "optional": false,
+      "fields": {
+        "balance": {
+          "selector": "[data-locator*=\"points\" i], [class*=\"points-balance\" i]",
+          "parse": "number",
+          "optional": false
+        },
+        "expiresAt": {
+          "selector": "[data-testid*=\"expir\" i], [class*=\"expir\" i]",
+          "parse": "date",
+          "optional": true
+        }
+      }
+    },
+    {
+      "name": "balance",
+      "url": "https://www.hyatt.com/profile/en-US/account-overview",
+      "record": "STATUS",
+      "optional": true,
+      "fields": {
+        "level": {
+          "selector": "[data-locator*=\"tier\" i], [class*=\"tier-name\" i]",
+          "parse": "text",
+          "optional": false,
+          "regex": "(Member|Silver|Gold|Platinum|Diamond|Titanium|Ambassador|Globalist|Explorist|Discoverist|Club|Diamond Elite|Gold Elite|Platinum Elite|Executive Platinum|Platinum Pro|Premier [A-Za-z0-9 ]+|A-List(?: Preferred)?|MVP(?: Gold(?: 75K| 100K)?)?|Mosaic(?: [1-4])?|Lifetime [A-Za-z ]+)"
+        }
+      }
+    }
+  ],
+  "notes": "Starter, not verified: the selectors are best guesses from the public site. Run `bash sync.sh test WOH_HYATT`; if a value is missing, `bash sync.sh teach WOH_HYATT`."
+}

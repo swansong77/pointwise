@@ -1,0 +1,44 @@
+{
+  "schema": "pointwise-recipe@1",
+  "provider": "TOPCASHBACK",
+  "service": "loyaltysync",
+  "name": "TopCashback",
+  "hosts": [
+    "topcashback.com"
+  ],
+  "defaultEngine": "HEADLESS",
+  "verified": false,
+  "source": "starter",
+  "termsNote": "TopCashback's terms of use were not reviewed for automated access. Many programs restrict it, and a site can lock or close an account it thinks is automated. Turning this on is your decision, for your own account.",
+  "prohibited": false,
+  "login": {
+    "url": "https://www.topcashback.com/logon/",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i]",
+    "password": "input[type=\"password\"]",
+    "submit": "button[type=\"submit\"], input[type=\"submit\"]",
+    "signedIn": {
+      "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
+    }
+  },
+  "pages": [
+    {
+      "name": "balance",
+      "url": "https://www.topcashback.com/account/overview/",
+      "record": "CASHBACK",
+      "optional": false,
+      "fields": {
+        "balanceCents": {
+          "selector": "[id*=\"Payable\" i], [class*=\"payable\" i]",
+          "parse": "money",
+          "optional": false
+        },
+        "pendingCents": {
+          "selector": "[data-testid*=\"pending\" i], [class*=\"pending\" i]",
+          "parse": "money",
+          "optional": true
+        }
+      }
+    }
+  ],
+  "notes": "Starter, not verified: the selectors are best guesses from the public site. Run `bash sync.sh test TOPCASHBACK`; if a value is missing, `bash sync.sh teach TOPCASHBACK`."
+}

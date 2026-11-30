@@ -1,6 +1,33 @@
 # Phase 24 — Docker Validation
 
-Status: **PASSED** (latest run 2026-11-29 — §H, backend coverage gate open, see there; §G navigation; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+Status: **PASSED** (latest run 2026-11-30 — §J, two load-dependent Playwright failures pass on rerun, see there; 2026-11-29 — §H, backend coverage gate open, see there; §G navigation; previous 2026-11-26 — §F; first run 2026-11-21, after relocating the Docker Desktop disk image to the SamsungT7 drive). Logs: `docker/logs/`.
+
+## J. Recipes, the two engines and PointWise Sync (2026-11-30)
+
+See `docs/sync-recipes-and-runner.md`. New in both services: migration `20270105000000_recipes_runner` (`Recipe`, `Runner`, `RunnerPairCode`, `RunnerJob`; `ProviderPolicy.engine`, `acceptedBy`, `acceptedAt`). The images now ship headless Chromium. `docker/validate-portfolio.sh` adds the runner's drift check and its tests.
+
+| Step | Result |
+|---|---|
+| Build / `up -d` | ✅ |
+| sync-platform unit (host) | ✅ 81/81 (+18 recipe tests); `src/safety` gate met |
+| Drift check (LoyaltySync, BenefitSync, sync-runner) | ✅ |
+| LoyaltySync (container, real headless Chromium) | ✅ unit 31/31, integration 21/21 (new `recipes.int-spec.ts`: 9) |
+| BenefitSync (container, real headless Chromium) | ✅ unit 27/27, integration 10/10 (new `recipes.int-spec.ts`: 2) |
+| sync-runner (host, Google Chrome) | ✅ 8/8: teach mode, the member's own sign-in, the job loop, `sync.sh` |
+| Backend unit (container) | ✅ 1545 passed, 8 skipped. ⚠️ Same as §I: the job exits 1 on the `src/domain/` branch gate (86.84% of 90%). Not changed by this work. |
+| Playwright | ⚠️ run 1: 212 passed, 1 failed; run 2: 211 passed, 2 failed. PW-NOT-01 (an admin job request, 21 s even alone) and, in run 2, PW-SRCH-01 (Escape returns focus) failed. Both pass when rerun on the same E2E stack (32/32, each repeated twice). Neither touches the sync services; they look load-dependent. New LS-03 passes. |
+| Cypress | ✅ **70/70**, 2 consecutive runs |
+| Live check on the running stack | ✅ PointWise "Sync now" on a LOCAL provider answers QUEUED in under 10 ms. LoyaltySync queues a job; PointWise Sync on the Mac reads the mock site in its signed-in profile (4 records, about 2 s). The balance (48,200) reaches PointWise as a signed event 36 s later. The consent page asked for no password. |
+
+Found and fixed during the runs:
+- **A revoked runner could still take a job (bug).** A long poll that started before unpairing kept waiting and claimed the next job. The poll now re-checks on every pass, and the scheduler expires jobs past their deadline.
+- **"Sync now" timed out for LOCAL providers (bug).** PointWise waits 20 s, but a run in the member's browser can wait minutes for them to sign in. Those runs now start in the background (`QUEUED`), and the panel says so. The resume and approval pages work the same way.
+- **Reconnecting left the "reconnect" approval open (bug).** The link stayed blocked ("waiting for the member to complete an approval"). Connecting again now completes it.
+- **Pairing with more than one tenant (bug).** The E2E tenant made the default pairing ambiguous. It now pairs with the tenant set up from the PointWise keys.
+- **Switching a link to LOCAL.** Its old password and session now leave the vault.
+- **`start.sh` connection check (bug).** It read the last `"enabled"` in the response, which belonged to a connector that is off, and warned wrongly.
+- **Sync-service migrations were not in git (bug since #49).** `.gitignore`'s `*.sql` rule (meant for database dumps) hid them; only the backend's were excepted. LoyaltySync's and BenefitSync's are excepted now, and dumps stay ignored.
+- **The mock sites run from a mounted file.** After changing `mock-site/server.js`, restart the mock containers (`docker compose restart loyaltysync-mock benefitsync-mock`).
 
 ## I. LoyaltySync, BenefitSync and sync-platform run (2026-11-30)
 

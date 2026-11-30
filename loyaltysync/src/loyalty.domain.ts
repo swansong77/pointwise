@@ -7,9 +7,24 @@ import { ActivityInput } from './platform/safety/activity';
 import { LinkRef, SinkContext, SyncDomain } from './platform/sync/domain';
 import { WarehouseService } from './warehouse/warehouse.service';
 import { config } from './config';
+import { join } from 'path';
+import { mockSiteRecipe, onPublicAddress } from './connectors/agent/mock-site.recipe';
+import { LOYALTY_RECORDS } from './connectors/standard';
+import { providerInfo } from './core/providers';
+import { RecipeHook } from './platform/sync/domain';
+
+const cfg = config();
 
 @Injectable()
 export class LoyaltyDomain implements SyncDomain {
+  /** recipes: the starters in loyaltysync/recipes, and the mock site's (headless needs the playwright driver) */
+  readonly recipes: RecipeHook = {
+    dir: join(__dirname, '..', 'recipes'),
+    model: LOYALTY_RECORDS,
+    kinds: (r) => [providerInfo(r.provider).kind],
+    fixtures: () => (cfg.mockProviderUrl && cfg.agentDriver === 'playwright' ? [mockSiteRecipe(cfg.mockProviderUrl, cfg.mockProviderPublicUrl)] : []),
+    forRunner: (r) => (cfg.mockProviderUrl ? onPublicAddress(r, cfg.mockProviderUrl, cfg.mockProviderPublicUrl) : r),
+  };
   readonly fixturePolicies = config().mockProviderUrl ? [{ provider: 'MOCK_HOTEL_API', tier: 'API' as const }, { provider: 'MOCK_AIRLINE_WEB', tier: 'AGENT' as const }] : [];
 
   constructor(

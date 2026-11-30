@@ -152,9 +152,12 @@ if command -v curl >/dev/null 2>&1; then
   else
     for svc in loyaltysync benefitsync; do
       body="$(curl -fsS --max-time 20 -H "Authorization: Bearer $TOKEN" "http://localhost:4000/api/v1/integrations/$svc" 2>/dev/null || echo '{}')"
-      enabled="$(printf '%s' "$body" | json_field enabled)"
-      n="$(printf '%s' "$body" | grep -o '"provider":' | wc -l | tr -d ' ')"
-      if [ "$enabled" = "true" ] && [ "$n" -gt 0 ]; then ok "$svc: connected to PointWise, $n connector(s) available"
+      # the service's own flag is the first field; each connector also has "enabled" (on or off)
+      enabled="false"
+      case "$body" in '{"enabled":true'*) enabled="true" ;; esac
+      n="$(printf '%s' "$body" | grep -o '"tier":"[A-Z]*","kinds":\[[^]]*\],"actions":\[[^]]*\],"name":"[^"]*","enabled":true' | wc -l | tr -d ' ')"
+      off="$(printf '%s' "$body" | grep -o '"enabled":false' | wc -l | tr -d ' ')"
+      if [ "$enabled" = "true" ] && [ "$n" -gt 0 ]; then ok "$svc: connected to PointWise, $n connector(s) on, $off more to turn on with bash sync.sh setup"
       elif [ "$enabled" = "true" ]; then ok "$svc: connected to PointWise (no connectors yet: add Google/Microsoft OAuth clients, or turn the demo providers on)"
       else warn "$svc: PointWise does not see it. Check $(printf %s "$svc" | tr a-z A-Z)_URL in $ENV_FILE and: docker compose logs $svc"; FAILED="$FAILED $svc-link"; fi
     done
@@ -188,6 +191,11 @@ cat <<EOF
        Its offers appear in Offers → Automation; approving one sends it to BenefitSync.
 EOF
 fi
+cat <<EOF
+
+  Your real accounts   bash sync.sh setup     pick your programs, turn each on (you see its terms), pair this Mac
+                       then connect each membership in Settings → Integrations   (docs/sync-recipes-and-runner.md)
+EOF
 cat <<EOF
 
   Next steps         docs/guides/01-local-development.md      (tests, changing code, the sync services)

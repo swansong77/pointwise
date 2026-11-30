@@ -1,0 +1,123 @@
+{
+  "schema": "pointwise-recipe@1",
+  "provider": "CHASE",
+  "service": "benefitsync",
+  "name": "Chase",
+  "hosts": [
+    "chase.com"
+  ],
+  "defaultEngine": "LOCAL",
+  "verified": false,
+  "source": "starter",
+  "termsNote": "Chase's terms of use list \"agents, including AI agents or agentic AI, robots, spiders, scripts\" as unauthorized use and require agent traffic to be labelled. Automating your Chase account would likely breach them, and Chase may restrict the account.",
+  "prohibited": true,
+  "login": {
+    "url": "https://secure.chase.com/web/auth/dashboard",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i]",
+    "password": "input[type=\"password\"]",
+    "submit": "button[type=\"submit\"], input[type=\"submit\"]",
+    "signedIn": {
+      "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
+    }
+  },
+  "pages": [
+    {
+      "name": "credits",
+      "url": "https://secure.chase.com/web/auth/dashboard#/dashboard/overview",
+      "record": "CARD",
+      "optional": false,
+      "list": {
+        "item": "[data-testid*=\"accountTile\" i], [class*=\"account-tile\" i]",
+        "fields": {
+          "key": {
+            "selector": ":scope",
+            "parse": "text",
+            "optional": false,
+            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4})"
+          },
+          "product": {
+            "selector": "h2, h3, [class*=\"card-name\" i], [data-testid*=\"card-name\" i]",
+            "parse": "text",
+            "optional": false
+          },
+          "last4": {
+            "selector": ":scope",
+            "parse": "text",
+            "optional": true,
+            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4})"
+          }
+        }
+      }
+    },
+    {
+      "name": "offers",
+      "url": "https://secure.chase.com/web/auth/dashboard#/dashboard/merchantOffers/offer-hub",
+      "record": "OFFER",
+      "optional": true,
+      "constants": {
+        "cardKey": "primary"
+      },
+      "list": {
+        "item": "[data-testid*=\"offerTile\" i], [data-offer-id]",
+        "fields": {
+          "externalKey": {
+            "selector": ":scope",
+            "parse": "text",
+            "optional": false,
+            "attr": "data-offer-id"
+          },
+          "merchant": {
+            "selector": "h3, [class*=\"merchant\" i], [data-testid*=\"merchant\" i]",
+            "parse": "text",
+            "optional": false
+          },
+          "title": {
+            "selector": "p, [class*=\"offer-title\" i]",
+            "parse": "text",
+            "optional": true
+          },
+          "rewardCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "\\$(\\d[\\d,]*(?:\\.\\d{2})?) back"
+          },
+          "spendCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "spend \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
+          },
+          "expiresAt": {
+            "selector": ":scope",
+            "parse": "date",
+            "optional": true,
+            "regex": "(?:expires?|ends)\\s*:?\\s*(\\S+ \\d{1,2},? \\d{4}|\\d{1,2}/\\d{1,2}/\\d{2,4})"
+          },
+          "state": {
+            "selector": "button",
+            "parse": "text",
+            "optional": false,
+            "map": {
+              "added": "ADDED",
+              "enrolled": "ADDED",
+              "add": "AVAILABLE",
+              "enroll": "AVAILABLE",
+              "activate": "AVAILABLE",
+              "used": "USED",
+              "redeemed": "USED",
+              "expired": "EXPIRED"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "notes": "Starter, not verified: the selectors are best guesses. Run `bash sync.sh test CHASE`; if something is missing, `bash sync.sh teach CHASE`. Offers are read for the card shown on the offers page.",
+  "actions": {
+    "ADD_OFFER": {
+      "page": "offers",
+      "button": "button[aria-label*=\"add\" i]"
+    }
+  }
+}

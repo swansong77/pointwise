@@ -85,6 +85,8 @@ export class SchedulerService implements OnModuleDestroy {
     }
     await this.outbox.deliver(now);
     await this.prisma.humanApproval.updateMany({ where: { status: 'OPEN', expiresAt: { lt: now } }, data: { status: 'EXPIRED', resolvedAt: now } });
+    // local-runner jobs nobody finished (a runner that stopped mid-job)
+    await this.prisma.runnerJob.updateMany({ where: { status: { in: ['QUEUED', 'CLAIMED'] }, deadline: { lt: now } }, data: { status: 'EXPIRED', finishedAt: now } });
     const day = now.toISOString().slice(0, 10);
     if (day !== this.lastScanDay) {
       this.lastScanDay = day;

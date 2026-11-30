@@ -28,7 +28,9 @@ for i in $(seq 1 60); do
 done
 docker compose ps --format 'table {{.Service}}\t{{.Status}}' > "$L/ps-final.txt"
 run backend-tests-final docker compose --profile test run --rm backend-tests
-run platform-check sh -c 'cd sync-platform && node scripts/sync-into.js ../loyaltysync --check && node scripts/sync-into.js ../benefitsync --check'
+run platform-check sh -c 'cd sync-platform && node scripts/sync-into.js ../loyaltysync --check && node scripts/sync-into.js ../benefitsync --check && node scripts/sync-into.js ../sync-runner --check'
+# the local runner (PointWise Sync) runs on this computer, in its real browser: teach mode, sign-in, the job loop, sync.sh
+run sync-runner-tests sh -c 'cd sync-runner && npm ci --no-audit --no-fund --loglevel=error && npm test'
 run loyaltysync-tests docker compose --profile loyaltysync-test run --rm loyaltysync-tests
 run benefitsync-tests docker compose --profile benefitsync-test run --rm benefitsync-tests
 run playwright-final-1 docker compose --profile e2e run --rm e2e

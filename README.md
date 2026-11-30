@@ -17,7 +17,8 @@ project-analysis/
 ├── cypress/         E2E suite — Dockerfile
 ├── loyaltysync/     LoyaltySync: separate loyalty sync service (on by default)
 ├── benefitsync/     BenefitSync: separate card benefit and offer sync service (on by default)
-├── sync-platform/   shared code of the sync services (vault, safety rules, connectors, events, tenancy)
+├── sync-platform/   shared code of the sync services (vault, safety rules, connectors, recipes, events, tenancy)
+├── sync-runner/     PointWise Sync: runs recipes in your own browser on your Mac (bash sync.sh)
 ├── docker/          postgres init, pgAdmin servers
 ├── screenshots/     written by Playwright runs
 ├── raw/             reverse-engineering evidence (strings, symbols, models)
@@ -49,6 +50,7 @@ bash start.sh               # checks Docker, writes .env, builds, starts everyth
 # MailHog http://localhost:8025 · pgAdmin http://localhost:5050
 # Demo user: demo@pointwise.local / Demo12345!  ·  Admin: admin@pointwise.local / Admin12345!
 bash start.sh --status      # --stop · --reset · --no-build · --no-demo-providers · --fresh-secrets
+bash sync.sh setup          # real status updates: pick your programs, turn each on, pair this Mac (docs/sync-recipes-and-runner.md)
 docker compose --profile test run --rm backend-tests
 docker compose --profile e2e run --rm e2e
 docker compose --profile cypress run --rm cypress

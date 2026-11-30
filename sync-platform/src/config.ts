@@ -23,6 +23,10 @@ export interface PlatformConfig {
   tickMs: number;
   /** origins the hosted forms may post or redirect to besides their own (a fixture provider's OAuth page) */
   extraFormOrigins: string[];
+  /** "playwright" runs recipes headless in this service (the image ships Chromium); "fetch" is plain HTTP (mock site only) */
+  agentDriver: 'fetch' | 'playwright';
+  /** how long a local-runner job may take (sign-in in the member's window included) */
+  runnerJobMinutes: number;
 }
 
 export function platformConfig(prefix: string, service: string, displayName: string, defaultPort: number): PlatformConfig {
@@ -51,6 +55,8 @@ export function platformConfig(prefix: string, service: string, displayName: str
     webhookHttpHosts: (env('WEBHOOK_HTTP_HOSTS') ?? 'localhost,127.0.0.1,backend,host.docker.internal').split(',').map((s) => s.trim()).filter(Boolean),
     tickMs: Number(env('TICK_MS') ?? 60_000),
     extraFormOrigins: [],
+    agentDriver: (env('AGENT_DRIVER') ?? 'fetch') === 'playwright' ? 'playwright' : 'fetch',
+    runnerJobMinutes: Math.min(60, Math.max(1, Number(env('RUNNER_JOB_MINUTES') ?? 15) || 15)),
   };
 }
 

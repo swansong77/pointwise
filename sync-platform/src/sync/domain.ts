@@ -3,6 +3,8 @@
  * validation, normalization, scheduling, events); the service says what a link's activity is, where observations go,
  * which approved actions to perform after a read, and what its daily scan emits.
  */
+import { Recipe } from '../connectors/agent/recipe';
+import { RecordModel } from '../connectors/agent/agent.connector';
 import { IConnector, ConnectorContext } from '../connectors/sdk/connector';
 import { Observation, Tier } from '../core/types';
 import { ActivityInput } from '../safety/activity';
@@ -43,6 +45,22 @@ export interface SyncDomain {
   /** fictional fixture providers whose terms need no review */
   fixturePolicies?: Array<{ provider: string; tier: Tier }>;
   consentExtras?: ConsentExtra[];
+  /** recipe connectors (connectors/agent/recipe.ts): where the starters are, and how their records are read */
+  recipes?: RecipeHook;
+}
+
+export interface RecipeHook {
+  /** a folder of *.json starter recipes for this service */
+  dir: string;
+  model: RecordModel;
+  /** the program or card kinds a recipe's connector covers */
+  kinds(recipe: Recipe): string[];
+  /** action → the permission the member must grant (for example ADD_OFFER → ADD_OFFERS) */
+  permissions?: Record<string, string>;
+  /** recipes built at start-up (the fictional fixture site, whose address depends on the configuration) */
+  fixtures?(): Recipe[];
+  /** the same recipe as the member's own computer sees it (a fixture site published on another address) */
+  forRunner?(recipe: Recipe): Recipe;
 }
 
 export const SYNC_DOMAIN = Symbol('SYNC_DOMAIN');

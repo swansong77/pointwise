@@ -49,3 +49,19 @@ The integration test `benefitsync/test/integration/benefitsync.int-spec.ts` cove
 - an approval for an offer that is already added is skipped;
 - an approved add is confirmed;
 - a CAPTCHA during an add stops the batch, leaves the rest pending and asks the member.
+
+## Engines: your own browser or headless
+
+Browser-agent recipes ([sync-recipes-and-runner.md](sync-recipes-and-runner.md)) run on one of two engines. Every rule above applies to both, because the governor decides before either one runs.
+
+- **LOCAL (PointWise Sync on the member's own computer).**
+  - The member signs in, answers MFA and completes any CAPTCHA themselves, in a visible Chrome window that comes forward and says what to do. No password is stored anywhere.
+  - The runner reports only plain record values or one signal, and the service refuses anything else.
+  - If no runner has been seen for two minutes, the run fails fast and backs off.
+  - A job the member did not finish in time (fifteen minutes by default) counts as a session expiry, so the member is asked again. It is never retried in a loop.
+- **HEADLESS (Chromium in the service).**
+  - Credentials and the saved session live in the vault.
+  - MFA is accepted only with a code the member typed into an approval, and a CAPTCHA stops the run.
+- **Both engines.** The browser is honest: a normal user agent, with no stealth or fingerprint tricks. It goes only to the recipe's hosts.
+
+A provider is **off until the owner turns it on** with `bash sync.sh enable`, after reading its terms note and typing yes. The decision is recorded as `acceptedBy` and `acceptedAt` on the policy, together with a `POLICY` audit entry. Providers whose terms explicitly forbid automation (Chase) show a stronger warning.

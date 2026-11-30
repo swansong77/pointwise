@@ -2,7 +2,7 @@
 /** API keys: lsk_<12-char prefix>_<32 random chars>. Only the SHA-256 is stored; the key is shown once. */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 
-export const SCOPES = ['accounts:read', 'sync:run', 'connect:write', 'webhooks:manage', 'admin'] as const;
+export const SCOPES = ['accounts:read', 'sync:run', 'connect:write', 'webhooks:manage', 'admin', 'runner'] as const;
 export type Scope = (typeof SCOPES)[number];
 export const TENANT_SCOPES: Scope[] = ['accounts:read', 'sync:run', 'connect:write', 'webhooks:manage'];
 

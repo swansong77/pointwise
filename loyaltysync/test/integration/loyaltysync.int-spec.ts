@@ -75,7 +75,10 @@ describe('LoyaltySync service', () => {
     await request(app.getHttpServer()).get('/v1/providers').set(ADMIN).expect(403);
     await request(app.getHttpServer()).get('/v1/admin/tenants').set(auth(A.key)).expect(403);
     const prov = await request(app.getHttpServer()).get('/v1/providers').set(auth(A.key)).expect(200);
-    expect(prov.body.connectors.map((c: { provider: string }) => c.provider).sort()).toEqual(['MOCK_AIRLINE_WEB', 'MOCK_HOTEL_API']);
+    // the two mock connectors are on; the starter recipes are registered but off until the owner turns them on
+    const on = prov.body.connectors.filter((c: { enabled: boolean }) => c.enabled).map((c: { provider: string }) => c.provider).sort();
+    expect(on).toEqual(['MOCK_AIRLINE_WEB', 'MOCK_HOTEL_API']);
+    expect(prov.body.connectors.map((c: { provider: string }) => c.provider)).toEqual(expect.arrayContaining(['HH_HONORS', 'DL_SKYMILES', 'RAKUTEN']));
     // keys are stored hashed
     expect(JSON.stringify(await prisma.apiKey.findMany())).not.toContain(A.key);
   });

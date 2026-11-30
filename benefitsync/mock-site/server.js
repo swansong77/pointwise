@@ -141,11 +141,11 @@ const server = http.createServer(async (req, res) => {
     const body = state.cards
       .map((c) => `<section data-card="${c.id}" data-product="${c.product}" data-last4="${c.last4}" data-anniversary="${c.anniversary}"><ul>${c.credits.map((b) => `<li data-credit="${esc(b.name)}" data-cardref="${c.id}" data-used="${b.usedCents}" data-total="${b.totalCents}"${b.enrolled === undefined ? '' : ` data-enrolled="${b.enrolled}"`}>${esc(b.name)}</li>`).join('')}</ul></section>`)
       .join('');
-    return send(res, 200, html('Benefits', body));
+    return send(res, 200, html('Benefits', `<nav data-signed-in>Signed in</nav>${body}`));
   }
   if (p === '/web/offers' && req.method === 'GET') {
     const items = state.cards.flatMap((c) => c.offers.map((o) => `<li data-offer="${o.id}" data-cardref="${c.id}" data-merchant="${esc(o.merchant)}" data-title="${esc(o.title)}" data-spend="${o.spendCents ?? ''}" data-reward="${o.rewardCents ?? ''}" data-percent="${o.percentBp ?? ''}" data-cap="${o.capCents ?? ''}" data-expires="${o.expiresAt ?? ''}" data-state="${o.state}"><form method="post" action="/web/offers/add"><input type="hidden" name="offer" value="${o.id}"><button type="submit">Add to card</button></form></li>`));
-    return send(res, 200, html('Offers', `<ul>${items.join('')}</ul>`));
+    return send(res, 200, html('Offers', `<nav data-signed-in>Signed in</nav><ul>${items.join('')}</ul>`));
   }
   if (p === '/web/offers/add' && req.method === 'POST') {
     state.stats.adds++;

@@ -127,3 +127,19 @@ An operator override always wins. The scores are served at `GET /v1/admin/provid
 ## Audit
 
 The audit log records every sync attempt (including the governor's refusals and the reason for each), sign-in attempt, session reuse and refresh, CAPTCHA, MFA event, throttling, backoff, pause or disable, approval and secret write. Each entry has the provider, link, outcome and duration. Secret-looking keys are removed before writing (`scrub`), and the integration test checks the stored rows for the synthetic passwords and account numbers.
+
+## Engines: your own browser or headless
+
+Browser-agent recipes ([sync-recipes-and-runner.md](sync-recipes-and-runner.md)) run on one of two engines. Every rule above applies to both, because the governor decides before either one runs.
+
+- **LOCAL (PointWise Sync on the member's own computer).**
+  - The member signs in, answers MFA and completes any CAPTCHA themselves, in a visible Chrome window that comes forward and says what to do. No password is stored anywhere.
+  - The runner reports only plain record values or one signal, and the service refuses anything else.
+  - If no runner has been seen for two minutes, the run fails fast and backs off.
+  - A job the member did not finish in time (fifteen minutes by default) counts as a session expiry, so the member is asked again. It is never retried in a loop.
+- **HEADLESS (Chromium in the service).**
+  - Credentials and the saved session live in the vault.
+  - MFA is accepted only with a code the member typed into an approval, and a CAPTCHA stops the run.
+- **Both engines.** The browser is honest: a normal user agent, with no stealth or fingerprint tricks. It goes only to the recipe's hosts.
+
+A provider is **off until the owner turns it on** with `bash sync.sh enable`, after reading its terms note and typing yes. The decision is recorded as `acceptedBy` and `acceptedAt` on the policy, together with a `POLICY` audit entry. Providers whose terms explicitly forbid automation (Chase) show a stronger warning.

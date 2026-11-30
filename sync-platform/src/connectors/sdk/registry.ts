@@ -13,6 +13,13 @@ export class ConnectorRegistry {
     return this;
   }
 
+  /** registers or swaps a connector (an uploaded recipe replaces the starter without a restart) */
+  replace(c: IConnector): this {
+    if (c.meta.readOnly !== true) throw new Error(`Connector ${c.meta.provider} must be read-only`);
+    this.byKey.set(`${c.meta.provider}:${c.meta.tier}`, c);
+    return this;
+  }
+
   get(provider: string, tier: Tier): IConnector | null {
     return this.byKey.get(`${provider}:${tier}`) ?? null;
   }

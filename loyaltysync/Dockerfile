@@ -3,10 +3,14 @@
 FROM node:22-bookworm-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# headless Chromium for browser-agent recipes (the HEADLESS engine), in a fixed place every stage shares
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 FROM base AS build
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund --omit=optional
+RUN npm ci --no-audit --no-fund
+# the integration tests run recipes against the mock site in real headless Chromium (cached with the dependencies)
+RUN npx playwright-core install --with-deps chromium && rm -rf /var/lib/apt/lists/*
 COPY prisma ./prisma
 RUN npx prisma generate
 COPY tsconfig.json tsconfig.build.json nest-cli.json ./
@@ -17,17 +21,20 @@ FROM build AS test
 COPY jest.config.js ./
 COPY test ./test
 COPY mock-site ./mock-site
+COPY recipes ./recipes
 ENV NODE_ENV=test
 CMD ["sh", "-c", "npx jest --config jest.config.js --coverage && npx jest --config test/jest-integration.config.js --runInBand"]
 
 FROM base AS runtime
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
-# playwright-core (the browser driver) is optional: the default agent driver is plain HTTP
-RUN npm ci --omit=dev --omit=optional --no-audit --no-fund && npm cache clean --force
+# playwright-core and headless Chromium: browser-agent recipes can run here (AGENT_DRIVER=playwright) or in the
+# member's own browser through the local runner (sync-runner/)
+RUN npm ci --omit=dev --no-audit --no-fund && npx playwright-core install --with-deps chromium && npm cache clean --force && rm -rf /var/lib/apt/lists/*
 COPY prisma ./prisma
 RUN npx prisma generate
 COPY scripts ./scripts
+COPY recipes ./recipes
 COPY --from=build /app/dist ./dist
 RUN chown -R node:node /app
 USER node

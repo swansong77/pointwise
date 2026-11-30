@@ -111,6 +111,8 @@ x-loyaltysync-env: &loyaltysync-env
   LS_GOOGLE_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
   LS_MICROSOFT_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
   LS_MICROSOFT_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+  # browser-agent recipes: headless Chromium in the image, or a member's own browser through the local runner
+  LS_AGENT_DRIVER: ${LS_AGENT_DRIVER:-playwright}
 
 x-benefitsync-env: &benefitsync-env
   NODE_ENV: production
@@ -131,6 +133,7 @@ x-benefitsync-env: &benefitsync-env
   BS_GOOGLE_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
   BS_MICROSOFT_CLIENT_ID: ${MICROSOFT_OAUTH_CLIENT_ID:-}
   BS_MICROSOFT_CLIENT_SECRET: ${MICROSOFT_OAUTH_CLIENT_SECRET:-}
+  BS_AGENT_DRIVER: ${BS_AGENT_DRIVER:-playwright}
 
 services:
   postgres:
@@ -231,6 +234,8 @@ services:
     environment:
       <<: *loyaltysync-env
       ROLE: api
+    # on this machine only, for `bash sync.sh` (the operator API); the internet reaches only the pages via Caddy
+    ports: ["127.0.0.1:4100:4100"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -253,6 +258,7 @@ services:
     environment:
       <<: *benefitsync-env
       ROLE: api
+    ports: ["127.0.0.1:4200:4200"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

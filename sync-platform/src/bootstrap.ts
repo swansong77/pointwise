@@ -17,9 +17,10 @@ export async function bootstrapService(module: Type<unknown>, cfg: PlatformConfi
     }),
   );
   app.enableShutdownHooks();
+  // connectors from recipes are registered during init: the scheduler starts after that
+  await app.init();
   if (cfg.role === 'worker' || cfg.role === 'all') app.get(SchedulerService).start();
   if (cfg.role === 'api' || cfg.role === 'all') await app.listen(cfg.port);
-  else await app.init();
   new Logger(cfg.displayName).log(`started as ${cfg.role}${cfg.role !== 'worker' ? ` on :${cfg.port}` : ''}`);
   return app;
 }
