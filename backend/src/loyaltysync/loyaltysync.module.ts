@@ -5,6 +5,7 @@ import { IsIn, IsOptional, IsString, IsUUID, Length, Matches } from 'class-valid
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { LoyaltyIngestModule } from '../loyalty/loyalty-ingest.service';
+import { LoyaltyCoreModule } from '../loyalty/loyalty.module';
 import { NotificationsModule } from '../notifications/notifications.service';
 import { LoyaltySyncClient } from './loyaltysync.client';
 import { LoyaltySyncService } from './loyaltysync.service';
@@ -62,5 +63,5 @@ export class LoyaltySyncController {
   }
 }
 
-@Module({ imports: [LoyaltyIngestModule, NotificationsModule], controllers: [LoyaltySyncController], providers: [LoyaltySyncService, LoyaltySyncClient], exports: [LoyaltySyncService] })
+@Module({ imports: [LoyaltyIngestModule, NotificationsModule, LoyaltyCoreModule], controllers: [LoyaltySyncController], providers: [LoyaltySyncService, LoyaltySyncClient], exports: [LoyaltySyncService] })
 export class LoyaltySyncModule {}

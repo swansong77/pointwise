@@ -86,6 +86,30 @@ describe('LoyaltySync integration', () => {
     expect(links).toEqual([expect.objectContaining({ provider: 'MOCK_HOTEL_API', tier: 'API', status: 'ACTIVE', loyaltyAccountId: accountId })]);
   });
 
+  it('connect for a household member: their account for the program, or one made for them', async () => {
+    // more than one household member is a paid-plan feature (the test checkout is free)
+    await api(app).post(`${V}/subscription/checkout`).set(bearer(token)).send({ interval: 'month' }).expect(201);
+    const sam = (await api(app).post(`${V}/household/members`).set(bearer(token)).send({ nickname: 'Sam', relationship: 'SPOUSE' }).expect(201)).body.id;
+    // a program PointWise knows, a member with no account for it: one is made at 0, for that member
+    const before = await prisma.loyaltyAccount.count({ where: { userId } });
+    const a = (await api(app).post(`${V}/integrations/loyaltysync/links`).set(bearer(token)).send({ provider: 'HH_HONORS', tier: 'API', profileId: sam }).expect(201)).body;
+    const made = await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: a.loyaltyAccountId }, include: { program: true } });
+    expect(made).toMatchObject({ profileId: sam, balance: 0, program: { code: 'HH_HONORS' } });
+    expect(await prisma.loyaltyAccount.count({ where: { userId } })).toBe(before + 1);
+    // the member already has one: that one is used, nothing new is made
+    expect((await api(app).post(`${V}/integrations/loyaltysync/links`).set(bearer(token)).send({ provider: 'HH_HONORS', tier: 'API', profileId: me }).expect(201)).body.loyaltyAccountId).toBe(accountId);
+    // a program PointWise does not know (the demo site): an account named after the connector
+    const c = (await api(app).post(`${V}/integrations/loyaltysync/links`).set(bearer(token)).send({ provider: 'MOCK_HOTEL_API', tier: 'API', profileId: sam }).expect(201)).body;
+    expect(await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: c.loyaltyAccountId } })).toMatchObject({ profileId: sam, customName: 'Mock', customKind: 'HOTEL' });
+    // an account and a member that do not belong together, and someone else's member
+    await api(app).post(`${V}/integrations/loyaltysync/links`).set(bearer(token)).send({ provider: 'HH_HONORS', tier: 'API', profileId: sam, loyaltyAccountId: accountId }).expect(400);
+    const other = await register(app);
+    await api(app).post(`${V}/integrations/loyaltysync/links`).set(bearer(other.token)).send({ provider: 'HH_HONORS', tier: 'API', profileId: sam }).expect(404);
+    // the stand-in LoyaltySync returns one link id for every connect: point it back at the first account for the rest
+    await prisma.loyaltySyncLink.updateMany({ where: { userId }, data: { loyaltyAccountId: accountId, profileId: me } });
+    await prisma.loyaltyAccount.deleteMany({ where: { userId, profileId: sam } });
+  });
+
   it('applies a signed event to the linked account with the tier’s provenance, once', async () => {
     const e = event({ observations: [{ provider: 'MOCK_HOTEL_API', entity: 'ACCOUNT', field: 'balance', value: 125000, rule: 'api:MOCK_HOTEL_API', ruleConfidence: 95, observedAt: new Date().toISOString() }] });
     await hook(e, 't=1,v1=00').expect(401);
