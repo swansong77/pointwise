@@ -41,7 +41,7 @@ test.describe('BenefitSync', () => {
 
     await page.reload();
     const row = page.getByTestId('benefitsync-link').first();
-    await expect(row).toContainText('Syncing');
+    await expect(row).toContainText(/Syncing|Connected, not read yet/);
     await expect(row).toContainText('adds offers you approve');
     await row.getByRole('button', { name: 'Sync now' }).click();
     await expect(page.getByTestId('benefitsync-sync-result')).toContainText('Updated.');

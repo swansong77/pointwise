@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BenefitSyncPanel, LoyaltySyncPanel } from '../src/components/sync-service-panel';
+import { BenefitSyncPanel, linkState, LoyaltySyncPanel } from '../src/components/sync-service-panel';
 
 vi.mock('next-auth/react', () => ({ useSession: () => ({ status: 'authenticated', data: { accessToken: 't', user: { role: 'USER' } } }) }));
 
@@ -132,5 +132,28 @@ describe('BenefitSync panel', () => {
     expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/benefitsync/links'))!.body).toEqual({ provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', profileId: 'p2' });
     fireEvent.click(screen.getByRole('button', { name: 'Send my wallet cards' }));
     await waitFor(() => expect(screen.getByTestId('benefitsync-cards')).toHaveTextContent('2 card(s) sent'));
+  });
+});
+
+describe('link state', () => {
+  const link = (o: Record<string, unknown> = {}) => ({ id: 'l', provider: 'HH_HONORS', tier: 'AGENT' as const, status: 'ACTIVE', notice: null, actionUrl: null, lastEventAt: null, ...o });
+  const health = (o: Record<string, unknown> = {}) => ({ waitingUntil: null, nextRunAt: null, lastSuccessAt: null, failureCount: 0, lastAttempt: null, ...o });
+
+  it('a link backing off after the site refused it is waiting, not syncing (the Hilton case)', () => {
+    const st = linkState(
+      link({ health: health({ waitingUntil: '2026-12-01T02:26:53Z', failureCount: 1, lastAttempt: { at: '2026-11-30T20:26:53Z', ok: false, signal: 'ACCESS_DENIED', detail: 'ACCESS_DENIED at /my-account/' } }) }),
+      'Hilton Honors',
+    );
+    expect(st).toMatchObject({ label: 'Waiting', tone: 'amber', detail: 'ACCESS_DENIED at /my-account/' });
+    expect(st.explain).toMatch(/^Hilton Honors refused the automated sign-in on .+\. Next try after .+\.$/);
+  });
+
+  it('a failed last run without a back-off, a link not read yet, a healthy one, and other statuses', () => {
+    expect(linkState(link({ health: health({ lastSuccessAt: '2026-11-29T00:00:00Z', lastAttempt: { at: '2026-11-30T00:00:00Z', ok: false, signal: 'UNAVAILABLE', detail: 'UNAVAILABLE: HTTP 503' } }) }), 'Mock').label).toBe('Last sync failed');
+    expect(linkState(link({ health: health() }), 'Mock')).toMatchObject({ label: 'Connected, not read yet', tone: 'green' });
+    expect(linkState(link({ health: health({ lastSuccessAt: '2026-11-30T00:00:00Z', lastAttempt: { at: '2026-11-30T00:00:00Z', ok: true, signal: null, detail: null } }) }), 'Mock')).toMatchObject({ label: 'Syncing', explain: null });
+    // the service could not be asked: the status alone, as before
+    expect(linkState(link({ health: null }), 'Mock')).toMatchObject({ label: 'Syncing', explain: null });
+    expect(linkState(link({ status: 'REVOKED', health: health() }), 'Mock').label).toBe('Disconnected');
   });
 });

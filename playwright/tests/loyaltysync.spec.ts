@@ -53,7 +53,7 @@ test.describe('LoyaltySync integrations', () => {
 
     await page.reload();
     const row = page.getByTestId('loyaltysync-link').first();
-    await expect(row).toContainText('Syncing');
+    await expect(row).toContainText(/Syncing|Connected, not read yet/);
     await row.getByRole('button', { name: 'Sync now' }).click();
     await expect(page.getByTestId('loyaltysync-sync-result')).toContainText('Updated.');
     await expect

@@ -65,3 +65,20 @@ export class RunnerService implements RunnerBridge {
     }
   }
 }
+
+/**
+ * The member's consent (a link permission) for PointWise Sync to fill in their sign-in in their own browser, with the
+ * credential from the vault. Without it a LOCAL link keeps no password and the member signs in themselves.
+ */
+export const FILL_SIGN_IN = 'FILL_SIGN_IN';
+
+/**
+ * Whether a runner's request may carry a password: over HTTPS (behind the proxy) or to this computer. Never over plain
+ * HTTP across a network, where anyone on it could read it.
+ */
+export function safeToRelease(req: { headers: Record<string, string | string[] | undefined> }): boolean {
+  const h = (k: string) => String((Array.isArray(req.headers[k]) ? req.headers[k]![0] : req.headers[k]) ?? '').toLowerCase();
+  if (h('x-forwarded-proto').split(',')[0].trim() === 'https') return true;
+  const host = h('host').replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+}

@@ -7,7 +7,8 @@ import { LoyaltyIngestService } from '../loyalty/loyalty-ingest.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { LoyaltyKind } from '@prisma/client';
-import { LoyaltySyncClient, loyaltySyncConfigured } from './loyaltysync.client';
+import { linkHealth } from '../common/sync-link-health';
+import { LoyaltySyncClient, loyaltySyncConfigured, LsLinkView } from './loyaltysync.client';
 
 /** LoyaltySync program kinds PointWise also has; anything else is OTHER. */
 const KINDS = new Set<string>(['AIRLINE', 'HOTEL', 'SHOPPING', 'DINING', 'CRUISE', 'RETAIL', 'GAS', 'ENTERTAINMENT', 'MERCHANT']);
@@ -29,19 +30,28 @@ export class LoyaltySyncService {
 
   async status(userId: string) {
     const enabled = loyaltySyncConfigured();
-    let links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+    const links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     let connectors: Array<{ provider: string; tier: string; name: string }> = [];
+    let remote: Array<LsLinkView | null> = links.map(() => null);
     if (enabled) {
-      connectors = (await this.client.providers().catch(() => ({ connectors: [] }))).connectors;
-      // a link waiting for consent changes state on LoyaltySync's page, not here: ask once when the page is opened
-      const waiting = links.filter((l) => l.status === 'PENDING_CONSENT');
-      for (const l of waiting) {
-        const remote = await this.client.link(l.remoteLinkId).catch(() => null);
-        if (remote && remote.status !== l.status) await this.prisma.loyaltySyncLink.update({ where: { id: l.id }, data: { status: remote.status } });
+      // LoyaltySync's own view of each link: its state changes there (consent, a disconnect on its page, a back-off), and
+      // a link that is backing off is still ACTIVE, so the status alone would say it is syncing
+      [connectors, remote] = await Promise.all([
+        this.client.providers().then((p) => p.connectors).catch(() => []),
+        Promise.all(links.map((l) => this.client.link(l.remoteLinkId).catch(() => null))),
+      ]);
+      for (const [i, l] of links.entries()) {
+        const r = remote[i];
+        if (!r || r.status === l.status) continue;
+        const u = await this.prisma.loyaltySyncLink.update({ where: { id: l.id }, data: { status: r.status, ...(r.status === 'ACTIVE' ? { notice: null, actionUrl: null } : {}) } });
+        Object.assign(l, { status: u.status, notice: u.notice, actionUrl: u.actionUrl });
       }
-      if (waiting.length) links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     }
-    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt })) };
+    return {
+      enabled,
+      connectors,
+      links: links.map((l, i) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt, health: linkHealth(remote[i]) })),
+    };
   }
 
   /** Starts a connection for one of the member's loyalty accounts (or a mailbox). Returns LoyaltySync's consent page. */

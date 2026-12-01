@@ -299,4 +299,10 @@ describe('LoyaltySync service', () => {
     expect(link).toMatchObject({ status: 'REVOKED', vaultRefs: {} });
     expect((await sync.run(apiLink, 'MANUAL', { now: hours(300) })).decision).toBe('link revoked');
   });
+
+  it('connecting again after a disconnect reuses the link and answers with its new state, not REVOKED', async () => {
+    const r = await request(app.getHttpServer()).post('/v1/links').set(auth(A.key)).send({ memberId: member, provider: 'mock_hotel_api', tier: 'API' }).expect(201);
+    expect(r.body.link).toMatchObject({ id: apiLink, status: 'PENDING_CONSENT' });
+    expect((await prisma.providerLink.findUniqueOrThrow({ where: { id: apiLink } })).status).toBe('PENDING_CONSENT');
+  });
 });

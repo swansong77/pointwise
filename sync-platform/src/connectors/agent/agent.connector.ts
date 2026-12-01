@@ -11,7 +11,7 @@
 import { Observation, RawRecord, SyncSignalError } from '../../core/types';
 import { BaseConnector } from '../sdk/base';
 import { ActionResult, AuthState, ConnectInput, ConnectorAction, ConnectorContext, ValidationResult } from '../sdk/connector';
-import { DEFAULT_DETECTORS, DriverFactory, Page, PageDriver, StoredCookie } from './driver';
+import { detectSignal, DriverFactory, Page, PageDriver, StoredCookie } from './driver';
 
 export interface SiteAction {
   /** the permission the member must have granted on the consent page */
@@ -91,7 +91,8 @@ export class BrowserAgentConnector extends BaseConnector {
 
   private check(p: Page): void {
     this.assertHost(p.url);
-    for (const d of DEFAULT_DETECTORS) if (d.test(p)) throw new SyncSignalError(d.signal, `${d.signal} at ${new URL(p.url).pathname}`);
+    const hit = detectSignal(p);
+    if (hit) throw new SyncSignalError(hit.signal, `${hit.signal} at ${new URL(p.url).pathname}: ${hit.evidence}`.slice(0, 400));
   }
 
   private async open(ctx: ConnectorContext, url: string): Promise<Page> {

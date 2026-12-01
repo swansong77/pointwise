@@ -17,7 +17,15 @@ export interface SyncServiceStatus {
   enabled: boolean;
   /** enabled: the provider is turned on (its terms accepted); engine LOCAL = read in the member's own browser by PointWise Sync */
   connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string } | null }>;
-  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null }>;
+  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null; health?: LinkHealth | null }>;
+}
+/** The service's own view of a link (null when it could not be reached): a link stays ACTIVE while it backs off. */
+export interface LinkHealth {
+  waitingUntil: string | null;
+  nextRunAt: string | null;
+  lastSuccessAt: string | null;
+  failureCount: number;
+  lastAttempt: { at: string; ok: boolean; signal: string | null; detail: string | null } | null;
 }
 export type LoyaltySyncStatus = SyncServiceStatus;
 
@@ -43,6 +51,34 @@ const STATUS: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 
   DISABLED: { label: 'Off after repeated failures', tone: 'red' },
   REVOKED: { label: 'Disconnected', tone: 'slate' },
 };
+/** What a site's push-back means, after the program's name. */
+const SIGNAL_TEXT: Record<string, string> = {
+  ACCESS_DENIED: 'refused the automated sign-in',
+  THROTTLED: 'asked for fewer requests',
+  CAPTCHA: 'asked for a CAPTCHA',
+  MFA_REQUIRED: 'asked for a verification code',
+  RESTRICTED: 'reported the account as restricted',
+  SESSION_EXPIRED: 'needs you to sign in again',
+  LOGIN_FAILED: 'did not accept the sign-in',
+  UNAVAILABLE: 'was not available',
+};
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+/**
+ * The badge and the line under it. ACTIVE only means the connection exists: while the service backs off after a refusal
+ * nothing is read, so that is "Waiting", with what the site did and when the next try is.
+ */
+export function linkState(l: SyncServiceStatus['links'][number], program: string): { label: string; tone: 'green' | 'amber' | 'red' | 'slate'; explain: string | null; detail: string | null } {
+  const h = l.health;
+  const base = STATUS[l.status] ?? { label: l.status, tone: 'slate' as const };
+  if (l.status !== 'ACTIVE' || !h) return { ...base, explain: null, detail: null };
+  const last = h.lastAttempt;
+  const what = last && !last.ok ? `${program} ${(last.signal && SIGNAL_TEXT[last.signal]) || 'did not finish the last sync'}` : null;
+  if (h.waitingUntil) return { label: 'Waiting', tone: 'amber', explain: `${what ?? `${program} pushed back`} on ${when(last?.at ?? h.waitingUntil)}. Next try after ${when(h.waitingUntil)}.`, detail: last?.detail ?? null };
+  if (last && !last.ok) return { label: 'Last sync failed', tone: 'amber', explain: `${what} on ${when(last.at)}.${h.nextRunAt ? ` Next try ${when(h.nextRunAt)}.` : ''}`, detail: last.detail };
+  if (!h.lastSuccessAt && !last) return { label: 'Connected, not read yet', tone: 'green', explain: h.nextRunAt ? `First sync ${new Date(h.nextRunAt) > new Date() ? when(h.nextRunAt) : 'soon'}.` : null, detail: null };
+  return { ...base, explain: null, detail: null };
+}
 
 export function LoyaltySyncPanel() {
   return <SyncServicePanel service="loyaltysync" />;
@@ -100,8 +136,9 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
         ) : (
           <ul className="divide-y divide-slate-100 text-sm">
             {s.links.map((l) => {
-              const st = STATUS[l.status] ?? { label: l.status, tone: 'slate' as const };
               const a = nameOf(l.loyaltyAccountId ?? null);
+              const program = s.connectors.find((c) => c.provider === l.provider)?.name ?? a?.programName ?? l.provider;
+              const st = linkState(l, program);
               return (
                 <li key={l.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`${service}-link`}>
                   <div>
@@ -113,6 +150,12 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                       {l.permissions?.includes('ADD_OFFERS') ? ' · adds offers you approve' : ''}
                     </div>
                     {l.notice ? <div className="mt-1 text-amber-800">{l.notice}</div> : null}
+                    {st.explain ? (
+                      <div className={`mt-1 ${st.tone === 'amber' ? 'text-amber-800' : 'text-slate-600'}`} data-testid={`${service}-link-health`}>
+                        {st.explain}
+                        {st.detail ? <span className="block text-xs text-slate-500">Details: {st.detail}</span> : null}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>

@@ -121,13 +121,15 @@ export class TenantController {
     await this.member(tenantId, b.memberId);
     const provider = b.provider.toUpperCase();
     if (!this.registry.get(provider, b.tier)) throw new BadRequestException(`No ${b.tier} connector for ${provider}`);
-    const link = await this.prisma.providerLink.upsert({
+    let link = await this.prisma.providerLink.upsert({
       where: { memberId_provider_tier: { memberId: b.memberId, provider, tier: b.tier } },
       create: { tenantId, memberId: b.memberId, provider, tier: b.tier },
       update: {},
       include: { state: true },
     });
-    if (link.status === 'REVOKED') await this.prisma.providerLink.update({ where: { id: link.id }, data: { status: 'PENDING_CONSENT', consentAt: null } });
+    // connecting again after a disconnect reuses the link: it waits for consent again, and the reply says so (the caller
+    // stores this status; answering with the old REVOKED left PointWise showing "Disconnected" for an active link)
+    if (link.status === 'REVOKED') link = await this.prisma.providerLink.update({ where: { id: link.id }, data: { status: 'PENDING_CONSENT', consentAt: null }, include: { state: true } });
     await this.audit.log({ tenantId, actor: 'tenant', action: 'API', provider, linkId: link.id, outcome: 'LINK_CREATED' });
     return { link: this.linkView(link), connectUrl: `${this.cfg.publicUrl}/connect/${signToken(this.cfg.masterKey, 'connect', { l: link.id }, CONNECT_TTL)}` };
   }

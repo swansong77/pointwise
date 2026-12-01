@@ -96,7 +96,7 @@ async function enable(r: Row, engine?: 'LOCAL' | 'HEADLESS'): Promise<boolean> {
   console.log(`  Terms: ${r.termsNote}`);
   if (r.prohibited) console.log(red(`  Warning: ${r.name}'s terms explicitly forbid automated access. The program may lock or close an account it finds automated.`));
   if (!r.verified) console.log(yellow('  This recipe is a starter that has not been checked on the real site: run `bash sync.sh test ' + r.provider + '` afterwards.'));
-  console.log(`  It runs ${effective(engine ? { ...r, engine } : r) === 'LOCAL' ? 'in your own browser on this computer (you sign in there; no password is stored)' : 'headless in the service (your password is kept in its vault)'}.`);
+  console.log(`  It runs ${effective(engine ? { ...r, engine } : r) === 'LOCAL' ? 'in your own browser on this computer (you sign in there, or tick "fill in my sign-in" on the Connect page to use the saved password)' : 'headless in the service (your password is kept in its vault)'}.`);
   const a = await ask(`  Type ${bold('yes')} to turn on ${r.name} for your own accounts: `);
   if (a.toLowerCase() !== 'yes') {
     console.log(dim('  Left off.'));
@@ -362,7 +362,7 @@ const HELP = `PointWise Sync: automatic status updates for your loyalty programs
   bash sync.sh status
 
   <P> is a provider code from \`bash sync.sh providers\` (for example HH_HONORS, AMEX).
-  local = your own browser on this computer (you sign in; no password stored)
+  local = your own browser on this computer (you sign in, or it fills in your saved sign-in if you allowed that)
   headless = Chromium inside the service (your password in its vault)`;
 
 function help() {

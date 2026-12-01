@@ -4,11 +4,12 @@
  * display name, the cards it knows and the member's approvals — never credentials.
  */
 import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import type { RemoteLinkHealth } from '../common/sync-link-health';
 import { createHmac } from 'crypto';
 
 export const benefitSyncConfigured = () => !!(process.env.BENEFITSYNC_URL && process.env.BENEFITSYNC_API_KEY && process.env.BENEFITSYNC_WEBHOOK_SECRET);
 
-export interface BsLinkView {
+export interface BsLinkView extends RemoteLinkHealth {
   id: string;
   provider: string;
   tier: 'API' | 'EMAIL' | 'AGENT';

@@ -22,6 +22,11 @@ export interface Job {
   hintFields: string[];
   action: { type: string; key: string } | null;
   recipe: unknown;
+  /**
+   * Present only when the member asked PointWise Sync to fill in their sign-in: the credential from the service's vault,
+   * for this job. It is used for this one sign-in and dropped; never written to disk, the log or the result.
+   */
+  signIn?: { username: string; password: string };
 }
 
 export interface JobResult {
@@ -47,6 +52,8 @@ export interface RunOptions {
   headless?: boolean;
   /** how long to wait for you in the window */
   humanTimeoutMs?: number;
+  /** the job's sign-in to fill in (see Job.signIn) */
+  credentials?: { username: string; password: string } | null;
 }
 
 /** Runs one recipe in the profile and returns what the service expects back. Used by the loop and by `sync.sh test`. */
@@ -58,6 +65,7 @@ export async function runRecipe(recipe: Recipe, profile: string, spec: { kind: '
   try {
     await ensureSignedIn(ls.session, recipe, {
       human,
+      credentials: o.credentials ?? null,
       now,
       onLogin: async (ok) => {
         if (ok) out.signedIn = true;
@@ -95,8 +103,10 @@ async function once(service: ServiceName, api: ServiceApi, cfg: RunnerConfig, o:
     await api.post(`/v1/runner/jobs/${job.id}/result`, { signal: 'UNAVAILABLE', message: (e as Error).message.slice(0, 300) });
     return true;
   }
-  logLine(`${service}: ${job.kind === 'READ' ? 'reading' : `adding offer ${job.action?.key} at`} ${recipe.name} for ${job.member}`);
-  const r = await runRecipe(recipe, profileDir(cfg, service, job.provider, job.linkId), { kind: job.kind, hintFields: job.hintFields, action: job.action }, o);
+  logLine(`${service}: ${job.kind === 'READ' ? 'reading' : `adding offer ${job.action?.key} at`} ${recipe.name} for ${job.member}${job.signIn ? ' (fills in the saved sign-in if asked)' : ''}`);
+  const credentials = job.signIn ?? null;
+  delete job.signIn;
+  const r = await runRecipe(recipe, profileDir(cfg, service, job.provider, job.linkId), { kind: job.kind, hintFields: job.hintFields, action: job.action }, { ...o, credentials });
   if (r.signal) logLine(`${service}: ${recipe.name}: ${r.signal} (${r.message})${r.message?.startsWith('Recipe needs teaching') ? ` — run: bash sync.sh teach ${job.provider}` : ''}`);
   else logLine(`${service}: ${recipe.name}: ${job.kind === 'READ' ? `${r.records.length} record(s)` : r.confirmed ? 'offer added' : 'offer not confirmed'}${r.missing.length ? `; not found: ${r.missing.join(', ')}` : ''}`);
   try {

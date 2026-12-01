@@ -8,7 +8,8 @@ export const TENANT_SCOPES: Scope[] = ['accounts:read', 'sync:run', 'connect:wri
 export const hashKey = (key: string) => createHash('sha256').update(key).digest('hex');
 
 export function newApiKey(): { key: string; prefix: string; hash: string } {
-  const prefix = randomBytes(9).toString('base64url').slice(0, 12);
+  // hex: the prefix must never contain the "_" that separates it from the secret (base64url could, about one key in six)
+  const prefix = randomBytes(6).toString('hex');
   const key = `lsk_${prefix}_${randomBytes(24).toString('base64url')}`;
   return { key, prefix, hash: hashKey(key) };
 }

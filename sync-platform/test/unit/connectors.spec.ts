@@ -1,5 +1,5 @@
 import { BrowserAgentConnector, SiteScript } from '../../src/connectors/agent/agent.connector';
-import { DEFAULT_DETECTORS, FetchDriver } from '../../src/connectors/agent/driver';
+import { DEFAULT_DETECTORS, detectSignal, FetchDriver, visibleText } from '../../src/connectors/agent/driver';
 import { emailRecord, gmailConnector, outlookConnector, validateEmail } from '../../src/connectors/email/mailbox.connector';
 import { GmailSource, GraphSource } from '../../src/connectors/email/sources';
 import { requestJson, signalForStatus } from '../../src/connectors/sdk/http';
@@ -111,6 +111,24 @@ describe('agent engine', () => {
     const pg = (html: string, status = 200) => ({ url: 'https://x.test/', status, html });
     const hit = (p: ReturnType<typeof pg>) => DEFAULT_DETECTORS.find((d) => d.test(p))?.signal ?? null;
     expect([hit(pg('<div class="h-captcha">')), hit(pg('', 429)), hit(pg('account has been suspended')), hit(pg('Request blocked')), hit(pg('Two-step verification')), hit(pg('', 502)), hit(pg('fine'))]).toEqual(['CAPTCHA', 'THROTTLED', 'RESTRICTED', 'ACCESS_DENIED', 'MFA_REQUIRED', 'UNAVAILABLE', null]);
+  });
+
+  it('detectors judge what the page shows, not the messages a site ships in its scripts', () => {
+    // a sign-in page whose script bundle carries every error message it might ever show (the Hilton case)
+    const bundle = '<script>window.i18n={locked:"Your account has been locked",blocked:"Access denied",code:"Enter the code we sent"}</script>';
+    const login = { url: 'https://www.site.test/login/', status: 200, html: `<html><body>${bundle}<style>.x{}</style><h1>Sign in</h1><form><input type="password"></form></body></html>` };
+    expect(detectSignal(login)).toBeNull();
+    expect(DEFAULT_DETECTORS.find((d) => d.test(login))).toBeUndefined();
+    expect(visibleText(login)).toBe(' Sign in ');
+    // a real browser reports its innerText, which is used as is
+    expect(detectSignal({ ...login, text: 'Sign in' })).toBeNull();
+    // the same words on screen still stop the run, and the message quotes them for the member
+    expect(detectSignal({ ...login, text: 'Sign in. Your account has been locked. Call us.' })).toEqual({ signal: 'RESTRICTED', evidence: 'the page says "Sign in. Your account has been locked. Call us."' });
+    expect(detectSignal({ ...login, html: `${login.html}<p>Your account has been locked</p>` })?.signal).toBe('RESTRICTED');
+    expect(detectSignal({ ...login, status: 403 })).toEqual({ signal: 'ACCESS_DENIED', evidence: 'HTTP 403' });
+    // a CAPTCHA is a widget: its markup counts, but a script that merely names it does not
+    expect(detectSignal({ ...login, html: '<div class="g-recaptcha" data-sitekey="k"></div>' })?.signal).toBe('CAPTCHA');
+    expect(detectSignal({ ...login, html: '<script>loadIf("g-recaptcha")</script>' })).toBeNull();
   });
 });
 

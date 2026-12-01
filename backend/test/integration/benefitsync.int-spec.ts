@@ -20,6 +20,8 @@ let userId: string;
 let walletCardId: string;
 let fake: Server;
 const calls: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = [];
+/** what the stand-in BenefitSync says about link bl-1 */
+let remoteLink: Record<string, unknown> = { id: 'bl-1', status: 'ACTIVE', permissions: ['ADD_OFFERS'] };
 
 const sign = (body: string) => {
   const t = Math.floor(Date.now() / 1000);
@@ -44,7 +46,7 @@ beforeAll(async () => {
       if (req.url!.endsWith('/cards')) return json({ card: { id: 'bcard-1' } });
       if (req.url === '/v1/links') return json({ link: { id: 'bl-1', provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', status: 'PENDING_CONSENT' }, connectUrl: 'http://bs.test/connect/tok' });
       if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', name: 'Mock Bank (demo)', actions: ['ADD_OFFER'] }] });
-      if (req.url === '/v1/links/bl-1' && req.method === 'GET') return json({ id: 'bl-1', status: 'ACTIVE', permissions: ['ADD_OFFERS'] });
+      if (req.url === '/v1/links/bl-1' && req.method === 'GET') return json(remoteLink);
       if (req.url === '/v1/links/bl-1/sync') return json({ status: 'OK', decision: 'reusing session' });
       if (req.url === '/v1/offers/enroll') return json((JSON.parse(b).offerIds as string[]).map((offerId) => ({ offerId, status: 'PENDING' })));
       if (req.url === '/v1/links/bl-1' && req.method === 'DELETE') return json({ revoked: true });
@@ -144,5 +146,27 @@ describe('BenefitSync integration', () => {
     await api(app).delete(`${V}/integrations/benefitsync/links/${id}`).set(bearer(token)).expect(200);
     expect(await prisma.offerAccount.findUniqueOrThrow({ where: { id: accountId } })).toMatchObject({ connectorKind: 'MANUAL' });
     expect(await prisma.offerSnapshotItem.count({ where: { accountId } })).toBe(2);
+  });
+
+  it('connecting again reuses the member’s offer account; it follows the link’s state on BenefitSync; a back-off is shown', async () => {
+    const before = await prisma.offerAccount.count({ where: { userId } });
+    await api(app).post(`${V}/integrations/benefitsync/links`).set(bearer(token)).send({ provider: 'MOCK_ISSUER_WEB', tier: 'AGENT' }).expect(201);
+    expect(await prisma.offerAccount.count({ where: { userId } })).toBe(before);
+    expect((await prisma.benefitSyncLink.findFirstOrThrow({ where: { userId } })).offerAccountId).toBe(accountId);
+    // the page refresh sees it active again: the account is fed by BenefitSync, its history intact
+    const st = (await api(app).get(`${V}/integrations/benefitsync`).set(bearer(token)).expect(200)).body;
+    expect(st.links).toEqual([expect.objectContaining({ status: 'ACTIVE', offerAccountId: accountId })]);
+    expect(await prisma.offerAccount.findUniqueOrThrow({ where: { id: accountId } })).toMatchObject({ connectorKind: 'BENEFITSYNC', syncHealth: 'HEALTHY' });
+    expect(await prisma.offerSnapshotItem.count({ where: { accountId } })).toBe(2);
+    // the issuer refused the last run: still ACTIVE, but the page learns it is waiting, until when, and why
+    const until = new Date(Date.now() + 6 * 3_600_000).toISOString();
+    remoteLink = { ...remoteLink, backoffUntil: until, failureCount: 1, runs: [{ trigger: 'SCHEDULED', status: 'FAILED', decision: 'sign-in', error: 'ACCESS_DENIED: HTTP 403', startedAt: new Date().toISOString() }] };
+    const h = (await api(app).get(`${V}/integrations/benefitsync`).set(bearer(token)).expect(200)).body.links[0];
+    expect(h).toMatchObject({ status: 'ACTIVE', health: { waitingUntil: until, failureCount: 1, lastAttempt: { ok: false, signal: 'ACCESS_DENIED' } } });
+    // revoked on BenefitSync's side: the link says so and the account turns manual, as with Disconnect
+    remoteLink = { id: 'bl-1', status: 'REVOKED', permissions: [] };
+    expect((await api(app).get(`${V}/integrations/benefitsync`).set(bearer(token)).expect(200)).body.links[0].status).toBe('REVOKED');
+    expect(await prisma.offerAccount.findUniqueOrThrow({ where: { id: accountId } })).toMatchObject({ connectorKind: 'MANUAL', syncHealth: 'DISABLED' });
+    expect(await prisma.offerAccount.count({ where: { userId } })).toBe(before);
   });
 });

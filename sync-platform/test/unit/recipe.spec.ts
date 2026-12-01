@@ -287,6 +287,52 @@ describe('running a recipe in the member\'s own browser (human help)', () => {
     await sig(readPages(site.session(), recipe(), { human: { wait: async () => false }, now }), 'CAPTCHA');
     await sig(ensureSignedIn(new FakeSite().session(), recipe(), { human: { wait: async () => false }, now }), 'SESSION_EXPIRED');
   });
+
+  it('fills in the saved sign-in when the member asked for it, without asking them', async () => {
+    const site = new FakeSite();
+    const asked: string[] = [];
+    const logins: boolean[] = [];
+    const human: HumanHelp = { wait: async (reason) => (asked.push(reason), false) };
+    expect(await ensureSignedIn(site.session(), recipe(), { human, credentials: { username: 'me', password: 'pw' }, now, onLogin: async (ok) => void logins.push(ok) })).toBe('LOGIN');
+    expect(asked).toEqual([]);
+    expect(logins).toEqual([true]);
+    expect(site.logins).toBe(1);
+  });
+
+  it('a verification code still waits for the member, after the sign-in was filled in', async () => {
+    const site = new FakeSite();
+    site.mode = 'mfa';
+    const asked: string[] = [];
+    const human: HumanHelp = {
+      async wait(reason, _m, done) {
+        asked.push(reason);
+        site.waitingMfa = false; // the member types the code in the window
+        site.signedIn = true;
+        site.url = `${B}/account`;
+        return done();
+      },
+    };
+    expect(await ensureSignedIn(site.session(), recipe(), { human, credentials: { username: 'me', password: 'pw' }, now })).toBe('LOGIN');
+    expect(asked).toEqual(['MFA']);
+  });
+
+  it('a saved password the site does not accept is not tried again: the member is asked to sign in', async () => {
+    const site = new FakeSite();
+    const messages: string[] = [];
+    const logins: boolean[] = [];
+    const human: HumanHelp = {
+      async wait(reason, msg, done) {
+        messages.push(`${reason}: ${msg}`);
+        site.signedIn = true;
+        site.url = `${B}/account`;
+        return done();
+      },
+    };
+    expect(await ensureSignedIn(site.session(), recipe(), { human, credentials: { username: 'me', password: 'wrong' }, now, onLogin: async (ok) => void logins.push(ok) })).toBe('LOGIN');
+    expect(site.logins).toBe(1); // submitted once, never again
+    expect(messages).toEqual([expect.stringMatching(/^SIGN_IN: .+ did not accept the saved sign-in/)]);
+    expect(logins).toEqual([false, true]);
+  });
 });
 
 describe('RecipeConnector', () => {

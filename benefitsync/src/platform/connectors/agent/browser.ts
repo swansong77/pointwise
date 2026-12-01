@@ -53,7 +53,8 @@ export class PlaywrightSession implements BrowserSession {
   ) {}
 
   private async snap(status?: number): Promise<Snapshot> {
-    return { url: this.page.url(), status: status ?? this.last ?? 200, html: await this.page.content() };
+    const text = await this.page.evaluate(() => (document.body ? document.body.innerText : '')).catch(() => undefined);
+    return { url: this.page.url(), status: status ?? this.last ?? 200, html: await this.page.content(), ...(typeof text === 'string' ? { text } : {}) };
   }
 
   async goto(url: string) {

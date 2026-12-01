@@ -4,9 +4,10 @@
  * connect. Never credentials — the member types those into LoyaltySync's own page.
  */
 import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import type { RemoteLinkHealth } from '../common/sync-link-health';
 import { createHmac } from 'crypto';
 
-export interface LsLinkView {
+export interface LsLinkView extends RemoteLinkHealth {
   id: string;
   provider: string;
   tier: 'API' | 'EMAIL' | 'AGENT';
