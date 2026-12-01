@@ -10,8 +10,13 @@ const DIR = join(__dirname, '..', '..', 'recipes');
 const files = readdirSync(DIR).filter((f) => f.endsWith('.json'));
 
 describe('starter recipes', () => {
-  it('there is one per major program', () => {
-    expect(files.map((f) => f.replace('.json', '')).sort()).toEqual(['AA_AADVANTAGE', 'AS_MILEAGEPLAN', 'B6_TRUEBLUE', 'DL_SKYMILES', 'HH_HONORS', 'IHG_ONE', 'MAR_BONVOY', 'RAKUTEN', 'TOPCASHBACK', 'UA_MILEAGEPLUS', 'WN_RAPIDREWARDS', 'WOH_HYATT']);
+  it('there is one for every program in the catalog', () => {
+    expect(files.map((f) => f.replace('.json', '')).sort()).toEqual(PROVIDERS.map((p) => p.code).filter((c) => !c.startsWith('MOCK_')).sort());
+  });
+
+  it('only Chase Ultimate Rewards is marked as forbidding automation in its terms', () => {
+    const p = files.map((f) => parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8'))));
+    expect(p.filter((r) => r.prohibited).map((r) => r.provider)).toEqual(['CHASE_UR']);
   });
 
   it.each(files)('%s is valid, unverified, for LoyaltySync, and names a catalog program', (f) => {
@@ -22,10 +27,9 @@ describe('starter recipes', () => {
     expect(r.source).toBe('starter');
     expect(PROVIDERS.map((p) => p.code)).toContain(r.provider);
     expect(r.termsNote).toMatch(/not reviewed/);
-    // airlines and hotels run in the member's own browser by default; cash-back portals may run headless, except
-    // TopCashback, whose sign-in page shows a CAPTCHA the member completes (checked 2026-11-30)
-    const browser = PROVIDERS.find((p) => p.code === r.provider)!.kind !== 'CASHBACK' || r.provider === 'TOPCASHBACK';
-    expect(r.defaultEngine).toBe(browser ? 'LOCAL' : 'HEADLESS');
+    // every program runs in the member's own browser by default, except Rakuten, whose sign-in page loads headless
+    // with no CAPTCHA (checked 2026-11-30)
+    expect(r.defaultEngine).toBe(r.provider === 'RAKUTEN' ? 'HEADLESS' : 'LOCAL');
     expect(r.pages[0].name).toBe('balance');
   });
 
