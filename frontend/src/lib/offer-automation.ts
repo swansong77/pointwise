@@ -74,9 +74,14 @@ export interface SyncRunView {
   warnings: number;
   progress: string | null;
   error: string | null;
+  /** BenefitSync's answer for an account read through it: SKIPPED with the reason when it refused */
+  remote?: { status: string; decision: string } | null;
   createdAt: string;
   finishedAt: string | null;
 }
+
+/** BenefitSync refused only because of its minimum gap between syncs the member starts: the member may override it */
+export const gapRefusal = (r: Pick<SyncRunView, 'remote' | 'accountId'>) => !!r.accountId && r.remote?.status === 'SKIPPED' && /\(minimum \d+ h\)/.test(r.remote.decision);
 
 export interface SyncDashboard {
   accounts?: OfferAccountView[];

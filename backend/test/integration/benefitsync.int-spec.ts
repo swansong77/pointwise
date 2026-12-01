@@ -22,6 +22,8 @@ let fake: Server;
 const calls: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = [];
 /** what the stand-in BenefitSync says about link bl-1 */
 let remoteLink: Record<string, unknown> = { id: 'bl-1', status: 'ACTIVE', permissions: ['ADD_OFFERS'] };
+/** what the stand-in BenefitSync answers to a sync request */
+let syncReply: Record<string, unknown> = { status: 'OK', decision: 'reusing session' };
 
 const sign = (body: string) => {
   const t = Math.floor(Date.now() / 1000);
@@ -47,7 +49,7 @@ beforeAll(async () => {
       if (req.url === '/v1/links') return json({ link: { id: 'bl-1', provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', status: 'PENDING_CONSENT' }, connectUrl: 'http://bs.test/connect/tok' });
       if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_ISSUER_WEB', tier: 'AGENT', name: 'Mock Bank (demo)', actions: ['ADD_OFFER'] }] });
       if (req.url === '/v1/links/bl-1' && req.method === 'GET') return json(remoteLink);
-      if (req.url === '/v1/links/bl-1/sync') return json({ status: 'OK', decision: 'reusing session' });
+      if (req.url === '/v1/links/bl-1/sync') return json(syncReply);
       if (req.url === '/v1/offers/enroll') return json((JSON.parse(b).offerIds as string[]).map((offerId) => ({ offerId, status: 'PENDING' })));
       if (req.url === '/v1/links/bl-1' && req.method === 'DELETE') return json({ revoked: true });
       res.writeHead(404).end('{"message":"nope"}');
@@ -100,6 +102,22 @@ describe('BenefitSync integration', () => {
     const run = await prisma.offerSyncRun.findUniqueOrThrow({ where: { id: r.body.runs[0] } });
     expect(run.status).toBe('SUCCESS');
     expect(calls.some((c) => c.url === '/v1/links/bl-1/sync')).toBe(true);
+  });
+
+  it('Offer Automation: a refusal says why, and the member may override the minimum gap', async () => {
+    syncReply = { status: 'SKIPPED', decision: 'last sync 7.0 h ago (minimum 12 h)' };
+    const r = await api(app).post(`${V}/offer-automation/sync`).set(bearer(token)).send({ accountId, wait: true }).expect(201);
+    expect(await prisma.offerSyncRun.findUniqueOrThrow({ where: { id: r.body.runs[0] } })).toMatchObject({ status: 'PARTIAL', error: 'BenefitSync: not now: last sync 7.0 h ago (minimum 12 h)' });
+    const dash = (await api(app).get(`${V}/offer-automation/sync`).set(bearer(token)).expect(200)).body;
+    expect(dash.runs.find((x: { id: string }) => x.id === r.body.runs[0])).toMatchObject({ accountId, remote: { status: 'SKIPPED', decision: 'last sync 7.0 h ago (minimum 12 h)' } });
+    // "sync anyway": the override goes to BenefitSync, which still governs it
+    syncReply = { status: 'QUEUED', decision: 'reading in your own browser through PointWise Sync' };
+    const o = await api(app).post(`${V}/offer-automation/sync`).set(bearer(token)).send({ accountId, wait: true, override: true }).expect(201);
+    expect(calls.filter((c) => c.url === '/v1/links/bl-1/sync').map((c) => c.body).slice(-2)).toEqual([null, { override: true }]);
+    // started in the member's browser is not "done with problems"
+    expect((await prisma.offerSyncRun.findUniqueOrThrow({ where: { id: o.body.runs[0] } })).status).toBe('SUCCESS');
+    await api(app).post(`${V}/offer-automation/sync`).set(bearer(token)).send({ accountId, override: 'yes' }).expect(400);
+    syncReply = { status: 'OK', decision: 'reusing session' };
   });
 
   it('a benefit use lands on the member’s benefit, once; a bad signature is refused', async () => {

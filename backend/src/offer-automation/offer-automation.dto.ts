@@ -35,6 +35,7 @@ export class UpdateOfferAccountDto {
 export class SyncDto {
   @ApiPropertyOptional({ description: 'one account; omit to sync the whole household' }) @IsOptional() @IsUUID() accountId?: string;
   @ApiPropertyOptional({ description: 'wait for the runs to finish before answering (default: answer at once and poll)' }) @IsOptional() @IsBoolean() wait?: boolean;
+  @ApiPropertyOptional({ description: "BenefitSync accounts: the member confirms a sync before BenefitSync's minimum gap (its other limits still apply)" }) @IsOptional() @IsBoolean() override?: boolean;
 }
 
 export class ItemIdsDto {
