@@ -20,6 +20,8 @@ export interface BrowserSession {
   /** clicks and waits for the page to settle (navigation or network idle) */
   click(selector: string): Promise<Snapshot>;
   exists(selector: string): Promise<boolean>;
+  /** whether a visible element matches (sign-in forms: hidden copies of a field must not be picked); defaults to exists */
+  visible?(selector: string): Promise<boolean>;
   /** the first match's text (or attribute); null when absent */
   read(spec: ReadSpec): Promise<string | null>;
   /** one map per element matching `item`, each field read inside that element */
@@ -52,7 +54,19 @@ export class PlaywrightSession implements BrowserSession {
   ) {}
 
   private async snap(status?: number): Promise<Snapshot> {
-    return { url: this.page.url(), status: status ?? this.last ?? 200, html: await this.page.content() };
+    // what the member would see: the visible text, and whether a CAPTCHA is actually on screen (many sign-in pages carry
+    // an invisible one that only appears when the site is suspicious)
+    const seen = await this.page
+      .evaluate(() => ({
+        text: document.body ? document.body.innerText : '',
+        captcha: Array.from(document.querySelectorAll('.g-recaptcha, .h-captcha, .cf-turnstile, [class*="captcha-container"], [data-captcha], iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"]')).some((e) => {
+          const b = e.getBoundingClientRect();
+          const st = getComputedStyle(e);
+          return b.width > 20 && b.height > 20 && st.visibility !== 'hidden' && st.display !== 'none';
+        }),
+      }))
+      .catch(() => undefined);
+    return { url: this.page.url(), status: status ?? this.last ?? 200, html: await this.page.content(), ...(seen ? { text: seen.text, captcha: seen.captcha } : {}) };
   }
 
   async goto(url: string) {
@@ -62,13 +76,18 @@ export class PlaywrightSession implements BrowserSession {
     return this.snap(this.last);
   }
 
+  /** forms are filled and clicked on visible elements only: a page often keeps hidden copies of a field or a button */
+  private shown(selector: string) {
+    return this.page.locator(selector).filter({ visible: true }).first();
+  }
+
   async fill(selector: string, value: string) {
-    await this.page.locator(selector).first().fill(value, { timeout: this.timeoutMs });
+    await this.shown(selector).fill(value, { timeout: this.timeoutMs });
   }
 
   async click(selector: string) {
     const nav = this.page.waitForNavigation({ timeout: 15_000 }).catch(() => null);
-    await this.page.locator(selector).first().click({ timeout: this.timeoutMs });
+    await this.shown(selector).click({ timeout: this.timeoutMs });
     const r = await nav;
     await this.page.waitForLoadState('networkidle', { timeout: 10_000 }).catch(() => undefined);
     if (r) this.last = r.status();
@@ -77,6 +96,10 @@ export class PlaywrightSession implements BrowserSession {
 
   async exists(selector: string) {
     return (await this.page.locator(selector).count()) > 0;
+  }
+
+  async visible(selector: string) {
+    return (await this.page.locator(selector).filter({ visible: true }).count()) > 0;
   }
 
   async read(spec: ReadSpec) {

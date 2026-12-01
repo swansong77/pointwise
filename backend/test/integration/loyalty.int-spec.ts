@@ -154,11 +154,16 @@ describe("TC-EXP: expiration monitoring", () => {
   });
   it("monthly snapshots add one history point per account per month", async () => {
     const jobs = app.get(LoyaltyJobsService, { strict: false });
-    // the opening balance already counts as this month's snapshot, so nothing is added yet
-    expect(await jobs.snapshotBalances(new Date())).toBe(0);
+    // counted for this test's account: the job also snapshots accounts other tests left in earlier months (on the 1st of
+    // a month that is all of them), so its global count says nothing here
+    const snaps = () => prisma.loyaltyEvent.count({ where: { accountId: airAcct, kind: "SNAPSHOT" } });
+    const before = await snaps();
+    // the opening balance already counts as this month's snapshot, so nothing is added for this account yet
+    await jobs.snapshotBalances(new Date());
+    expect(await snaps()).toBe(before);
     await prisma.loyaltyEvent.updateMany({ where: { accountId: airAcct }, data: { occurredAt: new Date(Date.now() - 62 * DAY) } });
-    const n = await jobs.snapshotBalances(new Date());
-    expect(n).toBe(1);
+    expect(await jobs.snapshotBalances(new Date())).toBe(1);
+    expect(await snaps()).toBe(before + 1);
     expect(await jobs.snapshotBalances(new Date())).toBe(0);
   });
   it("members can turn loyalty alerts off", async () => {

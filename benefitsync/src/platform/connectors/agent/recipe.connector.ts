@@ -86,11 +86,17 @@ export class RecipeConnector extends BaseConnector {
     return this.model.normalize(this.meta.provider, raw);
   }
 
-  /** LOCAL: consent only (the member signs in in their own browser). HEADLESS: the credential goes into the vault. */
+  /**
+   * LOCAL: consent (the member signs in in their own browser), plus the credential when the member asked PointWise Sync
+   * to fill in their sign-in. HEADLESS: the credential goes into the vault.
+   */
   async connect(ctx: ConnectorContext, input: ConnectInput): Promise<Record<string, string>> {
     if (this.engineFor(ctx) === 'LOCAL') {
       await ctx.saveRef('runner', 'local');
-      return { runner: 'local' };
+      if (!input.username || !input.password) return { runner: 'local' };
+      const cred = await ctx.vault.put(ctx.tenantId, 'credential', JSON.stringify({ username: input.username, password: input.password }));
+      await ctx.saveRef('credential', cred.ref);
+      return { runner: 'local', credential: cred.ref };
     }
     if (!input.username || !input.password) throw new Error('A username and password are required');
     const cred = await ctx.vault.put(ctx.tenantId, 'credential', JSON.stringify({ username: input.username, password: input.password }));

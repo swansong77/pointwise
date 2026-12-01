@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
-import { IsIn, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, Matches } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { LoyaltyIngestModule } from '../loyalty/loyalty-ingest.service';
@@ -9,6 +9,11 @@ import { LoyaltyCoreModule } from '../loyalty/loyalty.module';
 import { NotificationsModule } from '../notifications/notifications.service';
 import { LoyaltySyncClient } from './loyaltysync.client';
 import { LoyaltySyncService } from './loyaltysync.service';
+
+/** override: the member confirms a sync before the service's minimum gap (its other limits still apply) */
+class SyncNowDto {
+  @IsOptional() @IsBoolean() override?: boolean;
+}
 
 class CodeDto {
   @IsString() @Matches(/^[A-Za-z0-9 ]{4,14}$/) code!: string;
@@ -35,8 +40,8 @@ export class LoyaltySyncController {
   @Get('links/:id') refresh(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.refresh(u.sub, id);
   }
-  @Post('links/:id/sync') @HttpCode(200) sync(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.syncNow(u.sub, id);
+  @Post('links/:id/sync') @HttpCode(200) sync(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SyncNowDto) {
+    return this.svc.syncNow(u.sub, id, dto?.override === true);
   }
   @Post('links/:id/resume') @HttpCode(200) resume(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.resume(u.sub, id);

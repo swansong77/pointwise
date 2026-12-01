@@ -1,4 +1,5 @@
 import { nextDeliveryAt, sign, verifySignature } from '../../src/events/signing';
+import { safeToRelease } from '../../src/runner/runner.service';
 import { expiryThreshold } from '../../src/events/contract';
 import { hashKey, newApiKey, prefixOf, readToken, signToken } from '../../src/tenancy/keys';
 import { scrub } from '../../src/audit/audit.service';
@@ -35,11 +36,29 @@ describe('webhook signatures', () => {
   });
 });
 
+describe('runner credential release', () => {
+  const req = (headers: Record<string, string>) => ({ headers });
+  it('only over HTTPS behind the proxy, or to this computer', () => {
+    expect(safeToRelease(req({ host: 'localhost:4100' }))).toBe(true);
+    expect(safeToRelease(req({ host: '127.0.0.1:4100' }))).toBe(true);
+    expect(safeToRelease(req({ host: '[::1]:4100' }))).toBe(true);
+    expect(safeToRelease(req({ host: 'pw.example.com', 'x-forwarded-proto': 'https' }))).toBe(true);
+    expect(safeToRelease(req({ host: '192.168.1.20:4100' }))).toBe(false);
+    expect(safeToRelease(req({ host: 'pw.example.com', 'x-forwarded-proto': 'http' }))).toBe(false);
+    expect(safeToRelease(req({}))).toBe(false);
+  });
+});
+
 describe('API keys and signed tokens', () => {
   it('keys have a prefix and only their hash is kept', () => {
     const k = newApiKey();
     expect(k.key.startsWith(`lsk_${k.prefix}_`)).toBe(true);
     expect(prefixOf(k.key)).toBe(k.prefix);
+    // every key parses back to its own prefix (base64url prefixes broke this for about one key in six)
+    for (let i = 0; i < 500; i++) {
+      const x = newApiKey();
+      expect(prefixOf(x.key)).toBe(x.prefix);
+    }
     expect(k.hash).toBe(hashKey(k.key));
     expect(prefixOf('Bearer nope')).toBeNull();
   });

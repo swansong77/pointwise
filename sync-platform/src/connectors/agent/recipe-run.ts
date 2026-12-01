@@ -3,12 +3,14 @@
  * (the member's own browser). The two differ only in how a sign-in, an MFA prompt or a CAPTCHA is met:
  *   - headless: a sign-in uses the vault credentials; MFA only with a code the member typed into an approval; a CAPTCHA
  *     stops the run (SyncSignalError) — the service then backs off and asks the member;
- *   - local runner: nothing is typed by code; the window comes forward and the member signs in, answers MFA or completes
- *     the CAPTCHA themselves, and the run continues when the page shows they are signed in.
+ *   - local runner: the window comes forward and the member signs in, answers MFA or completes the CAPTCHA themselves,
+ *     and the run continues when the page shows they are signed in. When the member asked PointWise Sync to fill in
+ *     their sign-in, it types the vault credential into the recipe's sign-in form first; a CAPTCHA or verification code
+ *     still waits for the member, and a sign-in that is not accepted is left to them.
  */
 import { RawRecord, SyncSignal, SyncSignalError } from '../../core/types';
 import { BrowserSession, Snapshot } from './browser';
-import { DEFAULT_DETECTORS } from './driver';
+import { detectSignal } from './driver';
 import { Recipe, RecipePage, recordsFromPage } from './recipe';
 
 export type HumanReason = 'SIGN_IN' | 'MFA' | 'CAPTCHA';
@@ -35,15 +37,44 @@ export interface RecipeRunOptions {
 export function pushBack(recipe: Recipe, s: Snapshot): SyncSignal | null {
   const host = new URL(s.url).hostname;
   if (!recipe.hosts.some((h) => host === h || host.endsWith(`.${h}`))) return 'ACCESS_DENIED';
-  return DEFAULT_DETECTORS.find((d) => d.test(s))?.signal ?? null;
+  return detectSignal(s)?.signal ?? null;
+}
+
+/** Why a page counts as push-back, for the message the member sees. */
+function why(recipe: Recipe, s: Snapshot): string {
+  const host = new URL(s.url).hostname;
+  if (!recipe.hosts.some((h) => host === h || host.endsWith(`.${h}`))) return `the page moved to ${host}, outside ${recipe.name}`;
+  return detectSignal(s)?.evidence ?? '';
 }
 
 export async function isSignedIn(session: BrowserSession, recipe: Recipe, s?: Snapshot): Promise<boolean> {
   const snap = s ?? (await session.snapshot());
   const si = recipe.login.signedIn;
   if (si.urlIncludes && !snap.url.includes(si.urlIncludes)) return false;
-  if (si.selector) return session.exists(si.selector);
+  if (!si.selector) return true;
+  if (await session.exists(si.selector)) return true;
+  // many sites keep "sign out" in a menu that is not on the page until opened (Capital One): on one of the recipe's own
+  // account pages with no sign-in form showing, the member is signed in
+  if (!onAccountPage(recipe, snap.url)) return false;
+  // ...and no part of a sign-in form showing (a site may ask for the username first, on the account's own address)
+  for (const sel of [recipe.login.password, ...recipe.login.username.split('||')].map((x) => x.trim()).filter(Boolean))
+    if (await (session.visible ? session.visible(sel) : session.exists(sel))) return false;
   return true;
+}
+
+/** The URL is one of the recipe's account pages (same host, and the page's path or below it). */
+export function onAccountPage(recipe: Recipe, url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return recipe.pages.some((p) => {
+    const q = new URL(p.url);
+    const base = q.pathname.replace(/\/+$/, '');
+    return u.hostname === q.hostname && (u.pathname.replace(/\/+$/, '') === base || u.pathname.startsWith(`${base}/`));
+  });
 }
 
 /** Meets push-back: the local runner waits for the member; headless stops with a signal. */
@@ -75,7 +106,7 @@ async function meet(session: BrowserSession, recipe: Recipe, s: Snapshot, o: Rec
       snap = await session.snapshot();
       continue;
     }
-    throw new SyncSignalError(sig, `${sig} at ${new URL(snap.url).pathname}`);
+    throw new SyncSignalError(sig, `${sig} at ${new URL(snap.url).pathname}: ${why(recipe, snap)}`.slice(0, 400));
   }
   return snap;
 }
@@ -86,9 +117,23 @@ export async function ensureSignedIn(session: BrowserSession, recipe: Recipe, o:
   if (await isSignedIn(session, recipe, snap)) return 'SESSION';
 
   if (o.human) {
-    // the member signs in themselves; code never types into the page
-    if (!/login|sign/i.test(snap.url)) snap = await session.goto(recipe.login.url);
-    const ok = await o.human.wait('SIGN_IN', `Sign in to ${recipe.name} in this window. PointWise Sync continues by itself once you are in.`, async () => {
+    let ask = `Sign in to ${recipe.name} in this window. PointWise Sync continues by itself once you are in.`;
+    if (o.credentials) {
+      // the member asked for their sign-in to be filled in: the same form steps as headless, with the member there for
+      // any CAPTCHA or code (meet waits for them). If the page does not show them signed in, the window stays exactly
+      // where the site left it: that is often a step of its own ("confirm it's you", a choice of where to send a code),
+      // and opening another page would abandon it. The password is not typed again.
+      if (await fillSignIn(session, recipe, o, { stay: true })) {
+        await o.onLogin?.(true);
+        return 'LOGIN';
+      }
+      ask = `Finish signing in to ${recipe.name} in this window: it may want to confirm it is you. If it did not accept the saved password, sign in yourself (and update the password on the Connect page). PointWise Sync continues by itself once you are in.`;
+    } else {
+      // the member signs in themselves
+      snap = await session.snapshot();
+      if (!/login|sign/i.test(snap.url)) snap = await session.goto(recipe.login.url);
+    }
+    const ok = await o.human.wait('SIGN_IN', ask, async () => {
       const s = await session.snapshot();
       return !pushBack(recipe, s) && (await isSignedIn(session, recipe, s));
     });
@@ -98,21 +143,41 @@ export async function ensureSignedIn(session: BrowserSession, recipe: Recipe, o:
   }
 
   if (!o.credentials) throw new SyncSignalError('SESSION_EXPIRED', 'no saved session and no credential');
-  snap = await meet(session, recipe, await session.goto(recipe.login.url), o, false);
-  await session.fill(recipe.login.username, o.credentials.username);
-  if (recipe.login.next) snap = await meet(session, recipe, await session.click(recipe.login.next), o, false);
-  await session.fill(recipe.login.password, o.credentials.password);
-  snap = await meet(session, recipe, await session.click(recipe.login.submit), o, true);
-  if (!(await isSignedIn(session, recipe, snap))) {
-    // some sites land elsewhere after sign-in: look at the first page once
-    snap = await meet(session, recipe, await session.goto(recipe.pages[0].url), o, false);
-    if (!(await isSignedIn(session, recipe, snap))) {
-      await o.onLogin?.(false);
-      throw new SyncSignalError('LOGIN_FAILED', 'sign-in was not accepted');
-    }
+  if (!(await fillSignIn(session, recipe, o))) {
+    await o.onLogin?.(false);
+    throw new SyncSignalError('LOGIN_FAILED', 'sign-in was not accepted');
   }
   await o.onLogin?.(true);
   return 'LOGIN';
+}
+
+/**
+ * A sign-in selector may list alternatives in order of preference, separated by "||" (the sign-in button inside the
+ * password's own form, else one labelled "Sign in", else any submit button): the first one with a visible match wins.
+ * A comma list inside one alternative is matched in page order, as CSS is.
+ */
+export async function pick(session: BrowserSession, selector: string): Promise<string> {
+  const parts = selector.split('||').map((x) => x.trim()).filter(Boolean);
+  for (const p of parts) if (await (session.visible ? session.visible(p) : session.exists(p))) return p;
+  return parts[parts.length - 1] ?? selector;
+}
+
+/**
+ * Types the credential into the recipe's sign-in form and submits it once. True when the page then shows signed in.
+ * Headless looks at the first page once more (some sites land elsewhere after signing in); with the member at the window
+ * (`stay`) the page is left as it is, so a verification step the site shows next is not abandoned.
+ */
+async function fillSignIn(session: BrowserSession, recipe: Recipe, o: RecipeRunOptions, opts: { stay?: boolean } = {}): Promise<boolean> {
+  const c = o.credentials!;
+  await meet(session, recipe, await session.goto(recipe.login.url), o, false);
+  await session.fill(await pick(session, recipe.login.username), c.username);
+  if (recipe.login.next) await meet(session, recipe, await session.click(await pick(session, recipe.login.next)), o, false);
+  await session.fill(await pick(session, recipe.login.password), c.password);
+  let snap = await meet(session, recipe, await session.click(await pick(session, recipe.login.submit)), o, true);
+  if (await isSignedIn(session, recipe, snap)) return true;
+  if (opts.stay) return false;
+  snap = await meet(session, recipe, await session.goto(recipe.pages[0].url), o, false);
+  return isSignedIn(session, recipe, snap);
 }
 
 export interface ReadResult {

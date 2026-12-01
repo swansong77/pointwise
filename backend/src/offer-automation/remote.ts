@@ -9,7 +9,8 @@ import { BenefitSyncClient, benefitSyncConfigured } from '../benefitsync/benefit
 
 export interface RemoteOffers {
   configured(): boolean;
-  requestSync(accountId: string): Promise<{ status: string; decision: string }>;
+  /** override: the member confirmed a sync before BenefitSync's minimum gap (its other limits still apply) */
+  requestSync(accountId: string, override?: boolean): Promise<{ status: string; decision: string; overridable?: boolean }>;
   /** the member approved these items (one approval each); BenefitSync adds them on its next governed run */
   enroll(accountId: string, items: Array<{ externalId: string }>, approvedBy: string, approvedAt: Date): Promise<Array<{ offerId: string; status: string; reason?: string }>>;
 }
@@ -33,8 +34,8 @@ export class BenefitSyncRemote implements RemoteOffers {
     return l;
   }
 
-  async requestSync(accountId: string) {
-    return this.client.sync((await this.link(accountId)).remoteLinkId);
+  async requestSync(accountId: string, override = false) {
+    return this.client.sync((await this.link(accountId)).remoteLinkId, override);
   }
 
   async enroll(accountId: string, items: Array<{ externalId: string }>, approvedBy: string, approvedAt: Date) {

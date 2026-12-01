@@ -7,7 +7,14 @@ import { LoyaltyIngestService } from '../loyalty/loyalty-ingest.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { LoyaltyKind } from '@prisma/client';
-import { LoyaltySyncClient, loyaltySyncConfigured } from './loyaltysync.client';
+import { linkHealth } from '../common/sync-link-health';
+
+/** Programs in the service's catalog with no way to connect yet (no recipe): the member can record one with teach mode. */
+function recordable(p: { connectors: Array<{ provider: string }>; catalog?: Array<{ code: string; name: string }> }) {
+  const have = new Set(p.connectors.map((c) => c.provider));
+  return (p.catalog ?? []).filter((c) => !have.has(c.code) && !c.code.startsWith('MOCK_')).map((c) => ({ provider: c.code, name: c.name }));
+}
+import { LoyaltySyncClient, loyaltySyncConfigured, LsLinkView } from './loyaltysync.client';
 
 /** LoyaltySync program kinds PointWise also has; anything else is OTHER. */
 const KINDS = new Set<string>(['AIRLINE', 'HOTEL', 'SHOPPING', 'DINING', 'CRUISE', 'RETAIL', 'GAS', 'ENTERTAINMENT', 'MERCHANT']);
@@ -29,19 +36,32 @@ export class LoyaltySyncService {
 
   async status(userId: string) {
     const enabled = loyaltySyncConfigured();
-    let links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
+    const links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     let connectors: Array<{ provider: string; tier: string; name: string }> = [];
+    let rec: Array<{ provider: string; name: string }> = [];
+    let remote: Array<LsLinkView | null> = links.map(() => null);
     if (enabled) {
-      connectors = (await this.client.providers().catch(() => ({ connectors: [] }))).connectors;
-      // a link waiting for consent changes state on LoyaltySync's page, not here: ask once when the page is opened
-      const waiting = links.filter((l) => l.status === 'PENDING_CONSENT');
-      for (const l of waiting) {
-        const remote = await this.client.link(l.remoteLinkId).catch(() => null);
-        if (remote && remote.status !== l.status) await this.prisma.loyaltySyncLink.update({ where: { id: l.id }, data: { status: remote.status } });
+      // LoyaltySync's own view of each link: its state changes there (consent, a disconnect on its page, a back-off), and
+      // a link that is backing off is still ACTIVE, so the status alone would say it is syncing
+      [connectors, remote] = await Promise.all([
+        this.client.providers().then((p) => ((rec = recordable(p)), p.connectors)).catch(() => []),
+        Promise.all(links.map((l) => this.client.link(l.remoteLinkId).catch(() => null))),
+      ]);
+      for (const [i, l] of links.entries()) {
+        const r = remote[i];
+        if (!r || r.status === l.status) continue;
+        const u = await this.prisma.loyaltySyncLink.update({ where: { id: l.id }, data: { status: r.status, ...(r.status === 'ACTIVE' ? { notice: null, actionUrl: null } : {}) } });
+        Object.assign(l, { status: u.status, notice: u.notice, actionUrl: u.actionUrl });
       }
-      if (waiting.length) links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     }
-    return { enabled, connectors, links: links.map((l) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt })) };
+    // whose account each connection is (two members can each connect the same program)
+    const names = new Map((await this.prisma.profile.findMany({ where: { id: { in: links.map((l) => l.profileId) } }, select: { id: true, nickname: true } })).map((p) => [p.id, p.nickname]));
+    return {
+      enabled,
+      connectors,
+      recordable: rec,
+      links: links.map((l, i) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt, health: linkHealth(remote[i]), member: names.get(l.profileId) ?? null, username: remote[i]?.username ?? null })),
+    };
   }
 
   /** Starts a connection for one of the member's loyalty accounts (or a mailbox). Returns LoyaltySync's consent page. */
@@ -102,9 +122,25 @@ export class LoyaltySyncService {
     return remote;
   }
 
-  async syncNow(userId: string, id: string) {
+  /**
+   * Tells the service when each connected household last used PointWise (its newest sign-in or token refresh), so a
+   * dormant household's syncs slow down and an active one's do not. Only a date per remote member; nothing else.
+   */
+  async reportActivity(): Promise<number> {
+    if (!loyaltySyncConfigured()) return 0;
+    const links = await this.prisma.loyaltySyncLink.findMany({ where: { status: { not: 'REVOKED' } }, select: { userId: true, remoteMemberId: true }, distinct: ['remoteMemberId'] });
+    let sent = 0;
+    for (const l of links) {
+      const t = await this.prisma.refreshToken.findFirst({ where: { userId: l.userId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+      if (!t) continue;
+      await this.client.activity(l.remoteMemberId, t.createdAt).then(() => sent++).catch((e) => this.log.warn(`activity for a member: ${(e as Error).message}`));
+    }
+    return sent;
+  }
+
+  async syncNow(userId: string, id: string, override = false) {
     const l = await this.own(userId, id);
-    const r = await this.client.sync(l.remoteLinkId);
+    const r = await this.client.sync(l.remoteLinkId, override);
     // a clean run says whether anything changed; "checked, no changes" is worth showing too
     if ((r.status === 'OK' || r.status === 'PARTIAL') && r.changed !== undefined) await this.prisma.loyaltySyncLink.update({ where: { id }, data: { lastCheckedAt: new Date(), ...(r.changed ? { lastResultAt: new Date() } : {}) } });
     return r;

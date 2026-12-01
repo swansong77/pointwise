@@ -60,6 +60,10 @@ describe('activity score', () => {
   it('inactive: no change for a year, no visits for 90 days, nothing coming up', () => {
     expect(isInactive({ now: NOW })).toBe(true);
     expect(isInactive({ now: NOW, lastBalanceChangeAt: days(-400), lastMemberActiveAt: days(-100) })).toBe(true);
+    // a connection that has never read anything is new, not dormant (its first run was being scheduled weeks away)
+    expect(isInactive({ now: NOW }, false)).toBe(false);
+    // a member the app reports as active recently is not dormant either
+    expect(isInactive({ now: NOW, lastMemberActiveAt: days(-2) })).toBe(false);
     expect(isInactive({ now: NOW, lastBalanceChangeAt: days(-100) })).toBe(false);
     expect(isInactive({ now: NOW, lastMemberActiveAt: days(-10) })).toBe(false);
     expect(isInactive({ now: NOW, nearestCertificateExpiry: days(20) })).toBe(false);
@@ -263,6 +267,32 @@ describe('SyncGovernor.decide', () => {
     expect(decide(g({ trigger: 'MANUAL', lastSyncAt: hours(-2) })).reason).toMatch(/minimum 12 h/);
     expect(decide(g({ trigger: 'MANUAL', tier: 'API', lastSyncAt: hours(-2) })).action).toBe('RUN');
     expect(decide(g({ trigger: 'HINT', lastSyncAt: null })).action).toBe('RUN');
+  });
+  it('says which refusals the member may override: the gap, and a back-off after the site was not available', () => {
+    expect(decide(g({ trigger: 'MANUAL', lastSyncAt: hours(-2) }))).toMatchObject({ action: 'SKIP', overridable: true });
+    // not available (an outage or our fault): may be overridden, and then runs
+    expect(decide(g({ trigger: 'MANUAL', backoffUntil: hours(3), backoffSignal: 'UNAVAILABLE' }))).toMatchObject({ action: 'SKIP', overridable: true, reason: expect.stringMatching(/not available/) });
+    expect(decide(g({ trigger: 'OVERRIDE', backoffUntil: hours(3), backoffSignal: 'UNAVAILABLE', lastSyncAt: hours(-2) })).action).toBe('RUN');
+    // the site pushed back: never
+    for (const sig of ['ACCESS_DENIED', 'THROTTLED', 'CAPTCHA', 'LOGIN_FAILED', 'RESTRICTED', null]) {
+      expect((decide(g({ trigger: 'MANUAL', backoffUntil: hours(3), backoffSignal: sig })) as { overridable?: boolean }).overridable).toBeUndefined();
+      expect(decide(g({ trigger: 'OVERRIDE', backoffUntil: hours(3), backoffSignal: sig, lastSyncAt: hours(-2) })).reason).toMatch(/backing off/);
+    }
+    // a daily cap is not overridable
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, syncs: 2 } }))).toMatchObject({ action: 'SKIP' });
+    expect((decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, syncs: 2 } })) as { overridable?: boolean }).overridable).toBeUndefined();
+  });
+
+  it('a member may override the minimum gap, down to 15 minutes; every other limit still holds', () => {
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2) })).action).toBe('RUN');
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: new Date(NOW.getTime() - 20 * 60_000) })).action).toBe('RUN');
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: new Date(NOW.getTime() - 5 * 60_000) })).reason).toMatch(/minimum 15 min, even when you override/);
+    // a site that pushed back, an open approval, the daily caps and high-risk-manual-only are not overridden
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), backoffUntil: hours(3) })).reason).toMatch(/backing off/);
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), openApproval: true })).reason).toMatch(/approval/);
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, syncs: 2 } })).action).toBe('SKIP');
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, loginFailures: 2 } }))).toMatchObject({ action: 'SKIP', threshold: 'PAUSE' });
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), auth: { hasSession: false, hasRefreshToken: false, loginAuthorized: true }, day: { ...zero, logins: 1 } })).action).toBe('APPROVAL');
   });
   it('applies the thresholds', () => {
     expect(decide(g({ day: { ...zero, loginFailures: 2 } }))).toMatchObject({ action: 'SKIP', threshold: 'PAUSE' });

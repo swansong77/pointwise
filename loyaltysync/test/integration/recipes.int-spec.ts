@@ -156,8 +156,10 @@ describe('recipes and the local runner', () => {
       if (!ap) await new Promise((r) => setTimeout(r, 100));
     }
     expect(ap).toBeDefined();
-    // the tenant heard about it at once, as a live request
-    const ev = await prisma.outboxEvent.findFirstOrThrow({ where: { type: 'ApprovalRequested', payload: { path: ['detail', 'approvalId'], equals: ap!.id } } });
+    // the tenant heard about it at once, as a live request (the event is written just after the approval: wait a moment)
+    const evWhere = { type: 'ApprovalRequested', payload: { path: ['detail', 'approvalId'], equals: ap!.id } };
+    for (let i = 0; i < 30 && !(await prisma.outboxEvent.count({ where: evWhere })); i++) await new Promise((r) => setTimeout(r, 100));
+    const ev = await prisma.outboxEvent.findFirstOrThrow({ where: evWhere });
     expect(ev.payload).toMatchObject({ detail: { live: true, kind: 'MFA', liveUntil: expect.any(String) } });
     await http().post(`/v1/approvals/${ap!.id}/code`).set(auth(key)).send({ code: 'x!' }).expect(400);
     await http().post(`/v1/approvals/${ap!.id}/code`).set(auth(key)).send({ code: '123456' }).expect(202);
@@ -221,7 +223,9 @@ describe('recipes and the local runner', () => {
     const member = await newMember('Local');
     const l = await newLink(member);
     const pg = (await http().get(path(l.connectUrl)).expect(200)).text;
-    expect(pg).not.toContain('type="password"');
+    // the password is optional: only for a member who asks PointWise Sync to fill in their sign-in
+    expect(pg).toContain('name="fill"');
+    expect(pg).not.toMatch(/type="password"[^>]*required/);
     expect(pg).toContain('PointWise Sync');
     const secrets = await prisma.vaultSecret.count();
     await http().post(path(l.connectUrl)).type('form').send({ consent: 'yes' }).expect(201).expect(/PointWise Sync on your computer/);
@@ -291,6 +295,77 @@ describe('recipes and the local runner', () => {
     await http().post(`/v1/runner/jobs/${job.id}/result`).set(auth(runnerToken)).send({ records: [{ kind: 'BALANCE', data: { balance: 4242 } }] }).expect(201);
     for (let i = 0; i < 50 && !(await prisma.providerLink.findUniqueOrThrow({ where: { id: l.id } })).lastSuccessAt; i++) await new Promise((r) => setTimeout(r, 100));
     expect((await prisma.loyaltyAccount.findFirstOrThrow({ where: { memberId: member, provider: 'MOCK_AIRLINE_WEB' } })).balance).toBe(4242);
+  });
+
+  it('the member may override the 12-hour gap for a sync they start; it is audited, and 15 minutes still apply', async () => {
+    const member = await newMember('Impatient');
+    const l = await newLink(member);
+    await http().post(path(l.connectUrl)).type('form').send({ consent: 'yes' }).expect(201);
+    // yesterday's sync (the daily cap of one sync is not what this is about), last done two hours ago
+    const run1 = sync.run(l.id, 'MANUAL', { now: hours(-26) });
+    const j1 = (await http().get('/v1/runner/jobs?wait=5').set(auth(runnerToken)).expect(200)).body.job;
+    await http().post(`/v1/runner/jobs/${j1.id}/result`).set(auth(runnerToken)).send({ records: [{ kind: 'BALANCE', data: { balance: 1 } }] }).expect(201);
+    await run1;
+    await prisma.providerLink.update({ where: { id: l.id }, data: { lastSyncAt: hours(-2) } });
+    // a plain "sync now": refused by the gap, and said so (not "started")
+    expect((await http().post(`/v1/links/${l.id}/sync`).set(auth(key)).expect(200)).body).toMatchObject({ status: 'SKIPPED', decision: expect.stringMatching(/minimum 12 h/) });
+    // 20 minutes later the member confirms "sync anyway": it runs, and the override is in the audit log
+    await prisma.providerLink.update({ where: { id: l.id }, data: { lastSyncAt: new Date(Date.now() - 20 * 60_000) } });
+    expect((await http().post(`/v1/links/${l.id}/sync`).set(auth(key)).send({ override: true }).expect(200)).body).toMatchObject({ status: 'QUEUED' });
+    const j2 = (await http().get('/v1/runner/jobs?wait=5').set(auth(runnerToken)).expect(200)).body.job;
+    expect(j2.linkId).toBe(l.id);
+    await http().post(`/v1/runner/jobs/${j2.id}/result`).set(auth(runnerToken)).send({ records: [{ kind: 'BALANCE', data: { balance: 2 } }] }).expect(201);
+    for (let i = 0; i < 50 && (await prisma.syncRun.count({ where: { linkId: l.id, trigger: 'OVERRIDE', finishedAt: { not: null } } })) === 0; i++) await new Promise((r) => setTimeout(r, 100));
+    expect(await prisma.syncRun.count({ where: { linkId: l.id, trigger: 'OVERRIDE', status: 'OK' } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { linkId: l.id, outcome: 'GAP_OVERRIDE' } })).toBe(1);
+    // right after that one, even an override waits 15 minutes
+    expect((await http().post(`/v1/links/${l.id}/sync`).set(auth(key)).send({ override: true }).expect(200)).body).toMatchObject({ status: 'SKIPPED', decision: expect.stringMatching(/minimum 15 min/) });
+    await http().post(`/v1/links/${l.id}/sync`).set(auth(key)).send({ override: 'yes' }).expect(400);
+  });
+
+  it('LOCAL: the member can ask PointWise Sync to fill in their sign-in; the runner gets it only inside its job, only over HTTPS or locally', async () => {
+    const member = await newMember('Filler');
+    const l = await newLink(member);
+    // ticked without a password and none saved: asked for one
+    await http().post(path(l.connectUrl)).type('form').send({ consent: 'yes', fill: 'yes' }).expect(201).expect(/Enter your username and password/);
+    await http().post(path(l.connectUrl)).type('form').send({ consent: 'yes', fill: 'yes', username: 'demo', password: 'fill-secret-1' }).expect(201).expect(/fills in your sign-in/);
+    const link = await prisma.providerLink.findUniqueOrThrow({ where: { id: l.id } });
+    expect(link).toMatchObject({ username: 'demo', permissions: expect.arrayContaining(['FILL_SIGN_IN']) });
+    expect(Object.keys(link.vaultRefs as object).sort()).toEqual(['credential', 'runner']);
+    // the vault holds it encrypted, never in the clear
+    expect(JSON.stringify(await prisma.vaultSecret.findMany())).not.toContain('fill-secret-1');
+
+    // the runner on this computer (supertest connects to 127.0.0.1) gets it with the job
+    const run1 = sync.run(l.id, 'MANUAL');
+    const job = (await http().get('/v1/runner/jobs?wait=5').set(auth(runnerToken)).expect(200)).body.job;
+    expect(job).toMatchObject({ linkId: l.id, signIn: { username: 'demo', password: 'fill-secret-1' } });
+    await http().post(`/v1/runner/jobs/${job.id}/result`).set(auth(runnerToken)).send({ records: [{ kind: 'BALANCE', data: { balance: 100 } }], signedIn: true }).expect(201);
+    await run1;
+    expect(await prisma.auditLog.count({ where: { linkId: l.id, action: 'SECRET_READ', outcome: 'RELEASED_TO_RUNNER' } })).toBe(1);
+
+    // over plain HTTP across a network: the job comes, the password does not, and that is audited
+    const run2 = sync.run(l.id, 'MANUAL', { now: hours(30) });
+    const j2 = (await http().get('/v1/runner/jobs?wait=5').set(auth(runnerToken)).set('Host', '192.168.1.20:4100').expect(200)).body.job;
+    expect(j2.linkId).toBe(l.id);
+    expect(j2.signIn).toBeUndefined();
+    await http().post(`/v1/runner/jobs/${j2.id}/result`).set(auth(runnerToken)).send({ records: [{ kind: 'BALANCE', data: { balance: 100 } }] }).expect(201);
+    await run2;
+    expect(await prisma.auditLog.count({ where: { linkId: l.id, action: 'SECRET_READ', outcome: 'REFUSED_PLAIN_HTTP' } })).toBe(1);
+
+    // nothing in the audit trail or the stored results carries the password
+    expect(JSON.stringify([await prisma.auditLog.findMany({ where: { linkId: l.id } }), await prisma.runnerJob.findMany({ where: { linkId: l.id } }), await prisma.syncRun.findMany({ where: { linkId: l.id } })])).not.toContain('fill-secret-1');
+
+    // connecting again with the box ticked and the password empty keeps the saved one; unticked deletes it
+    const again = (await http().post('/v1/links').set(auth(key)).send({ memberId: member, provider: 'MOCK_AIRLINE_WEB', tier: 'AGENT' }).expect(201)).body;
+    const credRef = (link.vaultRefs as Record<string, string>).credential;
+    expect((await http().get(path(again.connectUrl)).expect(200)).text).toContain('leave empty to keep the saved one');
+    await http().post(path(again.connectUrl)).type('form').send({ consent: 'yes', fill: 'yes' }).expect(201);
+    expect(((await prisma.providerLink.findUniqueOrThrow({ where: { id: l.id } })).vaultRefs as Record<string, string>).credential).toBe(credRef);
+    const third = (await http().post('/v1/links').set(auth(key)).send({ memberId: member, provider: 'MOCK_AIRLINE_WEB', tier: 'AGENT' }).expect(201)).body;
+    await http().post(path(third.connectUrl)).type('form').send({ consent: 'yes' }).expect(201).expect(/sign in there/);
+    const off = await prisma.providerLink.findUniqueOrThrow({ where: { id: l.id } });
+    expect(off).toMatchObject({ vaultRefs: { runner: 'local' }, username: null });
+    expect(off.permissions).not.toContain('FILL_SIGN_IN');
   });
 
   it('LOCAL: with no runner online the run fails fast and backs off; an unpaired runner is shut out', async () => {

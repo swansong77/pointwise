@@ -2,7 +2,7 @@ import { RecipeConnector, RunnerBridge, RunnerResult, RunnerResultSchema } from 
 import { BrowserSession, ReadSpec, Snapshot } from '../../src/connectors/agent/browser';
 import { StoredCookie } from '../../src/connectors/agent/driver';
 import { parseDate, parseRecipe, parseValue, Recipe, RECIPE_SCHEMA, recordsFromPage, RecipePage } from '../../src/connectors/agent/recipe';
-import { addOffer, ensureSignedIn, HumanHelp, readPages } from '../../src/connectors/agent/recipe-run';
+import { addOffer, ensureSignedIn, HumanHelp, isSignedIn, onAccountPage, pick, readPages } from '../../src/connectors/agent/recipe-run';
 import { RawRecord, SyncSignalError } from '../../src/core/types';
 import { testContext } from '../support/context';
 
@@ -287,6 +287,56 @@ describe('running a recipe in the member\'s own browser (human help)', () => {
     await sig(readPages(site.session(), recipe(), { human: { wait: async () => false }, now }), 'CAPTCHA');
     await sig(ensureSignedIn(new FakeSite().session(), recipe(), { human: { wait: async () => false }, now }), 'SESSION_EXPIRED');
   });
+
+  it('fills in the saved sign-in when the member asked for it, without asking them', async () => {
+    const site = new FakeSite();
+    const asked: string[] = [];
+    const logins: boolean[] = [];
+    const human: HumanHelp = { wait: async (reason) => (asked.push(reason), false) };
+    expect(await ensureSignedIn(site.session(), recipe(), { human, credentials: { username: 'me', password: 'pw' }, now, onLogin: async (ok) => void logins.push(ok) })).toBe('LOGIN');
+    expect(asked).toEqual([]);
+    expect(logins).toEqual([true]);
+    expect(site.logins).toBe(1);
+  });
+
+  it('a verification code still waits for the member, after the sign-in was filled in', async () => {
+    const site = new FakeSite();
+    site.mode = 'mfa';
+    const asked: string[] = [];
+    const human: HumanHelp = {
+      async wait(reason, _m, done) {
+        asked.push(reason);
+        site.waitingMfa = false; // the member types the code in the window
+        site.signedIn = true;
+        site.url = `${B}/account`;
+        return done();
+      },
+    };
+    expect(await ensureSignedIn(site.session(), recipe(), { human, credentials: { username: 'me', password: 'pw' }, now })).toBe('LOGIN');
+    expect(asked).toEqual(['MFA']);
+  });
+
+  it('when the filled-in sign-in does not end signed in, the window stays where the site left it and the member finishes', async () => {
+    const site = new FakeSite();
+    const messages: string[] = [];
+    const logins: boolean[] = [];
+    let gotosAtWait: string[] = [];
+    const human: HumanHelp = {
+      async wait(reason, msg, done) {
+        messages.push(`${reason}: ${msg}`);
+        gotosAtWait = [...site.gotos];
+        site.signedIn = true;
+        site.url = `${B}/account`;
+        return done();
+      },
+    };
+    expect(await ensureSignedIn(site.session(), recipe(), { human, credentials: { username: 'me', password: 'wrong' }, now, onLogin: async (ok) => void logins.push(ok) })).toBe('LOGIN');
+    expect(site.logins).toBe(1); // submitted once, never again
+    expect(messages).toEqual([expect.stringMatching(/^SIGN_IN: Finish signing in to .+ it may want to confirm it is you/)]);
+    // nothing was opened after the submit: a verification step the site shows next would have been abandoned
+    expect(gotosAtWait[gotosAtWait.length - 1]).toMatch(/\/login/);
+    expect(logins).toEqual([true]);
+  });
 });
 
 describe('RecipeConnector', () => {
@@ -447,5 +497,40 @@ describe('SyncResult, its snapshot hash, and queue priorities', () => {
     expect(PRIORITY.RESUME).toBe(1);
     expect(PRIORITY.HINT).toBeLessThan(PRIORITY.SCHEDULED);
     expect(PRIORITY.SCHEDULED).toBe(10);
+  });
+});
+
+describe('sign-in selectors with fallbacks', () => {
+  const page = (present: string[]) => ({ visible: async (sel: string) => present.includes(sel), exists: async () => false }) as unknown as Parameters<typeof pick>[0];
+  it('takes the first alternative with a visible match, in the order written', async () => {
+    const sel = 'form:has(input[type="password"]) button[type="submit"] || button:has-text("Sign in") || button[type="submit"]';
+    // TopCashback: the site search is the first submit button on the page; the form's own button wins
+    expect(await pick(page(['form:has(input[type="password"]) button[type="submit"]', 'button[type="submit"]']), sel)).toBe('form:has(input[type="password"]) button[type="submit"]');
+    // Bank of America, Wells Fargo, Citi: the sign-in button is not a submit button
+    expect(await pick(page(['button:has-text("Sign in")', 'button[type="submit"]']), sel)).toBe('button:has-text("Sign in")');
+    // nothing visible: the last alternative, so the error names a real selector
+    expect(await pick(page([]), sel)).toBe('button[type="submit"]');
+    // a plain selector is used as written
+    expect(await pick(page(['#user']), '#user')).toBe('#user');
+  });
+});
+
+describe('signed in without a sign-out link on the page', () => {
+  const page = (url: string, has: string[]) => ({ snapshot: async () => ({ url, status: 200, html: '' }), exists: async (sel: string) => has.includes(sel), visible: async (sel: string) => has.includes(sel) }) as unknown as Parameters<typeof isSignedIn>[0];
+  it('counts an account page with no sign-in form (Capital One keeps "sign out" in a closed menu)', async () => {
+    const r = recipe();
+    const acct = r.pages[0].url;
+    expect(onAccountPage(r, acct)).toBe(true);
+    expect(onAccountPage(r, `${acct}/details?x=1`)).toBe(true);
+    expect(onAccountPage(r, `${B}/login`)).toBe(false);
+    expect(onAccountPage(r, 'https://elsewhere.test/account')).toBe(false);
+    expect(await isSignedIn(page(acct, []), r)).toBe(true);
+    // the account address, but the site shows its sign-in form there: not signed in
+    expect(await isSignedIn(page(acct, [r.login.password]), r)).toBe(false);
+    // ...or only its username box (sites that ask for the username first)
+    expect(await isSignedIn(page(acct, [r.login.username.split('||')[0].trim()]), r)).toBe(false);
+    // the sign-in page: not signed in; a sign-out link anywhere: signed in
+    expect(await isSignedIn(page(`${B}/login`, []), r)).toBe(false);
+    expect(await isSignedIn(page(`${B}/login`, [r.login.signedIn.selector!]), r)).toBe(true);
   });
 });

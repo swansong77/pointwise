@@ -121,13 +121,15 @@ export class TenantController {
     await this.member(tenantId, b.memberId);
     const provider = b.provider.toUpperCase();
     if (!this.registry.get(provider, b.tier)) throw new BadRequestException(`No ${b.tier} connector for ${provider}`);
-    const link = await this.prisma.providerLink.upsert({
+    let link = await this.prisma.providerLink.upsert({
       where: { memberId_provider_tier: { memberId: b.memberId, provider, tier: b.tier } },
       create: { tenantId, memberId: b.memberId, provider, tier: b.tier },
       update: {},
       include: { state: true },
     });
-    if (link.status === 'REVOKED') await this.prisma.providerLink.update({ where: { id: link.id }, data: { status: 'PENDING_CONSENT', consentAt: null } });
+    // connecting again after a disconnect reuses the link: it waits for consent again, and the reply says so (the caller
+    // stores this status; answering with the old REVOKED left PointWise showing "Disconnected" for an active link)
+    if (link.status === 'REVOKED') link = await this.prisma.providerLink.update({ where: { id: link.id }, data: { status: 'PENDING_CONSENT', consentAt: null }, include: { state: true } });
     await this.audit.log({ tenantId, actor: 'tenant', action: 'API', provider, linkId: link.id, outcome: 'LINK_CREATED' });
     return { link: this.linkView(link), connectUrl: `${this.cfg.publicUrl}/connect/${signToken(this.cfg.masterKey, 'connect', { l: link.id }, CONNECT_TTL)}` };
   }
@@ -136,17 +138,26 @@ export class TenantController {
   @Scopes('accounts:read')
   async getLink(@R() req: Req, @Param('id') id: string) {
     const l = await this.link(tenantOf(req), id);
-    const runs = await this.prisma.syncRun.findMany({ where: { linkId: id }, orderBy: { startedAt: 'desc' }, take: 10, select: { trigger: true, status: true, decision: true, observations: true, error: true, startedAt: true } });
-    return { ...this.linkView(l), runs };
+    const select = { trigger: true, status: true, decision: true, observations: true, error: true, startedAt: true } as const;
+    const runs = await this.prisma.syncRun.findMany({ where: { linkId: id }, orderBy: { startedAt: 'desc' }, take: 10, select });
+    // the last run that did something: refused presses ("not now") are runs too, and could push it out of the ten
+    const lastAttempt = await this.prisma.syncRun.findFirst({ where: { linkId: id, status: { notIn: ['SKIPPED', 'NEEDS_APPROVAL'] } }, orderBy: { startedAt: 'desc' }, select });
+    return { ...this.linkView(l), runs, lastAttempt };
   }
 
-  /** A sync the member asked for. Still governed: it may be refused, and says why. */
+  /**
+   * A sync the member asked for. Still governed: it may be refused, and says why. `override: true` is the member
+   * confirming a sync before the minimum gap (see OVERRIDE_MIN_GAP_MINUTES); every other limit still applies.
+   */
   @Post('links/:id/sync')
   @Scopes('sync:run')
   @HttpCode(200)
-  async syncNow(@R() req: Req, @Param('id') id: string) {
-    await this.link(tenantOf(req), id);
-    return this.sync.runOrQueue(id, 'MANUAL');
+  async syncNow(@R() req: Req, @Param('id') id: string, @Body() body: unknown) {
+    const tenantId = tenantOf(req);
+    const l = await this.link(tenantId, id);
+    const override = parse(z.object({ override: z.boolean().optional() }).default({}), body ?? {}).override === true;
+    if (override) await this.audit.log({ tenantId, actor: 'member', action: 'APPROVAL', provider: l.provider, linkId: id, outcome: 'GAP_OVERRIDE' });
+    return this.sync.runOrQueue(id, override ? 'OVERRIDE' : 'MANUAL');
   }
 
   /** Turns automatic sync back on after it was disabled or paused (the member has fixed the cause). */

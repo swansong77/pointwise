@@ -4,11 +4,12 @@
  * display name, the cards it knows and the member's approvals — never credentials.
  */
 import { BadGatewayException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import type { RemoteLinkHealth } from '../common/sync-link-health';
 import { createHmac } from 'crypto';
 
 export const benefitSyncConfigured = () => !!(process.env.BENEFITSYNC_URL && process.env.BENEFITSYNC_API_KEY && process.env.BENEFITSYNC_WEBHOOK_SECRET);
 
-export interface BsLinkView {
+export interface BsLinkView extends RemoteLinkHealth {
   id: string;
   provider: string;
   tier: 'API' | 'EMAIL' | 'AGENT';
@@ -54,8 +55,13 @@ export class BenefitSyncClient {
   link(id: string) {
     return this.call<BsLinkView>('GET', `/v1/links/${id}`);
   }
-  sync(id: string) {
-    return this.call<{ status: string; decision: string; changed?: boolean }>('POST', `/v1/links/${id}/sync`);
+  /** when the household last used PointWise: the service slows a dormant member's syncs down, never an active one's */
+  activity(memberId: string, lastActiveAt: Date) {
+    return this.call<{ id: string }>('PUT', `/v1/members/${memberId}/activity`, { lastActiveAt: lastActiveAt.toISOString() });
+  }
+  /** override: the member confirmed a sync before the minimum gap */
+  sync(id: string, override = false) {
+    return this.call<{ status: string; decision: string; changed?: boolean; overridable?: boolean }>('POST', `/v1/links/${id}/sync`, override ? { override: true } : undefined);
   }
   /** the member's code for a live MFA wait, passed straight through */
   submitCode(approvalId: string, code: string) {
@@ -68,7 +74,7 @@ export class BenefitSyncClient {
     return this.call<{ revoked: boolean }>('DELETE', `/v1/links/${id}`);
   }
   providers() {
-    return this.call<{ connectors: Array<{ provider: string; tier: string; name: string; actions?: string[] }> }>('GET', '/v1/providers');
+    return this.call<{ connectors: Array<{ provider: string; tier: string; name: string; actions?: string[] }>; catalog?: Array<{ code: string; name: string; kind: string }> }>('GET', '/v1/providers');
   }
   enroll(offerIds: string[], approvedBy: string, approvedAt: Date) {
     return this.call<Array<{ offerId: string; status: string; reason?: string }>>('POST', '/v1/offers/enroll', { offerIds, approvedBy, approvedAt: approvedAt.toISOString(), approvalText: 'The member approved adding this offer in PointWise.' });

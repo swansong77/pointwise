@@ -116,3 +116,17 @@ describe('offers extension helpers', () => {
     expect(r[2].message).toMatch(/not found/);
   });
 });
+
+describe('BenefitSync gap refusal', () => {
+  it('offers "sync anyway" only when BenefitSync refused because of its minimum gap', async () => {
+    const { gapRefusal } = await import('../src/lib/offer-automation');
+    expect(gapRefusal({ accountId: 'a', remote: { status: 'SKIPPED', decision: 'last sync 7.0 h ago (minimum 12 h)' } })).toBe(true);
+    expect(gapRefusal({ accountId: 'a', remote: { status: 'SKIPPED', decision: 'backing off until 2026-12-01T02:26:53Z' } })).toBe(false);
+    // BenefitSync says a back-off after an outage may be overridden
+    expect(gapRefusal({ accountId: 'a', remote: { status: 'SKIPPED', decision: 'backing off until 2026-12-01T02:26:53Z (the site was not available)', overridable: true } })).toBe(true);
+    expect(gapRefusal({ accountId: 'a', remote: { status: 'SKIPPED', decision: '1 syncs today (cap 1)' } })).toBe(false);
+    expect(gapRefusal({ accountId: 'a', remote: { status: 'OK', decision: 'reusing session' } })).toBe(false);
+    expect(gapRefusal({ accountId: null, remote: { status: 'SKIPPED', decision: 'last sync 1 h ago (minimum 12 h)' } })).toBe(false);
+    expect(gapRefusal({ accountId: 'a', remote: null })).toBe(false);
+  });
+});

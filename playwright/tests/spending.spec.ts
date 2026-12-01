@@ -45,8 +45,15 @@ test.describe('Spending & automatic benefit tracking', () => {
     const ride = page.getByTestId('benefit-row').filter({ hasText: 'Rideshare credit' });
     await expect(ride.getByTestId('auto-tracking')).toContainText('uber, lyft (suggested)');
     await expect(ride.getByTestId('auto-tracking')).toContainText('auto · credit posted');
-    await page.getByRole('button', { name: /^Expiring/ }).click(); // a partly used monthly credit is always within 30 days of its reset
+    // a partly used monthly credit is under Expiring when its reset is within 30 days, else under Available (on the 1st of a
+    // 31-day month it is 30-plus days away)
+    await page.getByRole('button', { name: /^Expiring/ }).click();
     const dining = page.getByTestId('benefit-row').filter({ hasText: 'Dining credit' });
+    const inExpiring = await expect
+      .poll(() => dining.count(), { timeout: 3000 })
+      .toBeGreaterThan(0)
+      .then(() => true, () => false);
+    if (!inExpiring) await page.getByRole('button', { name: /^Available/ }).click();
     await expect(dining.getByTestId('auto-tracking')).toContainText('auto · credit expected');
     await dining.getByRole('button', { name: 'Edit rules' }).click();
     await dining.getByLabel('Merchant words').fill('bean street');

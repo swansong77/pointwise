@@ -52,7 +52,7 @@ export class OfferAutomationController {
 
   // sync
   @Post('sync') syncNow(@CurrentUser() u: AuthUser, @Body() dto: SyncDto) {
-    return this.sync.start(u.sub, { accountId: dto.accountId, trigger: 'MANUAL', wait: dto.wait });
+    return this.sync.start(u.sub, { accountId: dto.accountId, trigger: 'MANUAL', wait: dto.wait, override: dto.override === true });
   }
   @Get('sync') dashboard(@CurrentUser() u: AuthUser, @Query('batchId') batchId?: string) {
     return this.svc.syncDashboard(u.sub, batchId);

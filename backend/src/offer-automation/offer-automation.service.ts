@@ -12,6 +12,12 @@ import { WalletService } from '../wallet/wallet.service';
 import { CONNECTORS, MOVED_TO_BENEFITSYNC, OfferSyncService } from './offer-sync.service';
 import { ConnectorRegistry } from './connector';
 import { CreateOfferAccountDto, EnrollResultsDto, IngestSnapshotDto, InboxQuery, PolicyDto, RuleDto, UpdateOfferAccountDto } from './offer-automation.dto';
+
+/** BenefitSync's answer to a sync request (an issuer account read through BenefitSync), as stored on the run */
+function remoteOf(messages: unknown): { status: string; decision: string; overridable: boolean } | null {
+  const m = Array.isArray(messages) ? (messages[0] as { benefitsync?: unknown; decision?: unknown; overridable?: unknown } | undefined) : undefined;
+  return m && typeof m.benefitsync === 'string' ? { status: m.benefitsync, decision: String(m.decision ?? ''), overridable: m.overridable === true } : null;
+}
 import { EnrollmentService } from './enrollment.service';
 
 export const EXTENSION_SCOPE = 'offers:ingest';
@@ -280,7 +286,7 @@ export class OfferAutomationService {
     const totals = runs.reduce((t, r) => ({ found: t.found + r.found, added: t.added + r.added, errors: t.errors + r.errors, warnings: t.warnings + r.warnings, processed: t.processed + (['SUCCESS', 'PARTIAL', 'FAILED', 'NEEDS_MFA'].includes(r.status) ? 1 : 0) }), { found: 0, added: 0, errors: 0, warnings: 0, processed: 0 });
     return {
       accounts: batchId ? undefined : await this.accounts(userId),
-      runs: runs.map((r) => ({ id: r.id, batchId: r.batchId, accountId: r.accountId, holder: r.account?.holderLabel ?? null, issuer: r.account?.issuer.name ?? null, trigger: r.trigger, status: r.status, attempt: r.attempt, found: r.found, added: r.added, updated: r.updated, removed: r.removed, expired: r.expired, enrolled: r.enrolled, errors: r.errors, warnings: r.warnings, progress: r.progress, error: r.error, startedAt: r.startedAt, finishedAt: r.finishedAt, createdAt: r.createdAt })),
+      runs: runs.map((r) => ({ id: r.id, batchId: r.batchId, accountId: r.accountId, holder: r.account?.holderLabel ?? null, issuer: r.account?.issuer.name ?? null, trigger: r.trigger, status: r.status, attempt: r.attempt, found: r.found, added: r.added, updated: r.updated, removed: r.removed, expired: r.expired, enrolled: r.enrolled, errors: r.errors, warnings: r.warnings, progress: r.progress, error: r.error, remote: remoteOf(r.messages), startedAt: r.startedAt, finishedAt: r.finishedAt, createdAt: r.createdAt })),
       totals,
       done: runs.length > 0 && runs.every((r) => ['SUCCESS', 'PARTIAL', 'FAILED', 'NEEDS_MFA'].includes(r.status)),
     };

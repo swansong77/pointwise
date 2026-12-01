@@ -34,6 +34,8 @@ import { ROTATING_SCHEDULE } from "./rotating.job";
 import { RemindersCoreModule } from "../reminders/reminders.module";
 import { CopilotModule } from "../copilot/copilot.controller";
 import { MemberModule } from "../member/member.module";
+import { LoyaltySyncModule } from "../loyaltysync/loyaltysync.module";
+import { BenefitSyncModule } from "../benefitsync/benefitsync.module";
 import { CashbackCoreModule } from "../cashback/cashback.module";
 
 /** Cron schedule (UTC). */
@@ -82,6 +84,8 @@ export const SCHEDULE: Record<JobName, string> = {
   "reminders-due": "10 * * * *",
   /** deletes what AI Mode sent to a model, and old briefings, after 90 days */
   "copilot-cleanup": "20 3 * * *",
+  /** tells LoyaltySync and BenefitSync when each connected household last used PointWise (a dormant one syncs less) */
+  "sync-member-activity": "25 4 * * *",
   /** AI Mode briefings for members who turned it on, ahead of the 14:00 e-mail digest that carries them */
   "copilot-daily": "10 13 * * *",
   "copilot-alerts": "20 13 * * *",
@@ -211,6 +215,8 @@ const jobDeps = () => [
   CopilotModule,
   MemberModule,
   CashbackCoreModule,
+  LoyaltySyncModule,
+  BenefitSyncModule,
 ];
 
 @Module({

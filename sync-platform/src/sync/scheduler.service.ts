@@ -21,7 +21,7 @@ const BATCH = 200;
 const rng = () => randomInt(0, 1_000_000) / 1_000_000;
 
 /** BullMQ priority (lower runs first): a person waiting, then a targeted refresh, then the routine schedule. */
-export const PRIORITY: Record<Trigger, number> = { MANUAL: 1, RESUME: 1, HINT: 5, SCHEDULED: 10 };
+export const PRIORITY: Record<Trigger, number> = { MANUAL: 1, OVERRIDE: 1, RESUME: 1, HINT: 5, SCHEDULED: 10 };
 
 @Injectable()
 export class SchedulerService implements OnModuleDestroy {

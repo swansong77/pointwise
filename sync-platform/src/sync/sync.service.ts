@@ -33,6 +33,8 @@ export interface RunReport {
   rejected: number;
   /** a clean run: whether the link's SyncResult snapshot changed (false = checked, nothing new) */
   changed?: boolean;
+  /** refused, but the member may confirm "sync anyway" (the minimum gap, or a back-off after an outage) */
+  overridable?: boolean;
 }
 
 const APPROVAL_TTL_DAYS = 7;
@@ -77,11 +79,27 @@ export class SyncService {
    * A run a person is waiting on. In the member's own browser it may wait for them to sign in, so it continues in the
    * background and the answer is QUEUED; the result arrives as events like any other run.
    */
+  /** the signal of the link's last failed run ("ACCESS_DENIED: …" → ACCESS_DENIED) */
+  private async lastSignal(linkId: string): Promise<string | null> {
+    const r = await this.prisma.syncRun.findFirst({ where: { linkId, status: { in: ['FAILED', 'THROTTLED'] } }, orderBy: { startedAt: 'desc' }, select: { error: true } });
+    const head = (r?.error ?? '').trim().split(/[\s:]/)[0];
+    return head || null;
+  }
+
   async runOrQueue(linkId: string, trigger: Trigger, opts: { mfaCode?: string | null } = {}): Promise<Omit<RunReport, 'status'> & { status: RunReport['status'] | 'QUEUED' }> {
     const queued = (decision: string) => ({ linkId, status: 'QUEUED' as const, decision, signal: null, observations: 0, changes: 0, rejected: 0 });
     if (await this.isLocal(linkId)) {
-      this.run(linkId, trigger, opts).catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`));
-      return queued('reading in your own browser through PointWise Sync');
+      // the run waits for the member's runner, so it is not awaited; but the governor decides first, and a refusal (the
+      // minimum gap, a back-off) must come back as such, not as "started" with nothing happening on the member's computer
+      const since = new Date();
+      let report: RunReport | null = null;
+      const p = this.run(linkId, trigger, opts).then((r) => (report = r));
+      p.catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`));
+      for (let i = 0; i < 40 && !report; i++) {
+        if (await this.prisma.runnerJob.count({ where: { linkId, createdAt: { gte: since } } })) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return report ?? queued('reading in your own browser through PointWise Sync');
     }
     const link = await this.prisma.providerLink.findUnique({ where: { id: linkId }, select: { tier: true } });
     // a browser run may wait for the member's verification code: answer within foregroundWaitMs, carry on regardless
@@ -204,6 +222,7 @@ export class SyncService {
           termsReviewed: !!policy?.termsReviewed,
           risk,
           backoffUntil: state.backoffUntil,
+          backoffSignal: state.backoffUntil && state.backoffUntil > now ? await this.lastSignal(linkId) : null,
           openApproval,
           lastSyncAt: link.lastSyncAt,
           caps,
@@ -213,7 +232,7 @@ export class SyncService {
         })
       : { action: 'SKIP', reason: 'no connector registered for this provider and tier' };
 
-    const scheduleIn = { now, frequency, activity, inactive: isInactive(activityIn), risk, failureCount: state.failureCount, tierOverride: state.tierOverride, tierOverrideUntil: state.tierOverrideUntil };
+    const scheduleIn = { now, frequency, activity, inactive: isInactive(activityIn, !!link.lastSuccessAt), risk, failureCount: state.failureCount, tierOverride: state.tierOverride, tierOverrideUntil: state.tierOverrideUntil };
 
     if (decision.action !== 'RUN') {
       await this.prisma.syncRun.create({ data: { tenantId: link.tenantId, linkId, trigger, status: decision.action === 'APPROVAL' ? 'NEEDS_APPROVAL' : 'SKIPPED', decision: decision.reason.slice(0, 200), finishedAt: now } });
@@ -227,7 +246,7 @@ export class SyncService {
         // skipped for a reason that won't clear by itself soon (consent, terms, risk): look again at the normal interval
         await this.prisma.linkSyncState.update({ where: { linkId }, data: { nextRunAt: afterRun(scheduleIn, { ok: true }, rng).nextRunAt, activityScore: activity } });
       }
-      return report(decision.action === 'APPROVAL' ? 'NEEDS_APPROVAL' : 'SKIPPED', decision.reason);
+      return report(decision.action === 'APPROVAL' ? 'NEEDS_APPROVAL' : 'SKIPPED', decision.reason, decision.action === 'SKIP' && decision.overridable ? { overridable: true } : {});
     }
 
     const started = Date.now();
@@ -252,7 +271,7 @@ export class SyncService {
       engine,
       // only when a person started the run: nobody is there to type a code into a 3 a.m. scheduled run
       askCode:
-        tier === 'AGENT' && !local && (trigger === 'MANUAL' || trigger === 'RESUME')
+        tier === 'AGENT' && !local && (trigger === 'MANUAL' || trigger === 'OVERRIDE' || trigger === 'RESUME')
           ? async (prompt) => {
               liveAsked = true;
               await this.counters.bumpHealth(link.provider, link.tier, now, 'mfas');

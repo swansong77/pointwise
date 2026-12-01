@@ -236,11 +236,23 @@ bash sync.sh test HH_HONORS     # read once in your browser and print what was r
 bash sync.sh teach HH_HONORS    # point at the values on the page when a starter recipe misses one
 ```
 
-1. Airlines, hotels and banks run in **your own browser** on this Mac, through PointWise Sync (`sync-runner/`). You sign in there yourself, and no password is stored. Cash-back portals and the demo sites run **headless** in the service.
+1. Airlines, hotels and banks run in **your own browser** on this Mac, through PointWise Sync (`sync-runner/`). You sign in there yourself, and no password is stored, unless you tick **Let PointWise Sync fill in my sign-in** on the Connect page (see below). Cash-back portals and the demo sites run **headless** in the service.
 2. Every starter recipe is **off** until you turn it on, and is **unverified** until you test it. Chase's terms forbid automation: it warns you more strongly.
 3. Then connect each membership in **Settings → Integrations**. The first read opens a Chrome window: sign in there (verification codes too).
 4. `bash sync.sh agent install` starts PointWise Sync at login. `bash sync.sh status` shows what is on.
 5. Tests: `cd sync-runner && npm test` runs teach mode, sign-in, the job loop and `sync.sh` in real Chrome.
+
+### Filling in your sign-in in your own browser
+
+For a program that runs in your browser, the Connect page (Settings → Integrations → *Continue to LoyaltySync* or *BenefitSync*) has **Let PointWise Sync fill in my sign-in, so scheduled reads work without me**. Tick it and enter your username and password:
+
+- The password is encrypted in that service's vault, as for a headless program. PointWise never sees it.
+- When PointWise Sync claims a read (or an offer to add) for that connection, the service sends the credential with that one job, and only to a paired PointWise Sync over HTTPS or on the same computer. Over plain `http://` across a network it is refused, and the refusal is logged. Every release is in the service's audit log (`SECRET_READ`, `RELEASED_TO_RUNNER`).
+- PointWise Sync types it into the program's sign-in form, uses it for that sign-in only and keeps it nowhere: not on disk, not in its log, not in the result.
+- A CAPTCHA or verification code still waits for you in the window. A password the program does not accept is not tried again: the window asks you to sign in yourself.
+- To change the password, connect again and type the new one; to keep the saved one, leave the field empty. Untick the box to delete it.
+
+A program is still either headless or in your browser (`bash sync.sh engine <P> local|headless`); both use the same saved password. If a site refuses a sign-in, the run stops and backs off as before: nothing switches engines on its own.
 
 ## When something goes wrong
 

@@ -34,6 +34,7 @@ import {
   scoreTone,
   SyncDashboard,
   TAB_LABEL,
+  gapRefusal,
 } from '@/lib/offer-automation';
 import { useApiMutation, useAuthedQuery, useWallet } from '@/lib/queries';
 
@@ -208,6 +209,8 @@ function SyncPanel() {
   const [batch, setBatch] = useState<string | null>(null);
   const dash = useAuthedQuery<SyncDashboard>([...KEY, 'sync', batch ?? 'all'], batch ? `/offer-automation/sync?batchId=${batch}` : '/offer-automation/sync', { refetchInterval: batch ? 1500 : undefined });
   const start = useApiMutation<void, { batchId: string; runs: string[]; skipped: Array<{ holder: string; reason: string }> }>(() => ({ path: '/offer-automation/sync', method: 'POST', body: {} }), REFRESH);
+  // "Sync anyway": the member confirms a sync BenefitSync refused only because of its minimum gap
+  const anyway = useApiMutation<string>((accountId) => ({ path: '/offer-automation/sync', method: 'POST', body: { accountId, override: true, wait: true } }), REFRESH);
   const active = !!batch && !dash.data?.done;
   const d = dash.data;
   const accounts = useAuthedQuery<OfferAccountView[]>([...KEY, 'accounts'], '/offer-automation/accounts', { refetchInterval: active ? 1500 : undefined });
@@ -284,6 +287,24 @@ function SyncPanel() {
                     <td>{r.trigger.toLowerCase()}{r.attempt > 1 ? ` (attempt ${r.attempt})` : ''}</td>
                     <td title={r.error ?? ''}>
                       <Badge tone={RUN_LABEL[r.status].tone}>{RUN_LABEL[r.status].label}</Badge>
+                      {r.remote && r.remote.status !== 'OK' && r.remote.status !== 'PARTIAL' ? (
+                        <span className="mt-0.5 block text-xs text-slate-600" data-testid="run-remote">
+                          {r.remote.status === 'QUEUED' ? 'Started in BenefitSync' : 'BenefitSync: not now'}
+                          {r.remote.decision ? ` (${r.remote.decision})` : ''}
+                        </span>
+                      ) : null}
+                      {gapRefusal(r) ? (
+                        <Button
+                          variant="secondary"
+                          className="mt-1 px-2 py-1 text-xs"
+                          loading={anyway.isPending && anyway.variables === r.accountId}
+                          onClick={() => {
+                            if (window.confirm(`Sync this account anyway?\n\nBenefitSync said: not now, ${r.remote?.decision ?? ''}.\n\nIt paces syncs so the issuer sees ordinary use. Syncing more often makes it likelier that the issuer flags or locks the account. A block from the site, the daily limits and any verification code still apply.`)) anyway.mutate(r.accountId!);
+                          }}
+                        >
+                          Sync anyway
+                        </Button>
+                      ) : null}
                     </td>
                     <td className="text-right tabular-nums">{r.found}</td>
                     <td className="text-right tabular-nums">{r.added}</td>

@@ -4,6 +4,7 @@ import { createHmac, randomUUID } from 'crypto';
 import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
 import { api, bearer, createApp, register } from './helpers';
+import { LoyaltySyncService } from '../../src/loyaltysync/loyaltysync.service';
 
 /**
  * PointWise as a LoyaltySync tenant: starting a connection (against a stand-in LoyaltySync), and signed events
@@ -19,6 +20,8 @@ let me: string;
 let accountId: string;
 let fake: Server;
 const calls: Array<{ method: string; url: string; body: unknown; auth: string | undefined }> = [];
+/** what the stand-in LoyaltySync says about link rl-1 */
+let remoteLink: Record<string, unknown> = { id: 'rl-1', status: 'ACTIVE' };
 
 const sign = (body: string) => {
   const t = Math.floor(Date.now() / 1000);
@@ -40,8 +43,9 @@ beforeAll(async () => {
       if (req.url!.startsWith('/v1/households/') && req.method === 'PUT') return json({ id: 'rh' });
       if (req.url!.endsWith('/members')) return json({ id: 'rm-1' });
       if (req.url === '/v1/links') return json({ link: { id: 'rl-1', provider: 'MOCK_HOTEL_API', tier: 'API', status: 'PENDING_CONSENT' }, connectUrl: 'http://ls.test/connect/tok' });
-      if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_HOTEL_API', tier: 'API', name: 'Mock', kinds: ['HOTEL'] }] });
-      if (req.url === '/v1/links/rl-1' && req.method === 'GET') return json({ id: 'rl-1', status: 'ACTIVE' });
+      if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_HOTEL_API', tier: 'API', name: 'Mock', kinds: ['HOTEL'] }], catalog: [{ code: 'MOCK_HOTEL_API', name: 'Mock', kind: 'HOTEL' }, { code: 'MOCK_AIRLINE_WEB', name: 'Mock Airline (demo)', kind: 'AIRLINE' }, { code: 'AC_AEROPLAN', name: 'Air Canada Aeroplan', kind: 'AIRLINE' }] });
+      if (req.url === '/v1/links/rl-1' && req.method === 'GET') return json(remoteLink);
+      if (/^\/v1\/members\/[^/]+\/activity$/.test(req.url!) && req.method === 'PUT') return json({ id: req.url!.split('/')[3] });
       if (req.url === '/v1/links/rl-1/sync') return json({ status: 'SKIPPED', decision: 'last sync 0.1 h ago (minimum 1 h)' });
       if (req.url === '/v1/links/rl-1' && req.method === 'DELETE') return json({ revoked: true });
       if (req.url === '/v1/approvals/ap-1/code') return res.writeHead(202, { 'Content-Type': 'application/json' }).end('{"accepted":true}');
@@ -54,6 +58,8 @@ beforeAll(async () => {
   process.env.LOYALTYSYNC_API_KEY = 'lsk_testtenant1_0123456789abcdef0123456789';
   process.env.LOYALTYSYNC_WEBHOOK_SECRET = SECRET;
   app = await createApp();
+  // the stand-in's ids are fixed: a link an earlier run left behind would take this run's events
+  await prisma.loyaltySyncLink.deleteMany({ where: { remoteLinkId: 'rl-1' } });
   const a = await register(app);
   token = a.token;
   userId = (await prisma.user.findFirstOrThrow({ where: { email: a.email } })).id;
@@ -195,12 +201,51 @@ describe('LoyaltySync integration', () => {
     expect(st.links[0]).toMatchObject({ lastResultAt: expect.any(String), lastCheckedAt: expect.any(String) });
   });
 
+  it('the page asks LoyaltySync how each link is doing: active again clears the notice; a back-off is not "syncing"', async () => {
+    // the notice from the test above is stale once LoyaltySync says the link is active
+    const before = (await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body.links.find((l: { provider: string }) => l.provider === 'MOCK_HOTEL_API');
+    expect(before).toMatchObject({ status: 'ACTIVE', notice: null, actionUrl: null, health: { waitingUntil: null, lastAttempt: null } });
+    // programs in LoyaltySync's catalog with no recipe yet are listed (the demo ones are not), so every one can be set up
+    expect((await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body.recordable).toEqual([{ provider: 'AC_AEROPLAN', name: 'Air Canada Aeroplan' }]);
+    // the site refused the last run (the Hilton case): still ACTIVE there, but waiting, until when, and why
+    const until = new Date(Date.now() + 6 * 3_600_000).toISOString();
+    remoteLink = {
+      id: 'rl-1',
+      status: 'ACTIVE',
+      backoffUntil: until,
+      nextRunAt: until,
+      failureCount: 1,
+      runs: [
+        { trigger: 'MANUAL', status: 'SKIPPED', decision: `backing off until ${until}`, startedAt: new Date().toISOString() },
+        { trigger: 'SCHEDULED', status: 'FAILED', decision: 'member-authorized sign-in', error: 'ACCESS_DENIED: ACCESS_DENIED at /my-account/', startedAt: new Date(Date.now() - 360_000).toISOString() },
+      ],
+    };
+    const l = (await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body.links.find((x: { provider: string }) => x.provider === 'MOCK_HOTEL_API');
+    expect(l).toMatchObject({ status: 'ACTIVE', health: { waitingUntil: until, failureCount: 1, lastAttempt: { ok: false, signal: 'ACCESS_DENIED', detail: 'ACCESS_DENIED: ACCESS_DENIED at /my-account/' } } });
+    remoteLink = { id: 'rl-1', status: 'ACTIVE' };
+  });
+
+  it('the daily job tells LoyaltySync when each connected household last used PointWise: a date, nothing else', async () => {
+    const before = calls.length;
+    expect(await app.get(LoyaltySyncService).reportActivity()).toBeGreaterThanOrEqual(1);
+    const sent = calls.slice(before).filter((c) => c.method === 'PUT' && c.url.endsWith('/activity'));
+    expect(sent.map((c) => c.url)).toContain('/v1/members/rm-1/activity');
+    // the member's newest sign-in or token refresh, and only that
+    const newest = await prisma.refreshToken.findFirstOrThrow({ where: { userId }, orderBy: { createdAt: 'desc' } });
+    const mine = sent.find((c) => c.url === '/v1/members/rm-1/activity')!;
+    expect(mine.body).toEqual({ lastActiveAt: newest.createdAt.toISOString() });
+  });
+
   it('manage the connection: refresh, sync (governed remotely), disconnect; nobody else can', async () => {
     const id = (await prisma.loyaltySyncLink.findFirstOrThrow({ where: { userId } })).id;
     const other = await register(app);
     await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(other.token)).expect(404);
     expect((await api(app).get(`${V}/integrations/loyaltysync/links/${id}`).set(bearer(token)).expect(200)).body.status).toBe('ACTIVE');
     expect((await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(token)).expect(200)).body.decision).toMatch(/minimum/);
+    // "sync anyway": the member's override goes to LoyaltySync, which still governs it; anything but true is refused here
+    await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(token)).send({ override: true }).expect(200);
+    expect(calls.filter((c) => c.url === '/v1/links/rl-1/sync').map((c) => c.body)).toEqual([null, { override: true }]);
+    await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(token)).send({ override: 'yes' }).expect(400);
     await api(app).delete(`${V}/integrations/loyaltysync/links/${id}`).set(bearer(token)).expect(200);
     expect(await prisma.loyaltySyncLink.count({ where: { userId } })).toBe(0);
     expect(calls.some((c) => c.method === 'DELETE' && c.url === '/v1/links/rl-1')).toBe(true);

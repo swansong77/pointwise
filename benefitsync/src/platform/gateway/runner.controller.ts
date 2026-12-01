@@ -20,13 +20,15 @@ import { z } from 'zod';
 import { RunnerResultSchema } from '../connectors/agent/recipe.connector';
 import { PrismaService } from '../prisma.service';
 import { RecipeService } from '../recipes/recipe.service';
-import { newPairCode, pairHash, PAIR_CODE_MINUTES } from '../runner/runner.service';
+import { FILL_SIGN_IN, newPairCode, pairHash, PAIR_CODE_MINUTES, safeToRelease } from '../runner/runner.service';
+import { AuditService } from '../audit/audit.service';
+import { SECRET_VAULT, SecretVault } from '../vault/vault';
 import { ApiKeyGuard, Principal, Public, Scopes } from '../tenancy/auth.guard';
 import { hashKey, newApiKey } from '../tenancy/keys';
 import { PlatformConfig as Config, CONFIG } from '../config';
 import { parse } from './util';
 
-type Req = { principal?: Principal };
+type Req = { principal?: Principal; headers: Record<string, string | string[] | undefined> };
 const MAX_WAIT_S = 25;
 
 @Controller('v1')
@@ -36,7 +38,29 @@ export class RunnerController {
     private readonly prisma: PrismaService,
     private readonly recipes: RecipeService,
     @Inject(CONFIG) private readonly cfg: Config,
+    private readonly audit: AuditService,
+    @Inject(SECRET_VAULT) private readonly vault: SecretVault,
   ) {}
+
+  /**
+   * The member's sign-in for this job, when they asked PointWise Sync to fill it in (FILL_SIGN_IN on the link) and a
+   * credential is in the vault. Only inside the claimed job, only over HTTPS or to this computer; every release is audited.
+   */
+  private async signInFor(req: Req, runnerId: string, link: { id: string; tenantId: string; provider: string; permissions: string[]; vaultRefs: unknown }): Promise<{ username: string; password: string } | null> {
+    const ref = ((link.vaultRefs ?? {}) as Record<string, string>).credential;
+    if (!link.permissions.includes(FILL_SIGN_IN) || !ref) return null;
+    if (!safeToRelease(req)) {
+      await this.audit.log({ tenantId: link.tenantId, actor: 'runner', action: 'SECRET_READ', provider: link.provider, linkId: link.id, outcome: 'REFUSED_PLAIN_HTTP', detail: { runnerId } });
+      return null;
+    }
+    try {
+      const c = JSON.parse(await this.vault.get(link.tenantId, { ref })) as { username: string; password: string };
+      await this.audit.log({ tenantId: link.tenantId, actor: 'runner', action: 'SECRET_READ', provider: link.provider, linkId: link.id, outcome: 'RELEASED_TO_RUNNER', detail: { runnerId } });
+      return { username: c.username, password: c.password };
+    } catch {
+      return null;
+    }
+  }
 
   // ───────── operator ─────────
 
@@ -146,13 +170,14 @@ export class RunnerController {
         if (claimed.count === 1) {
           const recipe = this.recipes.forRunner(job.provider);
           const link = await this.prisma.providerLink.findUnique({ where: { id: job.linkId }, include: { member: { select: { displayName: true } } } });
+          const signIn = link ? await this.signInFor(req, runner.id, link) : null;
           if (!recipe || !link) {
             await this.prisma.runnerJob.update({ where: { id: job.id }, data: { status: 'FAILED', finishedAt: new Date(), result: { signal: 'UNAVAILABLE', message: 'no recipe for this provider' } } });
             continue;
           }
           const spec = job.spec as { hintFields: string[]; action: { type: string; key: string } | null };
           // the profile is per link, so two household members' accounts at one program never share a browser profile
-          return { job: { id: job.id, kind: job.kind, linkId: job.linkId, provider: job.provider, member: link.member.displayName, deadline: job.deadline, hintFields: spec.hintFields, action: spec.action, recipe } };
+          return { job: { id: job.id, kind: job.kind, linkId: job.linkId, provider: job.provider, member: link.member.displayName, deadline: job.deadline, hintFields: spec.hintFields, action: spec.action, recipe, ...(signIn ? { signIn } : {}) } };
         }
         continue;
       }

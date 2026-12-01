@@ -22,8 +22,10 @@ describe('starter recipes', () => {
     expect(r.source).toBe('starter');
     expect(PROVIDERS.map((p) => p.code)).toContain(r.provider);
     expect(r.termsNote).toMatch(/not reviewed/);
-    // airlines and hotels run in the member's own browser by default; cash-back portals may run headless
-    expect(r.defaultEngine).toBe(PROVIDERS.find((p) => p.code === r.provider)!.kind === 'CASHBACK' ? 'HEADLESS' : 'LOCAL');
+    // airlines and hotels run in the member's own browser by default; cash-back portals may run headless, except
+    // TopCashback, whose sign-in page shows a CAPTCHA the member completes (checked 2026-11-30)
+    const browser = PROVIDERS.find((p) => p.code === r.provider)!.kind !== 'CASHBACK' || r.provider === 'TOPCASHBACK';
+    expect(r.defaultEngine).toBe(browser ? 'LOCAL' : 'HEADLESS');
     expect(r.pages[0].name).toBe('balance');
   });
 

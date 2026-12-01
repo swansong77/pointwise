@@ -7,7 +7,7 @@
 #   bash sync.sh help             every command
 #
 # Programs run either in your own browser on this computer (the default for airlines, hotels and banks: you sign in
-# there yourself, no password is stored) or headless inside the service. Nothing ever solves a CAPTCHA or skips a
+# there yourself, or it fills in the saved sign-in you allowed on the Connect page) or headless inside the service. Nothing ever solves a CAPTCHA or skips a
 # verification code: the window comes forward and you do it.
 # Works with the bash that ships with macOS (3.2). Needs Node.js 20 or newer.
 set -euo pipefail

@@ -18,6 +18,7 @@ import { SyncService } from '../sync/sync.service';
 import { Public } from '../tenancy/auth.guard';
 import { readToken, signToken } from '../tenancy/keys';
 import { SECRET_VAULT, SecretVault } from '../vault/vault';
+import { FILL_SIGN_IN } from '../runner/runner.service';
 import { mask } from './util';
 
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -108,7 +109,11 @@ export class ConnectController {
     const local = (await this.engineOf(link.provider, link.tier as Tier)) === 'LOCAL';
     const creds =
       link.tier === 'AGENT' && local
-        ? `<p class="note">${esc(name)} is read in your own browser, on your own computer, by PointWise Sync. You will sign in there yourself the first time (and whenever the program asks again), including any verification code or "are you a person" check. No password is stored by ${esc(this.cfg.displayName)} or by the app that sent you here.</p>`
+        ? `<p class="note">${esc(name)} is read in your own browser, on your own computer, by PointWise Sync. You sign in there yourself the first time (and whenever the program asks again), including any verification code or "are you a person" check.</p>
+<p><label><input type="checkbox" name="fill" value="yes"${(link.permissions ?? []).includes(FILL_SIGN_IN) ? ' checked' : ''}> Let PointWise Sync fill in my sign-in, so scheduled reads work without me</label></p>
+<label for="u">Username or member number</label><input id="u" type="text" name="username" autocomplete="username" value="${esc(link.username ?? '')}">
+<label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password"${(link.vaultRefs as Record<string, string> | null)?.credential ? ' placeholder="leave empty to keep the saved one"' : ''}>
+<p class="note">Only with the box ticked: your password is encrypted in ${esc(this.cfg.displayName)}'s vault and handed only to your paired PointWise Sync, for the read it is doing, over HTTPS or on this computer. It is never written to disk there, never logged, never shown to the app that sent you here and never given to an AI model. A CAPTCHA or verification code still waits for you. Untick the box to delete the saved password.</p>`
         : link.tier === 'AGENT'
         ? `<label for="u">Username or member number</label><input id="u" type="text" name="username" autocomplete="username" required><label for="p">Password</label><input id="p" type="password" name="password" autocomplete="current-password" required>
 <p class="note">Your password is encrypted in ${esc(this.cfg.displayName)}'s vault. It is never shown to the app that sent you here, never logged and never given to an AI model. ${esc(this.cfg.displayName)} signs in only when no saved session works, never more than the safety limits allow, and stops and asks you on any CAPTCHA or verification code.</p>`
@@ -134,18 +139,25 @@ export class ConnectController {
     const engine = await this.engineOf(link.provider, link.tier as Tier);
     const ctx = this.ctxFor(link, engine);
     if (link.tier === 'AGENT' && engine === 'LOCAL') {
-      // a link that ran headless before keeps no password or session once it runs in the member's own browser
-      for (const name of ['credential', 'session'])
+      // the member's own browser keeps its own session; a headless session saved earlier is dropped. The password stays
+      // only when the member asked PointWise Sync to fill in their sign-in (a new one replaces it; empty keeps it).
+      const fill = body.fill === 'yes';
+      const username = (body.username ?? '').trim().slice(0, 200);
+      const fresh = fill && !!username && !!body.password;
+      if (fill && !fresh && !ctx.vaultRefs.credential) return html(page('Missing details', '<h1>Enter your username and password</h1><p>PointWise Sync needs them to fill in your sign-in. Or go back and untick the box to sign in yourself.</p>'));
+      for (const name of fresh || !fill ? ['credential', 'session'] : ['session'])
         if (ctx.vaultRefs[name]) {
           await this.vault.delete(link.tenantId, { ref: ctx.vaultRefs[name] }).catch(() => undefined);
           delete ctx.vaultRefs[name];
         }
       delete ctx.vaultRefs.sessionExpiresAt;
-      await this.prisma.providerLink.update({ where: { id: link.id }, data: { vaultRefs: ctx.vaultRefs } });
-      await connector.connect(ctx, {});
-      await this.audit.log({ tenantId: link.tenantId, actor: 'member', action: 'APPROVAL', provider: link.provider, linkId: link.id, outcome: 'LOCAL_RUNNER' });
+      const perms = fill ? [...permissions.filter((x) => x !== FILL_SIGN_IN), FILL_SIGN_IN] : permissions.filter((x) => x !== FILL_SIGN_IN);
+      await this.prisma.providerLink.update({ where: { id: link.id }, data: { vaultRefs: ctx.vaultRefs, permissions: perms, ...(fresh ? { username } : !fill ? { username: null } : {}) } });
+      await connector.connect(ctx, fresh ? { username, password: body.password } : {});
+      await this.audit.log({ tenantId: link.tenantId, actor: 'member', action: 'APPROVAL', provider: link.provider, linkId: link.id, outcome: 'LOCAL_RUNNER', detail: { fillSignIn: fill } });
+      if (fresh) await this.audit.log({ tenantId: link.tenantId, actor: 'member', action: 'SECRET_WRITE', provider: link.provider, linkId: link.id, outcome: 'CREDENTIAL_STORED' });
       await this.activate(link);
-      return html(page('Connected', `<h1 class="ok">Connected</h1><p>${esc(this.catalog.info(link.provider).name)} will be read by PointWise Sync on your computer. When its window asks, sign in there. You can close this page.</p>`));
+      return html(page('Connected', `<h1 class="ok">Connected</h1><p>${esc(this.catalog.info(link.provider).name)} will be read by PointWise Sync on your computer. ${fill ? 'It fills in your sign-in itself; a CAPTCHA or verification code still waits for you in its window.' : 'When its window asks, sign in there.'} You can close this page.</p>`));
     }
     if (link.tier === 'AGENT') {
       const username = (body.username ?? '').trim().slice(0, 200);

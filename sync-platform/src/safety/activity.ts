@@ -39,7 +39,10 @@ export function activityScore(i: ActivityInput): number {
 }
 
 /** Nothing changed for a year, the member has not been around for 90 days and nothing is coming up. */
-export function isInactive(i: ActivityInput): boolean {
+export function isInactive(i: ActivityInput, everSucceeded = true): boolean {
+  // a connection that has not read anything yet is new, not dormant: it keeps its program's normal schedule (treating
+  // it as inactive put a just-connected account's first scheduled run weeks away)
+  if (!everSucceeded) return false;
   const changed = days(i.now, i.lastBalanceChangeAt);
   const seen = days(i.now, i.lastMemberActiveAt);
   return (changed === null || changed < -365) && (seen === null || seen < -90) && activityScore(i) === 0;

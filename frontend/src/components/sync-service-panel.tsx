@@ -15,9 +15,19 @@ import { LivePrompts } from '@/components/live-prompts';
  */
 export interface SyncServiceStatus {
   enabled: boolean;
+  /** programs in the service's catalog that have no recipe yet: the owner records one with teach mode */
+  recordable?: Array<{ provider: string; name: string }>;
   /** enabled: the provider is turned on (its terms accepted); engine LOCAL = read in the member's own browser by PointWise Sync */
   connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string } | null }>;
-  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null }>;
+  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null; health?: LinkHealth | null; member?: string | null; username?: string | null }>;
+}
+/** The service's own view of a link (null when it could not be reached): a link stays ACTIVE while it backs off. */
+export interface LinkHealth {
+  waitingUntil: string | null;
+  nextRunAt: string | null;
+  lastSuccessAt: string | null;
+  failureCount: number;
+  lastAttempt: { at: string; ok: boolean; signal: string | null; detail: string | null } | null;
 }
 export type LoyaltySyncStatus = SyncServiceStatus;
 
@@ -43,6 +53,34 @@ const STATUS: Record<string, { label: string; tone: 'green' | 'amber' | 'red' | 
   DISABLED: { label: 'Off after repeated failures', tone: 'red' },
   REVOKED: { label: 'Disconnected', tone: 'slate' },
 };
+/** What a site's push-back means, after the program's name. */
+const SIGNAL_TEXT: Record<string, string> = {
+  ACCESS_DENIED: 'refused the automated sign-in',
+  THROTTLED: 'asked for fewer requests',
+  CAPTCHA: 'asked for a CAPTCHA',
+  MFA_REQUIRED: 'asked for a verification code',
+  RESTRICTED: 'reported the account as restricted',
+  SESSION_EXPIRED: 'needs you to sign in again',
+  LOGIN_FAILED: 'did not accept the sign-in',
+  UNAVAILABLE: 'was not available',
+};
+const when = (iso: string) => new Date(iso).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
+/**
+ * The badge and the line under it. ACTIVE only means the connection exists: while the service backs off after a refusal
+ * nothing is read, so that is "Waiting", with what the site did and when the next try is.
+ */
+export function linkState(l: SyncServiceStatus['links'][number], program: string): { label: string; tone: 'green' | 'amber' | 'red' | 'slate'; explain: string | null; detail: string | null } {
+  const h = l.health;
+  const base = STATUS[l.status] ?? { label: l.status, tone: 'slate' as const };
+  if (l.status !== 'ACTIVE' || !h) return { ...base, explain: null, detail: null };
+  const last = h.lastAttempt;
+  const what = last && !last.ok ? `${program} ${(last.signal && SIGNAL_TEXT[last.signal]) || 'did not finish the last sync'}` : null;
+  if (h.waitingUntil) return { label: 'Waiting', tone: 'amber', explain: `${what ?? `${program} pushed back`} on ${when(last?.at ?? h.waitingUntil)}. Next try after ${when(h.waitingUntil)}.`, detail: last?.detail ?? null };
+  if (last && !last.ok) return { label: 'Last sync failed', tone: 'amber', explain: `${what} on ${when(last.at)}.${h.nextRunAt ? ` Next try ${when(h.nextRunAt)}.` : ''}`, detail: last.detail };
+  if (!h.lastSuccessAt && !last) return { label: 'Connected, not read yet', tone: 'green', explain: h.nextRunAt ? `First sync ${new Date(h.nextRunAt) > new Date() ? when(h.nextRunAt) : 'soon'}.` : null, detail: null };
+  return { ...base, explain: null, detail: null };
+}
 
 export function LoyaltySyncPanel() {
   return <SyncServicePanel service="loyaltysync" />;
@@ -66,7 +104,11 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
     // the member the connection is for; LoyaltySync also updates one of their accounts (an empty choice: made for them)
     return { path: `${base}/links`, method: 'POST', body: { provider, tier, profileId: memberId || undefined, ...(spec.needsAccount && tier !== 'EMAIL' && form.accountId ? { loyaltyAccountId: form.accountId } : {}) } };
   }, KEY);
-  const sync = useApiMutation<string, { status: string; decision: string; changed?: boolean }>((id) => ({ path: `${base}/links/${id}/sync`, method: 'POST' }), KEY);
+  // override: the member confirmed a sync before the service's minimum gap (its other limits still apply)
+  const sync = useApiMutation<{ id: string; override?: boolean }, { status: string; decision: string; changed?: boolean; overridable?: boolean }>(
+    ({ id, override }) => ({ path: `${base}/links/${id}/sync`, method: 'POST', ...(override ? { body: { override: true } } : {}) }),
+    KEY,
+  );
   const resume = useApiMutation<string>((id) => ({ path: `${base}/links/${id}/resume`, method: 'POST' }), KEY);
   const remove = useApiMutation<string>((id) => ({ path: `${base}/links/${id}`, method: 'DELETE' }), KEY);
   const cards = useApiMutation<void, { pushed: number }>(() => ({ path: `${base}/cards/sync`, method: 'POST' }), KEY);
@@ -100,19 +142,27 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
         ) : (
           <ul className="divide-y divide-slate-100 text-sm">
             {s.links.map((l) => {
-              const st = STATUS[l.status] ?? { label: l.status, tone: 'slate' as const };
               const a = nameOf(l.loyaltyAccountId ?? null);
+              const program = s.connectors.find((c) => c.provider === l.provider)?.name ?? a?.programName ?? l.provider;
+              const st = linkState(l, program);
               return (
                 <li key={l.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`${service}-link`}>
                   <div>
-                    <div className="font-medium">{a ? `${a.programName} · ${a.member}` : (s.connectors.find((c) => c.provider === l.provider)?.name ?? l.provider)}</div>
+                    <div className="font-medium">{a ? `${a.programName} · ${a.member}` : [program, l.member].filter(Boolean).join(' · ')}</div>
                     <div className="text-slate-600">
                       {TIER_LABEL[l.tier] ?? l.tier}
+                      {l.username ? ` · ${l.username}` : ''}
                       {l.lastResultAt ? ` · changed ${shortDate(l.lastResultAt)}` : l.lastEventAt ? ` · last update ${shortDate(l.lastEventAt)}` : ''}
                       {l.lastCheckedAt && (!l.lastResultAt || new Date(l.lastCheckedAt) > new Date(l.lastResultAt)) ? ` · checked ${shortDate(l.lastCheckedAt)}, no changes` : ''}
                       {l.permissions?.includes('ADD_OFFERS') ? ' · adds offers you approve' : ''}
                     </div>
                     {l.notice ? <div className="mt-1 text-amber-800">{l.notice}</div> : null}
+                    {st.explain ? (
+                      <div className={`mt-1 ${st.tone === 'amber' ? 'text-amber-800' : 'text-slate-600'}`} data-testid={`${service}-link-health`}>
+                        {st.explain}
+                        {st.detail ? <span className="block text-xs text-slate-500">Details: {st.detail}</span> : null}
+                      </div>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={st.tone}>{st.label}</Badge>
@@ -126,7 +176,7 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                         Resume
                       </Button>
                     ) : (
-                      <Button variant="secondary" onClick={() => sync.mutate(l.id)} disabled={l.status !== 'ACTIVE'}>
+                      <Button variant="secondary" onClick={() => sync.mutate({ id: l.id })} disabled={l.status !== 'ACTIVE'}>
                         Sync now
                       </Button>
                     )}
@@ -150,6 +200,21 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                   ? 'Started in PointWise Sync on your computer. If its window asks, sign in there; the balance updates when it finishes.'
                   : 'Still running. If the program sends you a verification code, enter it above when PointWise asks.'
                 : `Not now: ${sync.data.decision}.`}
+            {sync.data.status === 'SKIPPED' && (sync.data.overridable || /\(minimum \d+ h\)/.test(sync.data.decision)) && sync.variables && !sync.variables.override ? (
+              <span className="mt-2 block">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    const ok = window.confirm(
+                      `Sync now anyway?\n\n${spec.name} said: not now, ${sync.data?.decision ?? ''}.\n\nIt paces syncs so the program sees ordinary use. Syncing more often makes it likelier that the program flags or locks the account. A block from the site, the daily limits and any verification code still apply.`,
+                    );
+                    if (ok && sync.variables) sync.mutate({ id: sync.variables.id, override: true });
+                  }}
+                >
+                  Sync anyway
+                </Button>
+              </span>
+            ) : null}
           </p>
         ) : null}
         <ErrorText error={sync.error ?? resume.error ?? remove.error} />
@@ -238,6 +303,25 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                 <li key={`${c.provider}:${c.tier}`}>
                   {c.name} <code className="text-xs">{c.provider}</code>
                   {c.recipe && !c.recipe.verified ? ' (starter, not verified yet)' : ''}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+        {s.recordable?.length ? (
+          <details className="mt-3 text-sm text-slate-600" data-testid={`${service}-recordable`}>
+            <summary className="cursor-pointer">
+              {s.recordable.length} more {service === 'loyaltysync' ? 'programs' : 'banks and card issuers'} without a recipe yet
+            </summary>
+            <p className="mt-2">
+              To connect one, record its recipe once on your computer: <code className="rounded bg-slate-100 px-1">bash sync.sh teach &lt;CODE&gt;</code>. It opens the
+              program&apos;s sign-in page in your browser; you sign in and point at the values to read. Then turn it on with{' '}
+              <code className="rounded bg-slate-100 px-1">bash sync.sh enable &lt;CODE&gt;</code> and it appears in Connection above.
+            </p>
+            <ul className="mt-1 grid gap-x-4 sm:grid-cols-2">
+              {s.recordable.map((c) => (
+                <li key={c.provider}>
+                  {c.name} <code className="text-xs">{c.provider}</code>
                 </li>
               ))}
             </ul>

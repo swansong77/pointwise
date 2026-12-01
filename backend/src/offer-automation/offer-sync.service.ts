@@ -90,7 +90,7 @@ export class OfferSyncService {
   // ───────────── starting runs ─────────────
 
   /** Creates runs for one account or the whole household. With wait=true the runs are processed before returning. */
-  async start(userId: string, opts: { accountId?: string; trigger?: OfferSyncTrigger; wait?: boolean; actor?: 'USER' | 'SYSTEM' }) {
+  async start(userId: string, opts: { accountId?: string; trigger?: OfferSyncTrigger; wait?: boolean; actor?: 'USER' | 'SYSTEM'; override?: boolean }) {
     const where: Prisma.OfferAccountWhereInput = { userId, ...(opts.accountId ? { id: opts.accountId } : {}) };
     const accounts = await this.prisma.offerAccount.findMany({ where, include: { issuer: { select: { id: true, name: true, offersUrl: true } }, cards: { include: { walletCard: { select: { lastFour: true } } } } } });
     if (opts.accountId && accounts.length === 0) throw new NotFoundException('Offer account not found');
@@ -107,22 +107,22 @@ export class OfferSyncService {
     }
     await this.event(userId, 'SYNC', opts.actor ?? 'USER', { action: 'start', batchId, trigger: opts.trigger ?? 'MANUAL', accounts: runs.length, skipped: skipped.length });
     if (runs.length === 0 && opts.accountId && skipped.length) throw new BadRequestException(skipped[0].reason);
-    const job = this.processBatch(runs.map((r) => r.id));
+    const job = this.processBatch(runs.map((r) => r.id), { override: opts.override === true });
     if (opts.wait) await job;
     else void job.catch((e) => this.logger.error(`batch ${batchId} failed: ${e instanceof Error ? e.message : e}`));
     return { batchId, runs: runs.map((r) => r.id), skipped };
   }
 
-  private async processBatch(runIds: string[]) {
+  private async processBatch(runIds: string[], o: { override?: boolean } = {}) {
     for (let i = 0; i < runIds.length; i++) {
       if (i > 0 && !noWait()) await new Promise((r) => setTimeout(r, pacingDelayMs(Math.random())));
-      await this.processRun(runIds[i]);
+      await this.processRun(runIds[i], new Date(), o);
     }
   }
 
   // ───────────── one run ─────────────
 
-  async processRun(runId: string, now = new Date()): Promise<OfferSyncRun> {
+  async processRun(runId: string, now = new Date(), o: { override?: boolean } = {}): Promise<OfferSyncRun> {
     const run = await this.prisma.offerSyncRun.findUniqueOrThrow({ where: { id: runId } });
     if (!run.accountId) return run;
     const account = await this.prisma.offerAccount.findUnique({ where: { id: run.accountId }, include: { issuer: { select: { id: true, name: true, offersUrl: true } }, cards: { include: { walletCard: { select: { lastFour: true } } } } } });
@@ -132,9 +132,12 @@ export class OfferSyncService {
     if (account.connectorKind === 'BENEFITSYNC') {
       // BenefitSync decides when it is safe to read (its own governor); the results come back as signed events
       try {
-        const r = await this.remote.requestSync(account.id);
-        await this.event(run.userId, 'SYNC', 'SYSTEM', { action: 'requested', accountId: account.id, via: 'benefitsync', status: r.status, decision: r.decision, runId });
-        return this.finish(run.id, r.status === 'OK' || r.status === 'PARTIAL' ? 'SUCCESS' : 'PARTIAL', { messages: [{ benefitsync: r.status, decision: r.decision }] as never });
+        const r = await this.remote.requestSync(account.id, o.override === true);
+        await this.event(run.userId, 'SYNC', 'SYSTEM', { action: 'requested', accountId: account.id, via: 'benefitsync', status: r.status, decision: r.decision, override: o.override === true, runId });
+        // read, or started (in the member's own browser, or still running): fine; refused or failed: say why, in
+        // BenefitSync's words, so the member sees "not now" and the reason instead of a bare "done with problems"
+        const fine = r.status === 'OK' || r.status === 'PARTIAL' || r.status === 'QUEUED';
+        return this.finish(run.id, fine ? 'SUCCESS' : 'PARTIAL', { messages: [{ benefitsync: r.status, decision: r.decision, ...(r.overridable ? { overridable: true } : {}) }] as never, ...(fine ? {} : { error: `BenefitSync: ${r.status === 'SKIPPED' ? 'not now' : r.status.toLowerCase()}: ${r.decision}`.slice(0, 300) }) });
       } catch (e) {
         const message = e instanceof Error ? e.message : 'BenefitSync could not be reached';
         return this.finish(run.id, 'FAILED', { error: message, kind: 'NETWORK' });
