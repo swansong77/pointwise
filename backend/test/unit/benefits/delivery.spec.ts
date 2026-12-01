@@ -40,6 +40,17 @@ describe('PushService', () => {
     await expect(p.subscribe('u', { endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: 'a', auth: 'b' } })).rejects.toThrow(BadRequestException);
   });
 
+  it('an empty VAPID_SUBJECT (a private http:// server) falls back to the default subject instead of failing to start', () => {
+    process.env.VAPID_PUBLIC_KEY = 'pub';
+    process.env.VAPID_PRIVATE_KEY = 'priv';
+    process.env.VAPID_SUBJECT = '';
+    new PushService(createPrismaMock() as never);
+    expect(webpush.setVapidDetails).toHaveBeenCalledWith('mailto:alerts@pointwise.local', 'pub', 'priv');
+    process.env.VAPID_SUBJECT = 'https://pw.example.org';
+    new PushService(createPrismaMock() as never);
+    expect(webpush.setVapidDetails).toHaveBeenLastCalledWith('https://pw.example.org', 'pub', 'priv');
+  });
+
   it('subscribes allowed endpoints, sends, prunes expired subscriptions', async () => {
     prisma = createPrismaMock();
     process.env.VAPID_PUBLIC_KEY = 'pub';
