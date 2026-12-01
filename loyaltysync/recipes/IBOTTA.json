@@ -1,0 +1,44 @@
+{
+  "schema": "pointwise-recipe@1",
+  "provider": "IBOTTA",
+  "service": "loyaltysync",
+  "name": "Ibotta",
+  "hosts": [
+    "ibotta.com"
+  ],
+  "defaultEngine": "LOCAL",
+  "verified": false,
+  "source": "starter",
+  "termsNote": "Ibotta's terms of use were not reviewed for automated access. Many programs restrict it, and a site can lock or close an account it thinks is automated. Turning this on is your decision, for your own account.",
+  "prohibited": false,
+  "login": {
+    "url": "https://ibotta.com/login",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i] || input[name*=\"email\" i], input[id*=\"email\" i], input[aria-label*=\"email\" i], input[aria-label*=\"member\" i], input[name*=\"login\" i], input[id*=\"login\" i]",
+    "password": "input[type=\"password\"]",
+    "submit": "form:has(input[type=\"password\"]) button[type=\"submit\"], form:has(input[type=\"password\"]) input[type=\"submit\"] || button:has-text(\"Sign in\"), button:has-text(\"Log in\"), button:has-text(\"Sign on\"), button:has-text(\"Log on\") || button[type=\"submit\"], input[type=\"submit\"]",
+    "signedIn": {
+      "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
+    }
+  },
+  "pages": [
+    {
+      "name": "balance",
+      "url": "https://home.ibotta.com/account/earnings",
+      "record": "CASHBACK",
+      "optional": false,
+      "fields": {
+        "balanceCents": {
+          "selector": "[data-testid*=\"balance\" i], [class*=\"cash-back-balance\" i], [class*=\"cashback-balance\" i], [class*=\"earnings\" i], [class*=\"balance\" i]",
+          "parse": "money",
+          "optional": false
+        },
+        "pendingCents": {
+          "selector": "[data-testid*=\"pending\" i], [class*=\"pending\" i]",
+          "parse": "money",
+          "optional": true
+        }
+      }
+    }
+  ],
+  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test IBOTTA`; if a value is missing, `bash sync.sh teach IBOTTA`. Its sign-in page showed a CAPTCHA on 2026-12-01: you complete it in the window."
+}

@@ -102,6 +102,7 @@ export const REGISTRY_CURRENCIES: RegistryCurrency[] = [
   { code: "WF_REWARDS", name: "Wells Fargo Rewards", cpp: 1.0, policy: "UNKNOWN" },
   { code: "BOA_POINTS", name: "Bank of America Rewards", cpp: 1.0, policy: "UNKNOWN" },
   { code: "USB_REWARDS", name: "US Bank Rewards", cpp: 1.0, policy: "UNKNOWN", create: true },
+  { code: "PENFED_POINTS", name: "PenFed Rewards Points", cpp: 0.85, policy: "UNKNOWN", create: true },
 ];
 
 /** [bank currency, program, ratioFrom, ratioTo] — routes and ratios from general knowledge; confirm in the bank's portal. */

@@ -40,6 +40,10 @@ export const PROVIDERS: ProviderInfo[] = [
   p('CITI_TYP', 'Citi ThankYou Rewards', 'BANK', 'MEDIUM', 1.5),
   p('C1_MILES', 'Capital One Miles', 'BANK', 'MEDIUM', 1.5),
   p('BILT_POINTS', 'Bilt Rewards', 'BANK', 'MEDIUM', 1.5),
+  p('PENFED_POINTS', 'PenFed Rewards', 'BANK', 'MEDIUM', 0.85),
+  p('WF_REWARDS', 'Wells Fargo Rewards', 'BANK', 'MEDIUM', 1.0),
+  p('BOA_POINTS', 'Bank of America Rewards', 'BANK', 'MEDIUM', 1.0),
+  p('USB_REWARDS', 'U.S. Bank Rewards', 'BANK', 'MEDIUM', 1.0),
   // LOW: monthly
   p('STARBUCKS', 'Starbucks Rewards', 'DINING', 'LOW', 3),
   p('TARGET_CIRCLE', 'Target Circle', 'MERCHANT', 'LOW', 1),

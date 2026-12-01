@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { mockIssuerRecipe, onPublicAddress } from '../../src/connectors/agent/mock-issuer.recipe';
 import { BENEFIT_RECORDS } from '../../src/connectors/records';
+import { PROVIDERS } from '../../src/core/catalog';
 import { parseRecipe, recordsFromPage } from '../../src/platform/connectors/agent/recipe';
 
 const DIR = join(__dirname, '..', '..', 'recipes');
@@ -10,14 +11,20 @@ const files = readdirSync(DIR).filter((f) => f.endsWith('.json'));
 
 describe('starter issuer recipes', () => {
   it('there is one per issuer in the catalog', () => {
-    expect(files.map((f) => f.replace('.json', '')).sort()).toEqual(['AMEX', 'BOA', 'CAPITAL_ONE', 'CHASE', 'CITI', 'WELLS_FARGO']);
+    expect(files.map((f) => f.replace('.json', '')).sort()).toEqual(PROVIDERS.map((p) => p.code).filter((c) => !c.startsWith('MOCK_')).sort());
   });
 
-  it.each(files)('%s is valid, unverified, runs in the member\'s browser, and can add offers', (f) => {
+  it.each(files)('%s is valid, unverified, runs in the member\'s browser, and reads cards first', (f) => {
     const r = parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8')));
     expect(r.provider).toBe(f.replace('.json', ''));
     expect(r).toMatchObject({ service: 'benefitsync', verified: false, source: 'starter', defaultEngine: 'LOCAL' });
-    expect(r.actions?.ADD_OFFER?.page).toBe('offers');
+    expect(r.pages[0].record).toBe('CARD');
+    expect(r.termsNote).toMatch(/not (reviewed|checked)|terms/);
+  });
+
+  it('the issuers with merchant offers can add them; the others read cards only', () => {
+    const p = files.map((f) => parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8'))));
+    expect(p.filter((r) => r.actions?.ADD_OFFER?.page === 'offers').map((r) => r.provider).sort()).toEqual(['AMEX', 'BOA', 'CAPITAL_ONE', 'CHASE', 'CITI', 'WELLS_FARGO']);
   });
 
   it('Chase is marked as forbidding automation in its terms; the others are not', () => {

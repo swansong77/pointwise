@@ -1,0 +1,46 @@
+{
+  "schema": "pointwise-recipe@1",
+  "provider": "FUEL_REWARDS",
+  "service": "loyaltysync",
+  "name": "Shell Fuel Rewards",
+  "hosts": [
+    "fuelrewards.com",
+    "shell.us"
+  ],
+  "defaultEngine": "LOCAL",
+  "verified": false,
+  "source": "starter",
+  "termsNote": "Shell Fuel Rewards's terms of use were not reviewed for automated access. Many programs restrict it, and a site can lock or close an account it thinks is automated. Turning this on is your decision, for your own account.",
+  "prohibited": false,
+  "login": {
+    "url": "https://www.fuelrewards.com/",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i] || input[name*=\"email\" i], input[id*=\"email\" i], input[aria-label*=\"email\" i], input[aria-label*=\"member\" i], input[name*=\"login\" i], input[id*=\"login\" i]",
+    "password": "input[type=\"password\"]",
+    "submit": "form:has(input[type=\"password\"]) button[type=\"submit\"], form:has(input[type=\"password\"]) input[type=\"submit\"] || button:has-text(\"Sign in\"), button:has-text(\"Log in\"), button:has-text(\"Sign on\"), button:has-text(\"Log on\") || button[type=\"submit\"], input[type=\"submit\"]",
+    "signedIn": {
+      "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
+    }
+  },
+  "pages": [
+    {
+      "name": "balance",
+      "url": "https://www.fuelrewards.com/fuelrewards/account/dashboard.html",
+      "record": "BALANCE",
+      "optional": false,
+      "fields": {
+        "balance": {
+          "selector": "[data-testid*=\"points\" i], [data-testid*=\"balance\" i], [class*=\"points-balance\" i], [class*=\"point-balance\" i], [class*=\"miles-balance\" i], [class*=\"balance\" i]",
+          "parse": "number",
+          "optional": false
+        },
+        "expiresAt": {
+          "selector": "[data-testid*=\"expir\" i], [class*=\"expir\" i]",
+          "parse": "date",
+          "optional": true,
+          "regex": "(?:expires?|expiration|valid through)\\s*:?\\s*([A-Za-z]{3,9}\\.? \\d{1,2},? \\d{4}|\\d{1,2}/\\d{1,2}/\\d{2,4})"
+        }
+      }
+    }
+  ],
+  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test FUEL_REWARDS`; if a value is missing, `bash sync.sh teach FUEL_REWARDS`. Sign-in opens from a button or a script on this page (checked 2026-12-01): sign in yourself in the window, or record it once with `bash sync.sh teach FUEL_REWARDS` so PointWise Sync can fill it in."
+}
