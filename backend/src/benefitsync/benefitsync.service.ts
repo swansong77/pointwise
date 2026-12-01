@@ -54,10 +54,12 @@ export class BenefitSyncService {
         await this.offerAccountFollows(l);
       }
     }
+    // whose account each connection is (two members can each connect the same program)
+    const names = new Map((await this.prisma.profile.findMany({ where: { id: { in: links.map((l) => l.profileId) } }, select: { id: true, nickname: true } })).map((p) => [p.id, p.nickname]));
     return {
       enabled,
       connectors,
-      links: links.map((l, i) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions, notice: l.notice, actionUrl: l.actionUrl, offerAccountId: l.offerAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt, health: linkHealth(remote[i]) })),
+      links: links.map((l, i) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions, notice: l.notice, actionUrl: l.actionUrl, offerAccountId: l.offerAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt, health: linkHealth(remote[i]), member: names.get(l.profileId) ?? null, username: remote[i]?.username ?? null })),
     };
   }
 

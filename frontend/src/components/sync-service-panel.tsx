@@ -17,7 +17,7 @@ export interface SyncServiceStatus {
   enabled: boolean;
   /** enabled: the provider is turned on (its terms accepted); engine LOCAL = read in the member's own browser by PointWise Sync */
   connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string } | null }>;
-  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null; health?: LinkHealth | null }>;
+  links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null; health?: LinkHealth | null; member?: string | null; username?: string | null }>;
 }
 /** The service's own view of a link (null when it could not be reached): a link stays ACTIVE while it backs off. */
 export interface LinkHealth {
@@ -103,7 +103,7 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
     return { path: `${base}/links`, method: 'POST', body: { provider, tier, profileId: memberId || undefined, ...(spec.needsAccount && tier !== 'EMAIL' && form.accountId ? { loyaltyAccountId: form.accountId } : {}) } };
   }, KEY);
   // override: the member confirmed a sync before the service's minimum gap (its other limits still apply)
-  const sync = useApiMutation<{ id: string; override?: boolean }, { status: string; decision: string; changed?: boolean }>(
+  const sync = useApiMutation<{ id: string; override?: boolean }, { status: string; decision: string; changed?: boolean; overridable?: boolean }>(
     ({ id, override }) => ({ path: `${base}/links/${id}/sync`, method: 'POST', ...(override ? { body: { override: true } } : {}) }),
     KEY,
   );
@@ -146,9 +146,10 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
               return (
                 <li key={l.id} className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between" data-testid={`${service}-link`}>
                   <div>
-                    <div className="font-medium">{a ? `${a.programName} · ${a.member}` : (s.connectors.find((c) => c.provider === l.provider)?.name ?? l.provider)}</div>
+                    <div className="font-medium">{a ? `${a.programName} · ${a.member}` : [program, l.member].filter(Boolean).join(' · ')}</div>
                     <div className="text-slate-600">
                       {TIER_LABEL[l.tier] ?? l.tier}
+                      {l.username ? ` · ${l.username}` : ''}
                       {l.lastResultAt ? ` · changed ${shortDate(l.lastResultAt)}` : l.lastEventAt ? ` · last update ${shortDate(l.lastEventAt)}` : ''}
                       {l.lastCheckedAt && (!l.lastResultAt || new Date(l.lastCheckedAt) > new Date(l.lastResultAt)) ? ` · checked ${shortDate(l.lastCheckedAt)}, no changes` : ''}
                       {l.permissions?.includes('ADD_OFFERS') ? ' · adds offers you approve' : ''}
@@ -197,13 +198,13 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                   ? 'Started in PointWise Sync on your computer. If its window asks, sign in there; the balance updates when it finishes.'
                   : 'Still running. If the program sends you a verification code, enter it above when PointWise asks.'
                 : `Not now: ${sync.data.decision}.`}
-            {sync.data.status === 'SKIPPED' && /\(minimum \d+ h\)/.test(sync.data.decision) && sync.variables && !sync.variables.override ? (
+            {sync.data.status === 'SKIPPED' && (sync.data.overridable || /\(minimum \d+ h\)/.test(sync.data.decision)) && sync.variables && !sync.variables.override ? (
               <span className="mt-2 block">
                 <Button
                   variant="secondary"
                   onClick={() => {
                     const ok = window.confirm(
-                      `Sync now anyway?\n\nThe ${spec.name} waits between syncs you start so the program sees ordinary use. Syncing more often makes it likelier that the program flags or locks the account. A block from the site, the daily limits and any verification code still apply.`,
+                      `Sync now anyway?\n\n${spec.name} said: not now, ${sync.data?.decision ?? ''}.\n\nIt paces syncs so the program sees ordinary use. Syncing more often makes it likelier that the program flags or locks the account. A block from the site, the daily limits and any verification code still apply.`,
                     );
                     if (ok && sync.variables) sync.mutate({ id: sync.variables.id, override: true });
                   }}

@@ -299,7 +299,7 @@ function SyncPanel() {
                           className="mt-1 px-2 py-1 text-xs"
                           loading={anyway.isPending && anyway.variables === r.accountId}
                           onClick={() => {
-                            if (window.confirm('Sync this account anyway?\n\nBenefitSync waits between syncs you start so the issuer sees ordinary use. Syncing more often makes it likelier that the issuer flags or locks the account. A block from the site, the daily limits and any verification code still apply.')) anyway.mutate(r.accountId!);
+                            if (window.confirm(`Sync this account anyway?\n\nBenefitSync said: not now, ${r.remote?.decision ?? ''}.\n\nIt paces syncs so the issuer sees ordinary use. Syncing more often makes it likelier that the issuer flags or locks the account. A block from the site, the daily limits and any verification code still apply.`)) anyway.mutate(r.accountId!);
                           }}
                         >
                           Sync anyway

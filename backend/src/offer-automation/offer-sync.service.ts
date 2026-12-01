@@ -137,7 +137,7 @@ export class OfferSyncService {
         // read, or started (in the member's own browser, or still running): fine; refused or failed: say why, in
         // BenefitSync's words, so the member sees "not now" and the reason instead of a bare "done with problems"
         const fine = r.status === 'OK' || r.status === 'PARTIAL' || r.status === 'QUEUED';
-        return this.finish(run.id, fine ? 'SUCCESS' : 'PARTIAL', { messages: [{ benefitsync: r.status, decision: r.decision }] as never, ...(fine ? {} : { error: `BenefitSync: ${r.status === 'SKIPPED' ? 'not now' : r.status.toLowerCase()}: ${r.decision}`.slice(0, 300) }) });
+        return this.finish(run.id, fine ? 'SUCCESS' : 'PARTIAL', { messages: [{ benefitsync: r.status, decision: r.decision, ...(r.overridable ? { overridable: true } : {}) }] as never, ...(fine ? {} : { error: `BenefitSync: ${r.status === 'SKIPPED' ? 'not now' : r.status.toLowerCase()}: ${r.decision}`.slice(0, 300) }) });
       } catch (e) {
         const message = e instanceof Error ? e.message : 'BenefitSync could not be reached';
         return this.finish(run.id, 'FAILED', { error: message, kind: 'NETWORK' });

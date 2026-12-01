@@ -34,6 +34,8 @@ export interface RunReport {
   rejected: number;
   /** a clean run: whether the link's SyncResult snapshot changed (false = checked, nothing new) */
   changed?: boolean;
+  /** refused, but the member may confirm "sync anyway" (the minimum gap, or a back-off after an outage) */
+  overridable?: boolean;
 }
 
 const APPROVAL_TTL_DAYS = 7;
@@ -78,6 +80,13 @@ export class SyncService {
    * A run a person is waiting on. In the member's own browser it may wait for them to sign in, so it continues in the
    * background and the answer is QUEUED; the result arrives as events like any other run.
    */
+  /** the signal of the link's last failed run ("ACCESS_DENIED: …" → ACCESS_DENIED) */
+  private async lastSignal(linkId: string): Promise<string | null> {
+    const r = await this.prisma.syncRun.findFirst({ where: { linkId, status: { in: ['FAILED', 'THROTTLED'] } }, orderBy: { startedAt: 'desc' }, select: { error: true } });
+    const head = (r?.error ?? '').trim().split(/[\s:]/)[0];
+    return head || null;
+  }
+
   async runOrQueue(linkId: string, trigger: Trigger, opts: { mfaCode?: string | null } = {}): Promise<Omit<RunReport, 'status'> & { status: RunReport['status'] | 'QUEUED' }> {
     const queued = (decision: string) => ({ linkId, status: 'QUEUED' as const, decision, signal: null, observations: 0, changes: 0, rejected: 0 });
     if (await this.isLocal(linkId)) {
@@ -214,6 +223,7 @@ export class SyncService {
           termsReviewed: !!policy?.termsReviewed,
           risk,
           backoffUntil: state.backoffUntil,
+          backoffSignal: state.backoffUntil && state.backoffUntil > now ? await this.lastSignal(linkId) : null,
           openApproval,
           lastSyncAt: link.lastSyncAt,
           caps,
@@ -237,7 +247,7 @@ export class SyncService {
         // skipped for a reason that won't clear by itself soon (consent, terms, risk): look again at the normal interval
         await this.prisma.linkSyncState.update({ where: { linkId }, data: { nextRunAt: afterRun(scheduleIn, { ok: true }, rng).nextRunAt, activityScore: activity } });
       }
-      return report(decision.action === 'APPROVAL' ? 'NEEDS_APPROVAL' : 'SKIPPED', decision.reason);
+      return report(decision.action === 'APPROVAL' ? 'NEEDS_APPROVAL' : 'SKIPPED', decision.reason, decision.action === 'SKIP' && decision.overridable ? { overridable: true } : {});
     }
 
     const started = Date.now();

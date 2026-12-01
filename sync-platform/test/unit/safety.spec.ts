@@ -268,6 +268,21 @@ describe('SyncGovernor.decide', () => {
     expect(decide(g({ trigger: 'MANUAL', tier: 'API', lastSyncAt: hours(-2) })).action).toBe('RUN');
     expect(decide(g({ trigger: 'HINT', lastSyncAt: null })).action).toBe('RUN');
   });
+  it('says which refusals the member may override: the gap, and a back-off after the site was not available', () => {
+    expect(decide(g({ trigger: 'MANUAL', lastSyncAt: hours(-2) }))).toMatchObject({ action: 'SKIP', overridable: true });
+    // not available (an outage or our fault): may be overridden, and then runs
+    expect(decide(g({ trigger: 'MANUAL', backoffUntil: hours(3), backoffSignal: 'UNAVAILABLE' }))).toMatchObject({ action: 'SKIP', overridable: true, reason: expect.stringMatching(/not available/) });
+    expect(decide(g({ trigger: 'OVERRIDE', backoffUntil: hours(3), backoffSignal: 'UNAVAILABLE', lastSyncAt: hours(-2) })).action).toBe('RUN');
+    // the site pushed back: never
+    for (const sig of ['ACCESS_DENIED', 'THROTTLED', 'CAPTCHA', 'LOGIN_FAILED', 'RESTRICTED', null]) {
+      expect((decide(g({ trigger: 'MANUAL', backoffUntil: hours(3), backoffSignal: sig })) as { overridable?: boolean }).overridable).toBeUndefined();
+      expect(decide(g({ trigger: 'OVERRIDE', backoffUntil: hours(3), backoffSignal: sig, lastSyncAt: hours(-2) })).reason).toMatch(/backing off/);
+    }
+    // a daily cap is not overridable
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, syncs: 2 } }))).toMatchObject({ action: 'SKIP' });
+    expect((decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, syncs: 2 } })) as { overridable?: boolean }).overridable).toBeUndefined();
+  });
+
   it('a member may override the minimum gap, down to 15 minutes; every other limit still holds', () => {
     expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2) })).action).toBe('RUN');
     expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: new Date(NOW.getTime() - 20 * 60_000) })).action).toBe('RUN');

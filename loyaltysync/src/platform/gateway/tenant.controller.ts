@@ -139,8 +139,11 @@ export class TenantController {
   @Scopes('accounts:read')
   async getLink(@R() req: Req, @Param('id') id: string) {
     const l = await this.link(tenantOf(req), id);
-    const runs = await this.prisma.syncRun.findMany({ where: { linkId: id }, orderBy: { startedAt: 'desc' }, take: 10, select: { trigger: true, status: true, decision: true, observations: true, error: true, startedAt: true } });
-    return { ...this.linkView(l), runs };
+    const select = { trigger: true, status: true, decision: true, observations: true, error: true, startedAt: true } as const;
+    const runs = await this.prisma.syncRun.findMany({ where: { linkId: id }, orderBy: { startedAt: 'desc' }, take: 10, select });
+    // the last run that did something: refused presses ("not now") are runs too, and could push it out of the ten
+    const lastAttempt = await this.prisma.syncRun.findFirst({ where: { linkId: id, status: { notIn: ['SKIPPED', 'NEEDS_APPROVAL'] } }, orderBy: { startedAt: 'desc' }, select });
+    return { ...this.linkView(l), runs, lastAttempt };
   }
 
   /**

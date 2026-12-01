@@ -14,9 +14,9 @@ import { ConnectorRegistry } from './connector';
 import { CreateOfferAccountDto, EnrollResultsDto, IngestSnapshotDto, InboxQuery, PolicyDto, RuleDto, UpdateOfferAccountDto } from './offer-automation.dto';
 
 /** BenefitSync's answer to a sync request (an issuer account read through BenefitSync), as stored on the run */
-function remoteOf(messages: unknown): { status: string; decision: string } | null {
-  const m = Array.isArray(messages) ? (messages[0] as { benefitsync?: unknown; decision?: unknown } | undefined) : undefined;
-  return m && typeof m.benefitsync === 'string' ? { status: m.benefitsync, decision: String(m.decision ?? '') } : null;
+function remoteOf(messages: unknown): { status: string; decision: string; overridable: boolean } | null {
+  const m = Array.isArray(messages) ? (messages[0] as { benefitsync?: unknown; decision?: unknown; overridable?: unknown } | undefined) : undefined;
+  return m && typeof m.benefitsync === 'string' ? { status: m.benefitsync, decision: String(m.decision ?? ''), overridable: m.overridable === true } : null;
 }
 import { EnrollmentService } from './enrollment.service';
 

@@ -21,6 +21,10 @@ export interface RemoteLinkHealth {
   disabledReason?: string | null;
   lastSuccessAt?: string | null;
   runs?: RemoteRun[];
+  /** the last run that did something (refused presses excluded), when the service reports it */
+  lastAttempt?: RemoteRun | null;
+  /** the sign-in name, already masked by the service */
+  username?: string | null;
 }
 
 /** The push-back signals a service reports, as the first word of a failed run's error. */
@@ -45,7 +49,8 @@ export function signalOf(error: string | null | undefined): LinkSignal | null {
 export function linkHealth(r: RemoteLinkHealth | null | undefined, now = new Date()): LinkHealth | null {
   if (!r) return null;
   const waiting = r.backoffUntil && new Date(r.backoffUntil) > now ? r.backoffUntil : null;
-  const last = (r.runs ?? []).find((x) => x.status !== 'SKIPPED');
+  // the service's own "last attempt" when it has one: its last ten runs can all be refused presses
+  const last = r.lastAttempt !== undefined ? r.lastAttempt : (r.runs ?? []).find((x) => x.status !== 'SKIPPED' && x.status !== 'NEEDS_APPROVAL');
   return {
     waitingUntil: waiting,
     nextRunAt: r.nextRunAt ?? null,

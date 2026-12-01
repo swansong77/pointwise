@@ -34,6 +34,14 @@ describe('sync link health', () => {
     });
   });
 
+  it('uses the service\'s last real attempt when refused presses filled its recent runs (Capital One)', () => {
+    const skipped = Array.from({ length: 10 }, (_, i) => ({ trigger: 'MANUAL', status: 'SKIPPED', decision: 'backing off', startedAt: `2026-11-30T21:0${i}:00Z` }));
+    const h = linkHealth({ status: 'ACTIVE', backoffUntil: '2026-12-01T07:44:15Z', runs: skipped, lastAttempt: { status: 'FAILED', error: 'UNAVAILABLE: runner: x', startedAt: '2026-12-01T01:44:16Z' } }, now);
+    expect(h?.lastAttempt).toMatchObject({ at: '2026-12-01T01:44:16Z', ok: false, signal: 'UNAVAILABLE' });
+    // an older service without lastAttempt: approvals and refusals in the list are skipped
+    expect(linkHealth({ status: 'ACTIVE', runs: [{ status: 'NEEDS_APPROVAL', startedAt: 'x' }, { status: 'OK', startedAt: 'y' }] }, now)?.lastAttempt?.at).toBe('y');
+  });
+
   it('a back-off in the past is not waiting; a good run has no detail; no runs and no remote view are handled', () => {
     const h = linkHealth({ status: 'ACTIVE', backoffUntil: '2026-11-30T21:00:00Z', runs: [{ status: 'OK', decision: 'read', startedAt: '2026-11-30T21:30:00Z' }] }, now);
     expect(h?.waitingUntil).toBeNull();

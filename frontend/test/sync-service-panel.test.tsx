@@ -79,7 +79,7 @@ describe('LoyaltySync panel', () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal('confirm', confirm);
     fireEvent.click(screen.getByRole('button', { name: 'Sync anyway' }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/flags or locks the account/));
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/not now, last sync 0\.5 h ago \(minimum 12 h\)[\s\S]*flags or locks the account/));
     expect(calls.filter((c) => c.url.endsWith('/sync'))).toHaveLength(1);
     confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'Sync anyway' }));
@@ -166,5 +166,37 @@ describe('link state', () => {
     // the service could not be asked: the status alone, as before
     expect(linkState(link({ health: null }), 'Mock')).toMatchObject({ label: 'Syncing', explain: null });
     expect(linkState(link({ status: 'REVOKED', health: health() }), 'Mock').label).toBe('Disconnected');
+  });
+});
+
+describe('link names and overridable refusals', () => {
+  it('names whose account each connection is, and offers "sync anyway" when the service says the refusal may be overridden', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+        const u = String(url);
+        if (u.endsWith('/integrations/benefitsync') && !init?.method)
+          return ok({
+            enabled: true,
+            connectors: [{ provider: 'AMEX', tier: 'AGENT', name: 'American Express' }],
+            links: [
+              { id: 'b1', provider: 'AMEX', tier: 'AGENT', status: 'ACTIVE', notice: null, actionUrl: null, lastEventAt: null, member: 'Alex', username: 'al•••' },
+              { id: 'b2', provider: 'AMEX', tier: 'AGENT', status: 'ACTIVE', notice: null, actionUrl: null, lastEventAt: null, member: 'Sam', username: 'sa•••' },
+            ],
+          });
+        if (u.endsWith('/links/b2/sync')) return ok({ status: 'SKIPPED', decision: 'backing off until 2026-12-01T07:44:15.888Z (the site was not available)', overridable: true });
+        return ok([]);
+      }),
+    );
+    vi.stubGlobal('confirm', vi.fn(() => true));
+    wrap(<BenefitSyncPanel />);
+    const rows = await screen.findAllByTestId('benefitsync-link');
+    expect(rows[0]).toHaveTextContent('American Express · Alex');
+    expect(rows[0]).toHaveTextContent('al•••');
+    expect(rows[1]).toHaveTextContent('American Express · Sam');
+    fireEvent.click(rows[1].querySelector('button')!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sync anyway' }));
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/links/b2/sync')).map((c) => c.body)).toEqual([undefined, { override: true }]));
   });
 });
