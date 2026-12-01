@@ -13,6 +13,12 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { EnrollmentService } from '../offer-automation/enrollment.service';
 import { OfferSyncService } from '../offer-automation/offer-sync.service';
 import { linkHealth } from '../common/sync-link-health';
+
+/** Programs in the service's catalog with no way to connect yet (no recipe): the member can record one with teach mode. */
+function recordable(p: { connectors: Array<{ provider: string }>; catalog?: Array<{ code: string; name: string }> }) {
+  const have = new Set(p.connectors.map((c) => c.provider));
+  return (p.catalog ?? []).filter((c) => !have.has(c.code) && !c.code.startsWith('MOCK_')).map((c) => ({ provider: c.code, name: c.name }));
+}
 import { BenefitSyncClient, benefitSyncConfigured, BsLinkView } from './benefitsync.client';
 
 const REL = new Set(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'BUSINESS_PARTNER']);
@@ -36,12 +42,13 @@ export class BenefitSyncService {
     const enabled = benefitSyncConfigured();
     const links = await this.prisma.benefitSyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     let connectors: Array<{ provider: string; tier: string; name: string; actions?: string[] }> = [];
+    let rec: Array<{ provider: string; name: string }> = [];
     let remote: Array<BsLinkView | null> = links.map(() => null);
     if (enabled) {
       // BenefitSync's own view of each link: its state changes there (consent, a disconnect on its page, a back-off), and
       // a link that is backing off is still ACTIVE, so the status alone would say it is syncing
       [connectors, remote] = await Promise.all([
-        this.client.providers().then((p) => p.connectors).catch(() => []),
+        this.client.providers().then((p) => ((rec = recordable(p)), p.connectors)).catch(() => []),
         Promise.all(links.map((l) => this.client.link(l.remoteLinkId).catch(() => null))),
       ]);
       for (const [i, l] of links.entries()) {
@@ -59,6 +66,7 @@ export class BenefitSyncService {
     return {
       enabled,
       connectors,
+      recordable: rec,
       links: links.map((l, i) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, permissions: l.permissions, notice: l.notice, actionUrl: l.actionUrl, offerAccountId: l.offerAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt, health: linkHealth(remote[i]), member: names.get(l.profileId) ?? null, username: remote[i]?.username ?? null })),
     };
   }
@@ -123,7 +131,8 @@ export class BenefitSyncService {
     const r = await this.client.createLink(memberId, dto.provider, dto.tier);
     let offerAccountId: string | null = null;
     if (dto.tier !== 'EMAIL') {
-      const name = ISSUER_NAME[r.link.provider] ?? r.link.provider;
+      // the issuer's name as PointWise knows it: the fixed list, else BenefitSync's catalog (which uses PointWise's names)
+      const name = ISSUER_NAME[r.link.provider] ?? (await this.client.providers().catch(() => null))?.catalog?.find((c) => c.code === r.link.provider)?.name ?? r.link.provider;
       const issuer = await this.prisma.issuer.upsert({ where: { name }, create: { name }, update: {} });
       const existing = await this.prisma.benefitSyncLink.findFirst({ where: { userId, remoteLinkId: r.link.id } });
       offerAccountId = existing?.offerAccountId ?? (await this.offerAccountFor(userId, profile, issuer));

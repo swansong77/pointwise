@@ -76,6 +76,6 @@ export class LoyaltySyncClient {
     return this.call<{ revoked: boolean }>('DELETE', `/v1/links/${id}`);
   }
   providers() {
-    return this.call<{ connectors: Array<{ provider: string; tier: string; name: string; kinds: string[] }> }>('GET', '/v1/providers');
+    return this.call<{ connectors: Array<{ provider: string; tier: string; name: string; kinds: string[] }>; catalog?: Array<{ code: string; name: string; kind: string }> }>('GET', '/v1/providers');
   }
 }

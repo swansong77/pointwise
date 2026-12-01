@@ -169,6 +169,17 @@ describe('link state', () => {
   });
 });
 
+describe('programs without a recipe', () => {
+  it('lists them with how to record one', async () => {
+    stub({ ...ON, recordable: [{ provider: 'AC_AEROPLAN', name: 'Air Canada Aeroplan' }, { provider: 'WYN_REWARDS', name: 'Wyndham Rewards' }] });
+    wrap(<LoyaltySyncPanel />);
+    const rec = await screen.findByTestId('loyaltysync-recordable');
+    expect(rec).toHaveTextContent('2 more programs without a recipe yet');
+    expect(rec).toHaveTextContent('Air Canada Aeroplan AC_AEROPLAN');
+    expect(rec).toHaveTextContent('bash sync.sh teach <CODE>');
+  });
+});
+
 describe('link names and overridable refusals', () => {
   it('names whose account each connection is, and offers "sync anyway" when the service says the refusal may be overridden', async () => {
     vi.stubGlobal(

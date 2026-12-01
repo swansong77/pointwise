@@ -74,7 +74,7 @@ export class BenefitSyncClient {
     return this.call<{ revoked: boolean }>('DELETE', `/v1/links/${id}`);
   }
   providers() {
-    return this.call<{ connectors: Array<{ provider: string; tier: string; name: string; actions?: string[] }> }>('GET', '/v1/providers');
+    return this.call<{ connectors: Array<{ provider: string; tier: string; name: string; actions?: string[] }>; catalog?: Array<{ code: string; name: string; kind: string }> }>('GET', '/v1/providers');
   }
   enroll(offerIds: string[], approvedBy: string, approvedAt: Date) {
     return this.call<Array<{ offerId: string; status: string; reason?: string }>>('POST', '/v1/offers/enroll', { offerIds, approvedBy, approvedAt: approvedAt.toISOString(), approvalText: 'The member approved adding this offer in PointWise.' });

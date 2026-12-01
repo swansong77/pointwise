@@ -69,8 +69,28 @@ async function rows(): Promise<Row[]> {
 async function find(p: string): Promise<Row> {
   const code = p.toUpperCase();
   const r = (await rows()).find((x) => x.provider === code);
-  if (!r) throw new Error(`No recipe for ${code}. See: bash sync.sh providers   (or record one: bash sync.sh teach new)`);
+  if (!r) throw new Error(`No recipe for ${code} yet. Record one first: bash sync.sh teach ${code}   (every program: bash sync.sh providers)`);
   return r;
+}
+
+/** The service's catalog: every program it knows, with or without a recipe. */
+async function catalogOf(s: ServiceName): Promise<Array<{ code: string; name: string }>> {
+  try {
+    return (await admin(s).get<Array<{ code: string; name: string }>>('/v1/admin/catalog')).filter((x) => !x.code.startsWith('MOCK_'));
+  } catch {
+    return [];
+  }
+}
+
+/** Programs in the catalogs with no recipe yet: listed so every program can be set up (recorded with teach). */
+async function printRecordable(list: Row[]) {
+  for (const s of SERVICES) {
+    const have = new Set(list.filter((r) => r.service === s).map((r) => r.provider));
+    const rest = (await catalogOf(s)).filter((x) => !have.has(x.code));
+    if (!rest.length) continue;
+    console.log(bold(`\n${s === 'loyaltysync' ? 'More loyalty programs' : 'More banks and card issuers'}, no recipe yet`) + dim('  (record one: bash sync.sh teach <CODE>)'));
+    for (const x of rest) console.log(`       ${x.name.padEnd(36)} ${dim(x.code)}`);
+  }
 }
 
 function printRows(list: Row[]) {
@@ -264,6 +284,8 @@ async function setup() {
   }
   let list = await rows();
   printRows(list);
+  await printRecordable(list);
+  console.log(dim('\nA program in the "no recipe yet" lists: record it first with bash sync.sh teach <CODE>, then turn it on here.'));
   const picked = (await ask(`\nWhich ones do you have? Numbers separated by spaces (Enter to keep things as they are): `)).split(/[\s,]+/).filter(Boolean);
   for (const n of picked) {
     const r = list[Number(n) - 1];
@@ -304,6 +326,13 @@ async function testCmd(p: string, headless: boolean) {
   process.exitCode = res.signal ? 1 : 0;
 }
 
+/** What teach mode needs for a program with no recipe yet: its sign-in page, and that its terms were not reviewed. */
+async function newMeta(service: ServiceName, provider: string, name: string): Promise<Parameters<typeof teach>[0]> {
+  const url = await ask(`${name}: the sign-in page address (https://…): `);
+  const host = new URL(url).hostname.split('.').slice(-2).join('.');
+  return { service, provider, name, hosts: [host], loginUrl: url, defaultEngine: 'LOCAL', termsNote: `${name}'s terms of use were not reviewed for automated access. Turning this on is your decision, for your own account.`, prohibited: false, base: null };
+}
+
 async function teachCmd(p: string | undefined) {
   let meta: Parameters<typeof teach>[0];
   let service: ServiceName;
@@ -315,14 +344,27 @@ async function teachCmd(p: string | undefined) {
     const provider = (await ask('Provider code from the list above: ')).toUpperCase();
     const info = catalog.find((x) => x.code === provider);
     if (!info) throw new Error(`${provider} is not in ${service}'s catalog`);
-    const url = await ask('The program\'s sign-in page address (https://…): ');
-    const host = new URL(url).hostname.split('.').slice(-2).join('.');
-    meta = { service, provider, name: info.name, hosts: [host], loginUrl: url, defaultEngine: 'LOCAL', termsNote: `${info.name}'s terms of use were not reviewed for automated access. Turning this on is your decision, for your own account.`, prohibited: false, base: null };
+    meta = await newMeta(service, provider, info.name);
   } else {
-    const r = await find(p);
-    service = r.service;
-    const base = await recipeFor(r);
-    meta = { service, provider: base.provider, name: base.name, hosts: base.hosts, loginUrl: base.login.url, defaultEngine: base.defaultEngine, termsNote: base.termsNote, prohibited: base.prohibited, base };
+    const code = p.toUpperCase();
+    const r = (await rows()).find((x) => x.provider === code);
+    if (r) {
+      service = r.service;
+      const base = await recipeFor(r);
+      meta = { service, provider: base.provider, name: base.name, hosts: base.hosts, loginUrl: base.login.url, defaultEngine: base.defaultEngine, termsNote: base.termsNote, prohibited: base.prohibited, base };
+    } else {
+      // a catalog program with no recipe yet: record its first one
+      let found: { service: ServiceName; name: string } | null = null;
+      for (const s of SERVICES) {
+        const x = (await catalogOf(s)).find((c) => c.code === code);
+        if (x) found = { service: s, name: x.name };
+        if (found) break;
+      }
+      if (!found) throw new Error(`${code} is in neither catalog. See: bash sync.sh providers`);
+      service = found.service;
+      console.log(`${found.name} has no recipe yet: this records its first one.`);
+      meta = await newMeta(service, code, found.name);
+    }
   }
   const res = await teach(meta, profileDir(loadConfig(), service, meta.provider));
   if (!res) return console.log('Nothing saved.');
@@ -376,8 +418,11 @@ async function main() {
   switch (cmd) {
     case 'setup':
       return setup();
-    case 'providers':
-      return printRows(await rows());
+    case 'providers': {
+      const list = await rows();
+      printRows(list);
+      return printRecordable(list);
+    }
     case 'enable': {
       if (!a) throw new Error('Which provider? bash sync.sh enable <PROVIDER>');
       const i = process.argv.indexOf('--engine');

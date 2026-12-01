@@ -15,6 +15,8 @@ import { LivePrompts } from '@/components/live-prompts';
  */
 export interface SyncServiceStatus {
   enabled: boolean;
+  /** programs in the service's catalog that have no recipe yet: the owner records one with teach mode */
+  recordable?: Array<{ provider: string; name: string }>;
   /** enabled: the provider is turned on (its terms accepted); engine LOCAL = read in the member's own browser by PointWise Sync */
   connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string } | null }>;
   links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null; health?: LinkHealth | null; member?: string | null; username?: string | null }>;
@@ -301,6 +303,25 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                 <li key={`${c.provider}:${c.tier}`}>
                   {c.name} <code className="text-xs">{c.provider}</code>
                   {c.recipe && !c.recipe.verified ? ' (starter, not verified yet)' : ''}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+        {s.recordable?.length ? (
+          <details className="mt-3 text-sm text-slate-600" data-testid={`${service}-recordable`}>
+            <summary className="cursor-pointer">
+              {s.recordable.length} more {service === 'loyaltysync' ? 'programs' : 'banks and card issuers'} without a recipe yet
+            </summary>
+            <p className="mt-2">
+              To connect one, record its recipe once on your computer: <code className="rounded bg-slate-100 px-1">bash sync.sh teach &lt;CODE&gt;</code>. It opens the
+              program&apos;s sign-in page in your browser; you sign in and point at the values to read. Then turn it on with{' '}
+              <code className="rounded bg-slate-100 px-1">bash sync.sh enable &lt;CODE&gt;</code> and it appears in Connection above.
+            </p>
+            <ul className="mt-1 grid gap-x-4 sm:grid-cols-2">
+              {s.recordable.map((c) => (
+                <li key={c.provider}>
+                  {c.name} <code className="text-xs">{c.provider}</code>
                 </li>
               ))}
             </ul>

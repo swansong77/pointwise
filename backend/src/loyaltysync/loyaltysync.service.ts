@@ -8,6 +8,12 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
 import { LoyaltyKind } from '@prisma/client';
 import { linkHealth } from '../common/sync-link-health';
+
+/** Programs in the service's catalog with no way to connect yet (no recipe): the member can record one with teach mode. */
+function recordable(p: { connectors: Array<{ provider: string }>; catalog?: Array<{ code: string; name: string }> }) {
+  const have = new Set(p.connectors.map((c) => c.provider));
+  return (p.catalog ?? []).filter((c) => !have.has(c.code) && !c.code.startsWith('MOCK_')).map((c) => ({ provider: c.code, name: c.name }));
+}
 import { LoyaltySyncClient, loyaltySyncConfigured, LsLinkView } from './loyaltysync.client';
 
 /** LoyaltySync program kinds PointWise also has; anything else is OTHER. */
@@ -32,12 +38,13 @@ export class LoyaltySyncService {
     const enabled = loyaltySyncConfigured();
     const links = await this.prisma.loyaltySyncLink.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } });
     let connectors: Array<{ provider: string; tier: string; name: string }> = [];
+    let rec: Array<{ provider: string; name: string }> = [];
     let remote: Array<LsLinkView | null> = links.map(() => null);
     if (enabled) {
       // LoyaltySync's own view of each link: its state changes there (consent, a disconnect on its page, a back-off), and
       // a link that is backing off is still ACTIVE, so the status alone would say it is syncing
       [connectors, remote] = await Promise.all([
-        this.client.providers().then((p) => p.connectors).catch(() => []),
+        this.client.providers().then((p) => ((rec = recordable(p)), p.connectors)).catch(() => []),
         Promise.all(links.map((l) => this.client.link(l.remoteLinkId).catch(() => null))),
       ]);
       for (const [i, l] of links.entries()) {
@@ -52,6 +59,7 @@ export class LoyaltySyncService {
     return {
       enabled,
       connectors,
+      recordable: rec,
       links: links.map((l, i) => ({ id: l.id, provider: l.provider, tier: l.tier, status: l.status, notice: l.notice, actionUrl: l.actionUrl, loyaltyAccountId: l.loyaltyAccountId, lastEventAt: l.lastEventAt, lastResultAt: l.lastResultAt, lastCheckedAt: l.lastCheckedAt, health: linkHealth(remote[i]), member: names.get(l.profileId) ?? null, username: remote[i]?.username ?? null })),
     };
   }

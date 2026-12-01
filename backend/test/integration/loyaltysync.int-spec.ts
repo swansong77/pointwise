@@ -43,7 +43,7 @@ beforeAll(async () => {
       if (req.url!.startsWith('/v1/households/') && req.method === 'PUT') return json({ id: 'rh' });
       if (req.url!.endsWith('/members')) return json({ id: 'rm-1' });
       if (req.url === '/v1/links') return json({ link: { id: 'rl-1', provider: 'MOCK_HOTEL_API', tier: 'API', status: 'PENDING_CONSENT' }, connectUrl: 'http://ls.test/connect/tok' });
-      if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_HOTEL_API', tier: 'API', name: 'Mock', kinds: ['HOTEL'] }] });
+      if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_HOTEL_API', tier: 'API', name: 'Mock', kinds: ['HOTEL'] }], catalog: [{ code: 'MOCK_HOTEL_API', name: 'Mock', kind: 'HOTEL' }, { code: 'MOCK_AIRLINE_WEB', name: 'Mock Airline (demo)', kind: 'AIRLINE' }, { code: 'AC_AEROPLAN', name: 'Air Canada Aeroplan', kind: 'AIRLINE' }] });
       if (req.url === '/v1/links/rl-1' && req.method === 'GET') return json(remoteLink);
       if (/^\/v1\/members\/[^/]+\/activity$/.test(req.url!) && req.method === 'PUT') return json({ id: req.url!.split('/')[3] });
       if (req.url === '/v1/links/rl-1/sync') return json({ status: 'SKIPPED', decision: 'last sync 0.1 h ago (minimum 1 h)' });
@@ -205,6 +205,8 @@ describe('LoyaltySync integration', () => {
     // the notice from the test above is stale once LoyaltySync says the link is active
     const before = (await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body.links.find((l: { provider: string }) => l.provider === 'MOCK_HOTEL_API');
     expect(before).toMatchObject({ status: 'ACTIVE', notice: null, actionUrl: null, health: { waitingUntil: null, lastAttempt: null } });
+    // programs in LoyaltySync's catalog with no recipe yet are listed (the demo ones are not), so every one can be set up
+    expect((await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body.recordable).toEqual([{ provider: 'AC_AEROPLAN', name: 'Air Canada Aeroplan' }]);
     // the site refused the last run (the Hilton case): still ACTIVE there, but waiting, until when, and why
     const until = new Date(Date.now() + 6 * 3_600_000).toISOString();
     remoteLink = {
