@@ -52,8 +52,30 @@ export async function isSignedIn(session: BrowserSession, recipe: Recipe, s?: Sn
   const snap = s ?? (await session.snapshot());
   const si = recipe.login.signedIn;
   if (si.urlIncludes && !snap.url.includes(si.urlIncludes)) return false;
-  if (si.selector) return session.exists(si.selector);
+  if (!si.selector) return true;
+  if (await session.exists(si.selector)) return true;
+  // many sites keep "sign out" in a menu that is not on the page until opened (Capital One): on one of the recipe's own
+  // account pages with no sign-in form showing, the member is signed in
+  if (!onAccountPage(recipe, snap.url)) return false;
+  // ...and no part of a sign-in form showing (a site may ask for the username first, on the account's own address)
+  for (const sel of [recipe.login.password, ...recipe.login.username.split('||')].map((x) => x.trim()).filter(Boolean))
+    if (await (session.visible ? session.visible(sel) : session.exists(sel))) return false;
   return true;
+}
+
+/** The URL is one of the recipe's account pages (same host, and the page's path or below it). */
+export function onAccountPage(recipe: Recipe, url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return recipe.pages.some((p) => {
+    const q = new URL(p.url);
+    const base = q.pathname.replace(/\/+$/, '');
+    return u.hostname === q.hostname && (u.pathname.replace(/\/+$/, '') === base || u.pathname.startsWith(`${base}/`));
+  });
 }
 
 /** Meets push-back: the local runner waits for the member; headless stops with a signal. */

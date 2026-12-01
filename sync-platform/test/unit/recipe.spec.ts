@@ -2,7 +2,7 @@ import { RecipeConnector, RunnerBridge, RunnerResult, RunnerResultSchema } from 
 import { BrowserSession, ReadSpec, Snapshot } from '../../src/connectors/agent/browser';
 import { StoredCookie } from '../../src/connectors/agent/driver';
 import { parseDate, parseRecipe, parseValue, Recipe, RECIPE_SCHEMA, recordsFromPage, RecipePage } from '../../src/connectors/agent/recipe';
-import { addOffer, ensureSignedIn, HumanHelp, pick, readPages } from '../../src/connectors/agent/recipe-run';
+import { addOffer, ensureSignedIn, HumanHelp, isSignedIn, onAccountPage, pick, readPages } from '../../src/connectors/agent/recipe-run';
 import { RawRecord, SyncSignalError } from '../../src/core/types';
 import { testContext } from '../support/context';
 
@@ -512,5 +512,25 @@ describe('sign-in selectors with fallbacks', () => {
     expect(await pick(page([]), sel)).toBe('button[type="submit"]');
     // a plain selector is used as written
     expect(await pick(page(['#user']), '#user')).toBe('#user');
+  });
+});
+
+describe('signed in without a sign-out link on the page', () => {
+  const page = (url: string, has: string[]) => ({ snapshot: async () => ({ url, status: 200, html: '' }), exists: async (sel: string) => has.includes(sel), visible: async (sel: string) => has.includes(sel) }) as unknown as Parameters<typeof isSignedIn>[0];
+  it('counts an account page with no sign-in form (Capital One keeps "sign out" in a closed menu)', async () => {
+    const r = recipe();
+    const acct = r.pages[0].url;
+    expect(onAccountPage(r, acct)).toBe(true);
+    expect(onAccountPage(r, `${acct}/details?x=1`)).toBe(true);
+    expect(onAccountPage(r, `${B}/login`)).toBe(false);
+    expect(onAccountPage(r, 'https://elsewhere.test/account')).toBe(false);
+    expect(await isSignedIn(page(acct, []), r)).toBe(true);
+    // the account address, but the site shows its sign-in form there: not signed in
+    expect(await isSignedIn(page(acct, [r.login.password]), r)).toBe(false);
+    // ...or only its username box (sites that ask for the username first)
+    expect(await isSignedIn(page(acct, [r.login.username.split('||')[0].trim()]), r)).toBe(false);
+    // the sign-in page: not signed in; a sign-out link anywhere: signed in
+    expect(await isSignedIn(page(`${B}/login`, []), r)).toBe(false);
+    expect(await isSignedIn(page(`${B}/login`, [r.login.signedIn.selector!]), r)).toBe(true);
   });
 });
