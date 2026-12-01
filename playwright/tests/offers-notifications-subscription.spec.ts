@@ -79,7 +79,7 @@ test.describe('Notifications', () => {
     await request.post('/api/v1/offers/mine', { headers: { Authorization: `Bearer ${u.token}` }, data: { offerId: fresh.offer.id, walletCardId: wc.id } });
     const admin = await apiLogin(request, ADMIN.email, ADMIN.password);
     const job = await request.post('/api/v1/admin/jobs/scan-expiring-offers/run', { headers: { Authorization: `Bearer ${admin}` } });
-    expect(job.ok()).toBeTruthy();
+    expect(job.ok(), `job run answered ${job.status()}: ${(await job.text()).slice(0, 300)}`).toBeTruthy();
 
     await uiLogin(page, u.email);
     await expect(page.getByTestId('unread-badge')).toBeVisible();

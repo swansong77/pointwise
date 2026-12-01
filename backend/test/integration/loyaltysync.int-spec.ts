@@ -4,6 +4,7 @@ import { createHmac, randomUUID } from 'crypto';
 import { createServer, Server } from 'http';
 import { AddressInfo } from 'net';
 import { api, bearer, createApp, register } from './helpers';
+import { LoyaltySyncService } from '../../src/loyaltysync/loyaltysync.service';
 
 /**
  * PointWise as a LoyaltySync tenant: starting a connection (against a stand-in LoyaltySync), and signed events
@@ -44,6 +45,7 @@ beforeAll(async () => {
       if (req.url === '/v1/links') return json({ link: { id: 'rl-1', provider: 'MOCK_HOTEL_API', tier: 'API', status: 'PENDING_CONSENT' }, connectUrl: 'http://ls.test/connect/tok' });
       if (req.url === '/v1/providers') return json({ connectors: [{ provider: 'MOCK_HOTEL_API', tier: 'API', name: 'Mock', kinds: ['HOTEL'] }] });
       if (req.url === '/v1/links/rl-1' && req.method === 'GET') return json(remoteLink);
+      if (/^\/v1\/members\/[^/]+\/activity$/.test(req.url!) && req.method === 'PUT') return json({ id: req.url!.split('/')[3] });
       if (req.url === '/v1/links/rl-1/sync') return json({ status: 'SKIPPED', decision: 'last sync 0.1 h ago (minimum 1 h)' });
       if (req.url === '/v1/links/rl-1' && req.method === 'DELETE') return json({ revoked: true });
       if (req.url === '/v1/approvals/ap-1/code') return res.writeHead(202, { 'Content-Type': 'application/json' }).end('{"accepted":true}');
@@ -56,6 +58,8 @@ beforeAll(async () => {
   process.env.LOYALTYSYNC_API_KEY = 'lsk_testtenant1_0123456789abcdef0123456789';
   process.env.LOYALTYSYNC_WEBHOOK_SECRET = SECRET;
   app = await createApp();
+  // the stand-in's ids are fixed: a link an earlier run left behind would take this run's events
+  await prisma.loyaltySyncLink.deleteMany({ where: { remoteLinkId: 'rl-1' } });
   const a = await register(app);
   token = a.token;
   userId = (await prisma.user.findFirstOrThrow({ where: { email: a.email } })).id;
@@ -217,6 +221,17 @@ describe('LoyaltySync integration', () => {
     const l = (await api(app).get(`${V}/integrations/loyaltysync`).set(bearer(token)).expect(200)).body.links.find((x: { provider: string }) => x.provider === 'MOCK_HOTEL_API');
     expect(l).toMatchObject({ status: 'ACTIVE', health: { waitingUntil: until, failureCount: 1, lastAttempt: { ok: false, signal: 'ACCESS_DENIED', detail: 'ACCESS_DENIED: ACCESS_DENIED at /my-account/' } } });
     remoteLink = { id: 'rl-1', status: 'ACTIVE' };
+  });
+
+  it('the daily job tells LoyaltySync when each connected household last used PointWise: a date, nothing else', async () => {
+    const before = calls.length;
+    expect(await app.get(LoyaltySyncService).reportActivity()).toBeGreaterThanOrEqual(1);
+    const sent = calls.slice(before).filter((c) => c.method === 'PUT' && c.url.endsWith('/activity'));
+    expect(sent.map((c) => c.url)).toContain('/v1/members/rm-1/activity');
+    // the member's newest sign-in or token refresh, and only that
+    const newest = await prisma.refreshToken.findFirstOrThrow({ where: { userId }, orderBy: { createdAt: 'desc' } });
+    const mine = sent.find((c) => c.url === '/v1/members/rm-1/activity')!;
+    expect(mine.body).toEqual({ lastActiveAt: newest.createdAt.toISOString() });
   });
 
   it('manage the connection: refresh, sync (governed remotely), disconnect; nobody else can', async () => {

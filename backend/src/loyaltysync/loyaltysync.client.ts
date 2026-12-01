@@ -57,6 +57,10 @@ export class LoyaltySyncClient {
   link(id: string) {
     return this.call<LsLinkView>('GET', `/v1/links/${id}`);
   }
+  /** when the household last used PointWise: the service slows a dormant member's syncs down, never an active one's */
+  activity(memberId: string, lastActiveAt: Date) {
+    return this.call<{ id: string }>('PUT', `/v1/members/${memberId}/activity`, { lastActiveAt: lastActiveAt.toISOString() });
+  }
   /** override: the member confirmed a sync before the minimum gap */
   sync(id: string, override = false) {
     return this.call<{ status: string; decision: string; changed?: boolean }>('POST', `/v1/links/${id}/sync`, override ? { override: true } : undefined);

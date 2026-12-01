@@ -58,6 +58,9 @@ beforeAll(async () => {
   process.env.BENEFITSYNC_API_KEY = 'lsk_testbstenant1_0123456789abcdef0123456789';
   process.env.BENEFITSYNC_WEBHOOK_SECRET = SECRET;
   app = await createApp();
+  // the stand-in's ids are fixed: rows an earlier run left behind would take this run's events
+  await prisma.benefitSyncLink.deleteMany({ where: { remoteLinkId: 'bl-1' } });
+  await prisma.benefitSyncCard.deleteMany({ where: { remoteCardId: 'bcard-1' } });
   const a = await register(app);
   token = a.token;
   userId = (await prisma.user.findFirstOrThrow({ where: { email: a.email } })).id;
@@ -168,5 +171,7 @@ describe('BenefitSync integration', () => {
     expect((await api(app).get(`${V}/integrations/benefitsync`).set(bearer(token)).expect(200)).body.links[0].status).toBe('REVOKED');
     expect(await prisma.offerAccount.findUniqueOrThrow({ where: { id: accountId } })).toMatchObject({ connectorKind: 'MANUAL', syncHealth: 'DISABLED' });
     expect(await prisma.offerAccount.count({ where: { userId } })).toBe(before);
+    // leave nothing behind for the next run (Disconnect would delete the row too)
+    await prisma.benefitSyncLink.deleteMany({ where: { userId } });
   });
 });

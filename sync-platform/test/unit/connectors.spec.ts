@@ -129,6 +129,18 @@ describe('agent engine', () => {
     // a CAPTCHA is a widget: its markup counts, but a script that merely names it does not
     expect(detectSignal({ ...login, html: '<div class="g-recaptcha" data-sitekey="k"></div>' })?.signal).toBe('CAPTCHA');
     expect(detectSignal({ ...login, html: '<script>loadIf("g-recaptcha")</script>' })).toBeNull();
+    // a real browser says whether the CAPTCHA is on screen: an invisible one (Alaska's sign-in page) does not count
+    expect(detectSignal({ ...login, html: '<div class="ulp-captcha-container"></div>', captcha: false })).toBeNull();
+    expect(detectSignal({ ...login, html: '<div class="ulp-captcha-container"></div>', captcha: true })?.signal).toBe('CAPTCHA');
+    expect(detectSignal({ ...login, html: '', captcha: true })?.signal).toBe('CAPTCHA');
+  });
+
+  it('identity checks count as MFA, however they are worded', () => {
+    const p = (text: string) => detectSignal({ url: 'https://x.test/verify', status: 200, html: '', text })?.signal ?? null;
+    for (const t of ['Verify your identity', "Confirm it's you", 'Confirm it’s really you', 'We need to verify your identity. Where should we send a code?', 'Enter the security code', 'Two-factor authentication'])
+      expect(p(t)).toBe('MFA_REQUIRED');
+    expect(p('Your identity is protected by encryption')).toBeNull();
+    expect(p('Welcome back, you are signed in')).toBeNull();
   });
 });
 

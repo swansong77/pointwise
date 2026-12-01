@@ -13,9 +13,9 @@
   "prohibited": false,
   "login": {
     "url": "https://connect.secure.wellsfargo.com/auth/login/present",
-    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i]",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i] || input[name*=\"email\" i], input[id*=\"email\" i], input[aria-label*=\"email\" i], input[aria-label*=\"member\" i], input[name*=\"login\" i], input[id*=\"login\" i]",
     "password": "input[type=\"password\"]",
-    "submit": "button[type=\"submit\"], input[type=\"submit\"]",
+    "submit": "form:has(input[type=\"password\"]) button[type=\"submit\"], form:has(input[type=\"password\"]) input[type=\"submit\"] || button:has-text(\"Sign in\"), button:has-text(\"Log in\"), button:has-text(\"Sign on\"), button:has-text(\"Log on\") || button[type=\"submit\"], input[type=\"submit\"]",
     "signedIn": {
       "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
     }
@@ -113,7 +113,7 @@
       }
     }
   ],
-  "notes": "Starter, not verified: the selectors are best guesses. Run `bash sync.sh test WELLS_FARGO`; if something is missing, `bash sync.sh teach WELLS_FARGO`. Offers are read for the card shown on the offers page.",
+  "notes": "Starter, not verified: the selectors are best guesses. Run `bash sync.sh test WELLS_FARGO`; if something is missing, `bash sync.sh teach WELLS_FARGO`. Offers are read for the card shown on the offers page. Sign-in page checked on 2026-11-30 (no account): the \"Sign on\" button is not a submit button (found by its label); blocks nothing in your own browser.",
   "actions": {
     "ADD_OFFER": {
       "page": "offers",

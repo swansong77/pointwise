@@ -222,7 +222,7 @@ export class SyncService {
         })
       : { action: 'SKIP', reason: 'no connector registered for this provider and tier' };
 
-    const scheduleIn = { now, frequency, activity, inactive: isInactive(activityIn), risk, failureCount: state.failureCount, tierOverride: state.tierOverride, tierOverrideUntil: state.tierOverrideUntil };
+    const scheduleIn = { now, frequency, activity, inactive: isInactive(activityIn, !!link.lastSuccessAt), risk, failureCount: state.failureCount, tierOverride: state.tierOverride, tierOverrideUntil: state.tierOverrideUntil };
 
     if (decision.action !== 'RUN') {
       await this.prisma.syncRun.create({ data: { tenantId: link.tenantId, linkId, trigger, status: decision.action === 'APPROVAL' ? 'NEEDS_APPROVAL' : 'SKIPPED', decision: decision.reason.slice(0, 200), finishedAt: now } });

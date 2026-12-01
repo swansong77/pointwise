@@ -112,6 +112,22 @@ export class LoyaltySyncService {
     return remote;
   }
 
+  /**
+   * Tells the service when each connected household last used PointWise (its newest sign-in or token refresh), so a
+   * dormant household's syncs slow down and an active one's do not. Only a date per remote member; nothing else.
+   */
+  async reportActivity(): Promise<number> {
+    if (!loyaltySyncConfigured()) return 0;
+    const links = await this.prisma.loyaltySyncLink.findMany({ where: { status: { not: 'REVOKED' } }, select: { userId: true, remoteMemberId: true }, distinct: ['remoteMemberId'] });
+    let sent = 0;
+    for (const l of links) {
+      const t = await this.prisma.refreshToken.findFirst({ where: { userId: l.userId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+      if (!t) continue;
+      await this.client.activity(l.remoteMemberId, t.createdAt).then(() => sent++).catch((e) => this.log.warn(`activity for a member: ${(e as Error).message}`));
+    }
+    return sent;
+  }
+
   async syncNow(userId: string, id: string, override = false) {
     const l = await this.own(userId, id);
     const r = await this.client.sync(l.remoteLinkId, override);

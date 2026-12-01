@@ -13,9 +13,9 @@
   "prohibited": false,
   "login": {
     "url": "https://www.hilton.com/en/hilton-honors/login/",
-    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i]",
+    "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i] || input[name*=\"email\" i], input[id*=\"email\" i], input[aria-label*=\"email\" i], input[aria-label*=\"member\" i], input[name*=\"login\" i], input[id*=\"login\" i]",
     "password": "input[type=\"password\"]",
-    "submit": "button[type=\"submit\"], input[type=\"submit\"]",
+    "submit": "form:has(input[type=\"password\"]) button[type=\"submit\"], form:has(input[type=\"password\"]) input[type=\"submit\"] || button:has-text(\"Sign in\"), button:has-text(\"Log in\"), button:has-text(\"Sign on\"), button:has-text(\"Log on\") || button[type=\"submit\"], input[type=\"submit\"]",
     "signedIn": {
       "selector": "a[href*=\"logout\" i], a[href*=\"signout\" i], a[href*=\"sign-out\" i], button:has-text(\"Sign out\"), button:has-text(\"Log out\")"
     }
@@ -79,5 +79,5 @@
       }
     }
   ],
-  "notes": "Starter, not verified: the selectors are best guesses from the public site. Run `bash sync.sh test HH_HONORS`; if a value is missing, `bash sync.sh teach HH_HONORS`."
+  "notes": "Starter, not verified: the selectors are best guesses from the public site. Run `bash sync.sh test HH_HONORS`; if a value is missing, `bash sync.sh teach HH_HONORS`. Sign-in page checked on 2026-11-30 (no account): loads and its fields are found in your own browser; blocks headless browsers (HTTP 403)."
 }

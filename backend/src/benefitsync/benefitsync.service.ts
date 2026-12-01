@@ -140,6 +140,22 @@ export class BenefitSyncService {
     return l;
   }
 
+  /**
+   * Tells the service when each connected household last used PointWise (its newest sign-in or token refresh), so a
+   * dormant household's syncs slow down and an active one's do not. Only a date per remote member; nothing else.
+   */
+  async reportActivity(): Promise<number> {
+    if (!benefitSyncConfigured()) return 0;
+    const links = await this.prisma.benefitSyncLink.findMany({ where: { status: { not: 'REVOKED' } }, select: { userId: true, remoteMemberId: true }, distinct: ['remoteMemberId'] });
+    let sent = 0;
+    for (const l of links) {
+      const t = await this.prisma.refreshToken.findFirst({ where: { userId: l.userId }, orderBy: { createdAt: 'desc' }, select: { createdAt: true } });
+      if (!t) continue;
+      await this.client.activity(l.remoteMemberId, t.createdAt).then(() => sent++).catch((e) => this.log.warn(`activity for a member: ${(e as Error).message}`));
+    }
+    return sent;
+  }
+
   async syncNow(userId: string, id: string, override = false) {
     const r = await this.client.sync((await this.own(userId, id)).remoteLinkId, override);
     if ((r.status === 'OK' || r.status === 'PARTIAL') && r.changed !== undefined) await this.prisma.benefitSyncLink.update({ where: { id }, data: { lastCheckedAt: new Date(), ...(r.changed ? { lastResultAt: new Date() } : {}) } });

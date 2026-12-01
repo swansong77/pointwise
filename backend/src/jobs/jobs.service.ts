@@ -29,6 +29,8 @@ import { BriefingService } from "../copilot/briefing.service";
 import { MemberBriefingService } from "../member/member-briefing.service";
 import { CashbackService } from "../cashback/cashback.service";
 import { CashbackReadService } from "../cashback/cashback-read.service";
+import { LoyaltySyncService } from '../loyaltysync/loyaltysync.service';
+import { BenefitSyncService } from '../benefitsync/benefitsync.service';
 import { BoardService } from "../copilot/board.service";
 
 export const JOB_QUEUE = "pointwise-jobs";
@@ -61,6 +63,7 @@ export type JobName =
   | "update-rotating-categories"
   | "reminders-due"
   | "copilot-cleanup"
+  | "sync-member-activity"
   | "copilot-daily"
   | "copilot-weekly"
   | "copilot-monthly"
@@ -81,6 +84,7 @@ export const JOB_NAMES: JobName[] = [
   "copilot-monthly",
   "copilot-alerts",
   "copilot-cleanup",
+  "sync-member-activity",
   "reminders-due",
   "update-rotating-categories",
   "backup-nightly",
@@ -146,6 +150,8 @@ export class JobsService {
     @Optional() private readonly memberBriefings?: MemberBriefingService,
     @Optional() private readonly cashback?: CashbackService,
     @Optional() private readonly cashbackRead?: CashbackReadService,
+    @Optional() private readonly loyaltySync?: LoyaltySyncService,
+    @Optional() private readonly benefitSync?: BenefitSyncService,
   ) {}
 
   async run(
@@ -258,6 +264,9 @@ export class JobsService {
         break;
       case "copilot-cleanup":
         created = (await this.copilot?.purgeDisclosures(now)) ?? 0;
+        break;
+      case "sync-member-activity":
+        created = ((await this.loyaltySync?.reportActivity()) ?? 0) + ((await this.benefitSync?.reportActivity()) ?? 0);
         break;
       case "reminders-due":
         created = (await this.reminders?.dispatchDue(now)) ?? 0;

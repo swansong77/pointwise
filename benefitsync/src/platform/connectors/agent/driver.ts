@@ -10,6 +10,8 @@ export interface Page {
   html: string;
   /** the visible text (a real browser's innerText); drivers without one leave it out and the HTML is reduced to text */
   text?: string;
+  /** a real browser says whether a CAPTCHA is on screen; without it the HTML's CAPTCHA markup counts */
+  captcha?: boolean;
 }
 
 export interface StoredCookie {
@@ -115,7 +117,13 @@ const DETECTORS: Detector[] = [
   { signal: 'CAPTCHA', markup: /class="[^"]*\b(g-recaptcha|h-captcha|cf-turnstile|captcha-container)\b|data-captcha\b/i, phrase: /verify (that )?you('| a)re (a )?human/i },
   { signal: 'RESTRICTED', status: (s) => s === 423, phrase: /account (is |has been )?(temporarily )?(locked|restricted|suspended)/i },
   { signal: 'ACCESS_DENIED', status: (s) => s === 403, phrase: /access denied|request blocked|unusual activity/i },
-  { signal: 'MFA_REQUIRED', markup: /\bdata-mfa\b/i, phrase: /one-time (pass)?code|verification code|two-step verification|enter the code we sent/i },
+  // identity checks are worded many ways: "verify your identity" and "confirm it's you" (with a choice of where to send a
+  // code, as American Express asks) count as well as the code prompt itself
+  {
+    signal: 'MFA_REQUIRED',
+    markup: /\bdata-mfa\b/i,
+    phrase: /one-time (pass)?code|verification code|security code|two-step verification|two-factor|enter the code we sent|verify your identity|verify (that )?it('|’)?s (really )?you|confirm (that )?it('|’)?s (really )?you|we need to (verify|confirm) (it('|’)?s you|your identity)/i,
+  },
   { signal: 'UNAVAILABLE', status: (s) => s >= 500 },
 ];
 
@@ -124,7 +132,8 @@ export function detectSignal(p: Page): { signal: Signal; evidence: string } | nu
   let text: string | null = null;
   for (const d of DETECTORS) {
     if (d.status?.(p.status)) return { signal: d.signal, evidence: `HTTP ${p.status}` };
-    if (d.markup?.test(p.html)) return { signal: d.signal, evidence: 'the page shows the check' };
+    const markup = d.signal === 'CAPTCHA' && typeof p.captcha === 'boolean' ? p.captcha : !!d.markup?.test(p.html);
+    if (markup) return { signal: d.signal, evidence: 'the page shows the check' };
     if (d.phrase) {
       text ??= visibleText(p);
       const m = d.phrase.exec(text);
@@ -140,5 +149,5 @@ export function detectSignal(p: Page): { signal: Signal; evidence: string } | nu
  */
 export const DEFAULT_DETECTORS: Array<{ signal: Signal; test: (p: Page) => boolean }> = DETECTORS.map((d) => ({
   signal: d.signal,
-  test: (p: Page) => !!d.status?.(p.status) || !!d.markup?.test(p.html) || !!d.phrase?.test(visibleText(p)),
+  test: (p: Page) => detectSignal(p)?.signal === d.signal,
 }));

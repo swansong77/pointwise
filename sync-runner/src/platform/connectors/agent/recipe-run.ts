@@ -99,17 +99,19 @@ export async function ensureSignedIn(session: BrowserSession, recipe: Recipe, o:
     let ask = `Sign in to ${recipe.name} in this window. PointWise Sync continues by itself once you are in.`;
     if (o.credentials) {
       // the member asked for their sign-in to be filled in: the same form steps as headless, with the member there for
-      // any CAPTCHA or code (meet waits for them); a password the site does not accept is not tried again
-      if (await fillSignIn(session, recipe, o)) {
+      // any CAPTCHA or code (meet waits for them). If the page does not show them signed in, the window stays exactly
+      // where the site left it: that is often a step of its own ("confirm it's you", a choice of where to send a code),
+      // and opening another page would abandon it. The password is not typed again.
+      if (await fillSignIn(session, recipe, o, { stay: true })) {
         await o.onLogin?.(true);
         return 'LOGIN';
       }
-      await o.onLogin?.(false);
-      ask = `${recipe.name} did not accept the saved sign-in. Sign in yourself in this window (and update the saved password on the Connect page).`;
+      ask = `Finish signing in to ${recipe.name} in this window: it may want to confirm it is you. If it did not accept the saved password, sign in yourself (and update the password on the Connect page). PointWise Sync continues by itself once you are in.`;
+    } else {
+      // the member signs in themselves
+      snap = await session.snapshot();
+      if (!/login|sign/i.test(snap.url)) snap = await session.goto(recipe.login.url);
     }
-    // the member signs in themselves
-    snap = await session.snapshot();
-    if (!/login|sign/i.test(snap.url)) snap = await session.goto(recipe.login.url);
     const ok = await o.human.wait('SIGN_IN', ask, async () => {
       const s = await session.snapshot();
       return !pushBack(recipe, s) && (await isSignedIn(session, recipe, s));
@@ -128,16 +130,31 @@ export async function ensureSignedIn(session: BrowserSession, recipe: Recipe, o:
   return 'LOGIN';
 }
 
-/** Types the credential into the recipe's sign-in form and submits it once. True when the page then shows signed in. */
-async function fillSignIn(session: BrowserSession, recipe: Recipe, o: RecipeRunOptions): Promise<boolean> {
+/**
+ * A sign-in selector may list alternatives in order of preference, separated by "||" (the sign-in button inside the
+ * password's own form, else one labelled "Sign in", else any submit button): the first one with a visible match wins.
+ * A comma list inside one alternative is matched in page order, as CSS is.
+ */
+export async function pick(session: BrowserSession, selector: string): Promise<string> {
+  const parts = selector.split('||').map((x) => x.trim()).filter(Boolean);
+  for (const p of parts) if (await (session.visible ? session.visible(p) : session.exists(p))) return p;
+  return parts[parts.length - 1] ?? selector;
+}
+
+/**
+ * Types the credential into the recipe's sign-in form and submits it once. True when the page then shows signed in.
+ * Headless looks at the first page once more (some sites land elsewhere after signing in); with the member at the window
+ * (`stay`) the page is left as it is, so a verification step the site shows next is not abandoned.
+ */
+async function fillSignIn(session: BrowserSession, recipe: Recipe, o: RecipeRunOptions, opts: { stay?: boolean } = {}): Promise<boolean> {
   const c = o.credentials!;
   await meet(session, recipe, await session.goto(recipe.login.url), o, false);
-  await session.fill(recipe.login.username, c.username);
-  if (recipe.login.next) await meet(session, recipe, await session.click(recipe.login.next), o, false);
-  await session.fill(recipe.login.password, c.password);
-  let snap = await meet(session, recipe, await session.click(recipe.login.submit), o, true);
+  await session.fill(await pick(session, recipe.login.username), c.username);
+  if (recipe.login.next) await meet(session, recipe, await session.click(await pick(session, recipe.login.next)), o, false);
+  await session.fill(await pick(session, recipe.login.password), c.password);
+  let snap = await meet(session, recipe, await session.click(await pick(session, recipe.login.submit)), o, true);
   if (await isSignedIn(session, recipe, snap)) return true;
-  // some sites land elsewhere after sign-in: look at the first page once
+  if (opts.stay) return false;
   snap = await meet(session, recipe, await session.goto(recipe.pages[0].url), o, false);
   return isSignedIn(session, recipe, snap);
 }

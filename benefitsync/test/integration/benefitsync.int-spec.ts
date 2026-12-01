@@ -156,8 +156,10 @@ describe('BenefitSync service', () => {
 
   it('the household’s best card for a purchase, and what to do this week', async () => {
     const r = await http().post(`/v1/households/${household}/optimize`).set(auth(A.key)).send({ merchant: 'Uber', category: 'rideshare', amountCents: 2000 }).expect(200);
-    // Alex's ride credit has $10 left; Sam's Uber Cash is partly used and still needs enrolling
-    expect(r.body.best).toMatchObject({ memberName: 'Alex', benefit: { name: 'Ride credit', cents: 1000, needsEnrollment: false } });
+    // Alex's ride credit has $10 left; Sam's Uber Cash is partly used and still needs enrolling. In December Uber Cash is
+    // $35 instead of $15, so Sam's $20 left is the better use (this test used to fail every December 1)
+    if (new Date().getUTCMonth() === 11) expect(r.body.best).toMatchObject({ memberName: 'Sam', benefit: { name: 'Uber Cash', cents: 2000, needsEnrollment: true } });
+    else expect(r.body.best).toMatchObject({ memberName: 'Alex', benefit: { name: 'Ride credit', cents: 1000, needsEnrollment: false } });
     const samOpt = r.body.options.find((o: { memberName: string }) => o.memberName === 'Sam');
     expect(samOpt).toMatchObject({ benefit: { name: 'Uber Cash', needsEnrollment: true } });
     expect(samOpt.reason).toMatch(/^Use Sam's Amex Platinum ··1001: .*\(enroll first\)/);

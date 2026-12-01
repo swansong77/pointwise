@@ -60,6 +60,10 @@ describe('activity score', () => {
   it('inactive: no change for a year, no visits for 90 days, nothing coming up', () => {
     expect(isInactive({ now: NOW })).toBe(true);
     expect(isInactive({ now: NOW, lastBalanceChangeAt: days(-400), lastMemberActiveAt: days(-100) })).toBe(true);
+    // a connection that has never read anything is new, not dormant (its first run was being scheduled weeks away)
+    expect(isInactive({ now: NOW }, false)).toBe(false);
+    // a member the app reports as active recently is not dormant either
+    expect(isInactive({ now: NOW, lastMemberActiveAt: days(-2) })).toBe(false);
     expect(isInactive({ now: NOW, lastBalanceChangeAt: days(-100) })).toBe(false);
     expect(isInactive({ now: NOW, lastMemberActiveAt: days(-10) })).toBe(false);
     expect(isInactive({ now: NOW, nearestCertificateExpiry: days(20) })).toBe(false);

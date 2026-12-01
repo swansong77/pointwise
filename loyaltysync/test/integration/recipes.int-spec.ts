@@ -156,8 +156,10 @@ describe('recipes and the local runner', () => {
       if (!ap) await new Promise((r) => setTimeout(r, 100));
     }
     expect(ap).toBeDefined();
-    // the tenant heard about it at once, as a live request
-    const ev = await prisma.outboxEvent.findFirstOrThrow({ where: { type: 'ApprovalRequested', payload: { path: ['detail', 'approvalId'], equals: ap!.id } } });
+    // the tenant heard about it at once, as a live request (the event is written just after the approval: wait a moment)
+    const evWhere = { type: 'ApprovalRequested', payload: { path: ['detail', 'approvalId'], equals: ap!.id } };
+    for (let i = 0; i < 30 && !(await prisma.outboxEvent.count({ where: evWhere })); i++) await new Promise((r) => setTimeout(r, 100));
+    const ev = await prisma.outboxEvent.findFirstOrThrow({ where: evWhere });
     expect(ev.payload).toMatchObject({ detail: { live: true, kind: 'MFA', liveUntil: expect.any(String) } });
     await http().post(`/v1/approvals/${ap!.id}/code`).set(auth(key)).send({ code: 'x!' }).expect(400);
     await http().post(`/v1/approvals/${ap!.id}/code`).set(auth(key)).send({ code: '123456' }).expect(202);

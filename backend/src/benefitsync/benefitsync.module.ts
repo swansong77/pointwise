@@ -76,5 +76,5 @@ export class BenefitSyncController {
   }
 }
 
-@Module({ imports: [NotificationsModule, OfferAutomationCoreModule], controllers: [BenefitSyncController], providers: [BenefitSyncService, BenefitSyncClient] })
+@Module({ imports: [NotificationsModule, OfferAutomationCoreModule], controllers: [BenefitSyncController], providers: [BenefitSyncService, BenefitSyncClient], exports: [BenefitSyncService] })
 export class BenefitSyncModule {}

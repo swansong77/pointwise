@@ -2,7 +2,7 @@ import { RecipeConnector, RunnerBridge, RunnerResult, RunnerResultSchema } from 
 import { BrowserSession, ReadSpec, Snapshot } from '../../src/connectors/agent/browser';
 import { StoredCookie } from '../../src/connectors/agent/driver';
 import { parseDate, parseRecipe, parseValue, Recipe, RECIPE_SCHEMA, recordsFromPage, RecipePage } from '../../src/connectors/agent/recipe';
-import { addOffer, ensureSignedIn, HumanHelp, readPages } from '../../src/connectors/agent/recipe-run';
+import { addOffer, ensureSignedIn, HumanHelp, pick, readPages } from '../../src/connectors/agent/recipe-run';
 import { RawRecord, SyncSignalError } from '../../src/core/types';
 import { testContext } from '../support/context';
 
@@ -316,13 +316,15 @@ describe('running a recipe in the member\'s own browser (human help)', () => {
     expect(asked).toEqual(['MFA']);
   });
 
-  it('a saved password the site does not accept is not tried again: the member is asked to sign in', async () => {
+  it('when the filled-in sign-in does not end signed in, the window stays where the site left it and the member finishes', async () => {
     const site = new FakeSite();
     const messages: string[] = [];
     const logins: boolean[] = [];
+    let gotosAtWait: string[] = [];
     const human: HumanHelp = {
       async wait(reason, msg, done) {
         messages.push(`${reason}: ${msg}`);
+        gotosAtWait = [...site.gotos];
         site.signedIn = true;
         site.url = `${B}/account`;
         return done();
@@ -330,8 +332,10 @@ describe('running a recipe in the member\'s own browser (human help)', () => {
     };
     expect(await ensureSignedIn(site.session(), recipe(), { human, credentials: { username: 'me', password: 'wrong' }, now, onLogin: async (ok) => void logins.push(ok) })).toBe('LOGIN');
     expect(site.logins).toBe(1); // submitted once, never again
-    expect(messages).toEqual([expect.stringMatching(/^SIGN_IN: .+ did not accept the saved sign-in/)]);
-    expect(logins).toEqual([false, true]);
+    expect(messages).toEqual([expect.stringMatching(/^SIGN_IN: Finish signing in to .+ it may want to confirm it is you/)]);
+    // nothing was opened after the submit: a verification step the site shows next would have been abandoned
+    expect(gotosAtWait[gotosAtWait.length - 1]).toMatch(/\/login/);
+    expect(logins).toEqual([true]);
   });
 });
 
@@ -493,5 +497,20 @@ describe('SyncResult, its snapshot hash, and queue priorities', () => {
     expect(PRIORITY.RESUME).toBe(1);
     expect(PRIORITY.HINT).toBeLessThan(PRIORITY.SCHEDULED);
     expect(PRIORITY.SCHEDULED).toBe(10);
+  });
+});
+
+describe('sign-in selectors with fallbacks', () => {
+  const page = (present: string[]) => ({ visible: async (sel: string) => present.includes(sel), exists: async () => false }) as unknown as Parameters<typeof pick>[0];
+  it('takes the first alternative with a visible match, in the order written', async () => {
+    const sel = 'form:has(input[type="password"]) button[type="submit"] || button:has-text("Sign in") || button[type="submit"]';
+    // TopCashback: the site search is the first submit button on the page; the form's own button wins
+    expect(await pick(page(['form:has(input[type="password"]) button[type="submit"]', 'button[type="submit"]']), sel)).toBe('form:has(input[type="password"]) button[type="submit"]');
+    // Bank of America, Wells Fargo, Citi: the sign-in button is not a submit button
+    expect(await pick(page(['button:has-text("Sign in")', 'button[type="submit"]']), sel)).toBe('button:has-text("Sign in")');
+    // nothing visible: the last alternative, so the error names a real selector
+    expect(await pick(page([]), sel)).toBe('button[type="submit"]');
+    // a plain selector is used as written
+    expect(await pick(page(['#user']), '#user')).toBe('#user');
   });
 });
