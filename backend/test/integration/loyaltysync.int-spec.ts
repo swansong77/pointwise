@@ -225,6 +225,10 @@ describe('LoyaltySync integration', () => {
     await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(other.token)).expect(404);
     expect((await api(app).get(`${V}/integrations/loyaltysync/links/${id}`).set(bearer(token)).expect(200)).body.status).toBe('ACTIVE');
     expect((await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(token)).expect(200)).body.decision).toMatch(/minimum/);
+    // "sync anyway": the member's override goes to LoyaltySync, which still governs it; anything but true is refused here
+    await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(token)).send({ override: true }).expect(200);
+    expect(calls.filter((c) => c.url === '/v1/links/rl-1/sync').map((c) => c.body)).toEqual([null, { override: true }]);
+    await api(app).post(`${V}/integrations/loyaltysync/links/${id}/sync`).set(bearer(token)).send({ override: 'yes' }).expect(400);
     await api(app).delete(`${V}/integrations/loyaltysync/links/${id}`).set(bearer(token)).expect(200);
     expect(await prisma.loyaltySyncLink.count({ where: { userId } })).toBe(0);
     expect(calls.some((c) => c.method === 'DELETE' && c.url === '/v1/links/rl-1')).toBe(true);

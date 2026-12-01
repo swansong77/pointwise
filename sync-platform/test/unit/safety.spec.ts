@@ -264,6 +264,17 @@ describe('SyncGovernor.decide', () => {
     expect(decide(g({ trigger: 'MANUAL', tier: 'API', lastSyncAt: hours(-2) })).action).toBe('RUN');
     expect(decide(g({ trigger: 'HINT', lastSyncAt: null })).action).toBe('RUN');
   });
+  it('a member may override the minimum gap, down to 15 minutes; every other limit still holds', () => {
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2) })).action).toBe('RUN');
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: new Date(NOW.getTime() - 20 * 60_000) })).action).toBe('RUN');
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: new Date(NOW.getTime() - 5 * 60_000) })).reason).toMatch(/minimum 15 min, even when you override/);
+    // a site that pushed back, an open approval, the daily caps and high-risk-manual-only are not overridden
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), backoffUntil: hours(3) })).reason).toMatch(/backing off/);
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), openApproval: true })).reason).toMatch(/approval/);
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, syncs: 2 } })).action).toBe('SKIP');
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), day: { ...zero, loginFailures: 2 } }))).toMatchObject({ action: 'SKIP', threshold: 'PAUSE' });
+    expect(decide(g({ trigger: 'OVERRIDE', lastSyncAt: hours(-2), auth: { hasSession: false, hasRefreshToken: false, loginAuthorized: true }, day: { ...zero, logins: 1 } })).action).toBe('APPROVAL');
+  });
   it('applies the thresholds', () => {
     expect(decide(g({ day: { ...zero, loginFailures: 2 } }))).toMatchObject({ action: 'SKIP', threshold: 'PAUSE' });
     expect(decide(g({ day: { ...zero, syncs: 2 } }))).toMatchObject({ action: 'SKIP', threshold: undefined });

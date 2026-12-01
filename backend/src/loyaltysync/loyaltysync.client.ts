@@ -57,8 +57,9 @@ export class LoyaltySyncClient {
   link(id: string) {
     return this.call<LsLinkView>('GET', `/v1/links/${id}`);
   }
-  sync(id: string) {
-    return this.call<{ status: string; decision: string; changed?: boolean }>('POST', `/v1/links/${id}/sync`);
+  /** override: the member confirmed a sync before the minimum gap */
+  sync(id: string, override = false) {
+    return this.call<{ status: string; decision: string; changed?: boolean }>('POST', `/v1/links/${id}/sync`, override ? { override: true } : undefined);
   }
   /** the member's code for a live MFA wait, passed straight through */
   submitCode(approvalId: string, code: string) {

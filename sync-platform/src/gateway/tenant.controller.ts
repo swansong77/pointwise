@@ -142,13 +142,19 @@ export class TenantController {
     return { ...this.linkView(l), runs };
   }
 
-  /** A sync the member asked for. Still governed: it may be refused, and says why. */
+  /**
+   * A sync the member asked for. Still governed: it may be refused, and says why. `override: true` is the member
+   * confirming a sync before the minimum gap (see OVERRIDE_MIN_GAP_MINUTES); every other limit still applies.
+   */
   @Post('links/:id/sync')
   @Scopes('sync:run')
   @HttpCode(200)
-  async syncNow(@R() req: Req, @Param('id') id: string) {
-    await this.link(tenantOf(req), id);
-    return this.sync.runOrQueue(id, 'MANUAL');
+  async syncNow(@R() req: Req, @Param('id') id: string, @Body() body: unknown) {
+    const tenantId = tenantOf(req);
+    const l = await this.link(tenantId, id);
+    const override = parse(z.object({ override: z.boolean().optional() }).default({}), body ?? {}).override === true;
+    if (override) await this.audit.log({ tenantId, actor: 'member', action: 'APPROVAL', provider: l.provider, linkId: id, outcome: 'GAP_OVERRIDE' });
+    return this.sync.runOrQueue(id, override ? 'OVERRIDE' : 'MANUAL');
   }
 
   /** Turns automatic sync back on after it was disabled or paused (the member has fixed the cause). */

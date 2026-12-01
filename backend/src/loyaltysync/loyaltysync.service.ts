@@ -112,9 +112,9 @@ export class LoyaltySyncService {
     return remote;
   }
 
-  async syncNow(userId: string, id: string) {
+  async syncNow(userId: string, id: string, override = false) {
     const l = await this.own(userId, id);
-    const r = await this.client.sync(l.remoteLinkId);
+    const r = await this.client.sync(l.remoteLinkId, override);
     // a clean run says whether anything changed; "checked, no changes" is worth showing too
     if ((r.status === 'OK' || r.status === 'PARTIAL') && r.changed !== undefined) await this.prisma.loyaltySyncLink.update({ where: { id }, data: { lastCheckedAt: new Date(), ...(r.changed ? { lastResultAt: new Date() } : {}) } });
     return r;

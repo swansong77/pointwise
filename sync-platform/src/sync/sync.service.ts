@@ -80,8 +80,17 @@ export class SyncService {
   async runOrQueue(linkId: string, trigger: Trigger, opts: { mfaCode?: string | null } = {}): Promise<Omit<RunReport, 'status'> & { status: RunReport['status'] | 'QUEUED' }> {
     const queued = (decision: string) => ({ linkId, status: 'QUEUED' as const, decision, signal: null, observations: 0, changes: 0, rejected: 0 });
     if (await this.isLocal(linkId)) {
-      this.run(linkId, trigger, opts).catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`));
-      return queued('reading in your own browser through PointWise Sync');
+      // the run waits for the member's runner, so it is not awaited; but the governor decides first, and a refusal (the
+      // minimum gap, a back-off) must come back as such, not as "started" with nothing happening on the member's computer
+      const since = new Date();
+      let report: RunReport | null = null;
+      const p = this.run(linkId, trigger, opts).then((r) => (report = r));
+      p.catch((e) => this.log.warn(`link ${linkId}: ${(e as Error).message}`));
+      for (let i = 0; i < 40 && !report; i++) {
+        if (await this.prisma.runnerJob.count({ where: { linkId, createdAt: { gte: since } } })) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return report ?? queued('reading in your own browser through PointWise Sync');
     }
     const link = await this.prisma.providerLink.findUnique({ where: { id: linkId }, select: { tier: true } });
     // a browser run may wait for the member's verification code: answer within foregroundWaitMs, carry on regardless
@@ -252,7 +261,7 @@ export class SyncService {
       engine,
       // only when a person started the run: nobody is there to type a code into a 3 a.m. scheduled run
       askCode:
-        tier === 'AGENT' && !local && (trigger === 'MANUAL' || trigger === 'RESUME')
+        tier === 'AGENT' && !local && (trigger === 'MANUAL' || trigger === 'OVERRIDE' || trigger === 'RESUME')
           ? async (prompt) => {
               liveAsked = true;
               await this.counters.bumpHealth(link.provider, link.tier, now, 'mfas');

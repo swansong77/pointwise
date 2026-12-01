@@ -1,13 +1,18 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
 import { ApiExcludeEndpoint, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle, Throttle } from '@nestjs/throttler';
-import { IsIn, IsInt, IsOptional, IsPositive, IsString, IsUUID, Length, Matches, Max } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsPositive, IsString, IsUUID, Length, Matches, Max } from 'class-validator';
 import type { Request } from 'express';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { NotificationsModule } from '../notifications/notifications.service';
 import { OfferAutomationCoreModule } from '../offer-automation/offer-automation.module';
 import { BenefitSyncClient } from './benefitsync.client';
 import { BenefitSyncService } from './benefitsync.service';
+
+/** override: the member confirms a sync before the service's minimum gap (its other limits still apply) */
+class SyncNowDto {
+  @IsOptional() @IsBoolean() override?: boolean;
+}
 
 class CodeDto {
   @IsString() @Matches(/^[A-Za-z0-9 ]{4,14}$/) code!: string;
@@ -43,8 +48,8 @@ export class BenefitSyncController {
   @Post('optimize') @HttpCode(200) optimize(@CurrentUser() u: AuthUser, @Body() dto: OptimizeDto) {
     return this.svc.optimize(u.sub, dto);
   }
-  @Post('links/:id/sync') @HttpCode(200) sync(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.syncNow(u.sub, id);
+  @Post('links/:id/sync') @HttpCode(200) sync(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SyncNowDto) {
+    return this.svc.syncNow(u.sub, id, dto?.override === true);
   }
   @Post('links/:id/resume') @HttpCode(200) resume(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.svc.resume(u.sub, id);

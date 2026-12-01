@@ -75,6 +75,17 @@ describe('LoyaltySync panel', () => {
     expect(rows[2].querySelector('button')).toHaveTextContent('Resume');
     fireEvent.click(rows[0].querySelector('button')!);
     expect(await screen.findByTestId('loyaltysync-sync-result')).toHaveTextContent('Not now: last sync 0.5 h ago (minimum 12 h).');
+    // the member may override the gap, after confirming; declining sends nothing
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('confirm', confirm);
+    fireEvent.click(screen.getByRole('button', { name: 'Sync anyway' }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/flags or locks the account/));
+    expect(calls.filter((c) => c.url.endsWith('/sync'))).toHaveLength(1);
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Sync anyway' }));
+    await waitFor(() => expect(calls.filter((c) => c.url.endsWith('/sync'))).toHaveLength(2));
+    expect(calls.filter((c) => c.url.endsWith('/sync'))[1]).toMatchObject({ method: 'POST', url: expect.stringMatching(/\/links\/l1\/sync$/), body: { override: true } });
+    expect(calls.filter((c) => c.url.endsWith('/sync'))[0].body).toBeUndefined();
   });
 
   it('connects an account through LoyaltySync’s own page; a mailbox needs no account', async () => {

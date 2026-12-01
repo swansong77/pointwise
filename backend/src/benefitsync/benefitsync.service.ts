@@ -140,8 +140,8 @@ export class BenefitSyncService {
     return l;
   }
 
-  async syncNow(userId: string, id: string) {
-    const r = await this.client.sync((await this.own(userId, id)).remoteLinkId);
+  async syncNow(userId: string, id: string, override = false) {
+    const r = await this.client.sync((await this.own(userId, id)).remoteLinkId, override);
     if ((r.status === 'OK' || r.status === 'PARTIAL') && r.changed !== undefined) await this.prisma.benefitSyncLink.update({ where: { id }, data: { lastCheckedAt: new Date(), ...(r.changed ? { lastResultAt: new Date() } : {}) } });
     return r;
   }

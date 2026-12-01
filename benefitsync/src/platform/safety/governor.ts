@@ -11,7 +11,8 @@ import { AuthStep, chooseAuth } from './session';
 import { Caps, Counters, DEMOTE_DAYS, evaluate } from './thresholds';
 import { nextWindow, Rng } from './dispatch';
 
-export type Trigger = 'SCHEDULED' | 'HINT' | 'MANUAL' | 'RESUME';
+/** OVERRIDE: a manual sync the member confirmed despite the minimum gap (see OVERRIDE_MIN_GAP_MINUTES) */
+export type Trigger = 'SCHEDULED' | 'HINT' | 'MANUAL' | 'RESUME' | 'OVERRIDE';
 export type LinkStatus = 'PENDING_CONSENT' | 'ACTIVE' | 'NEEDS_ATTENTION' | 'PAUSED' | 'DISABLED' | 'REVOKED';
 
 export interface GovernorInput {
@@ -39,6 +40,12 @@ export type Decision =
 
 /** The shortest gap a targeted (hint) or manual refresh may have after the last sync. */
 export const MIN_GAP_HOURS: Record<Tier, number> = { API: 1, EMAIL: 1, AGENT: 12 };
+/**
+ * A member may sync again before MIN_GAP_HOURS by confirming it (trigger OVERRIDE). Only the gap is lifted, down to this
+ * floor (a double click never signs in twice); a back-off after the site pushed back, the sign-in caps, an open approval
+ * and "high-risk: manual only" all still apply.
+ */
+export const OVERRIDE_MIN_GAP_MINUTES = 15;
 
 export function decide(i: GovernorInput): Decision {
   if (i.status === 'REVOKED' || i.status === 'DISABLED') return { action: 'SKIP', reason: `link ${i.status.toLowerCase()}` };
@@ -50,7 +57,9 @@ export function decide(i: GovernorInput): Decision {
   if (i.risk === 'HIGH' && (i.trigger === 'SCHEDULED' || i.trigger === 'HINT')) return { action: 'SKIP', reason: 'high-risk provider: manual sync only' };
   if (i.trigger !== 'SCHEDULED' && i.lastSyncAt) {
     const gapH = (i.now.getTime() - i.lastSyncAt.getTime()) / 3_600_000;
-    if (gapH < MIN_GAP_HOURS[i.tier]) return { action: 'SKIP', reason: `last sync ${gapH.toFixed(1)} h ago (minimum ${MIN_GAP_HOURS[i.tier]} h)` };
+    if (i.trigger === 'OVERRIDE') {
+      if (gapH * 60 < OVERRIDE_MIN_GAP_MINUTES) return { action: 'SKIP', reason: `last sync ${Math.round(gapH * 60)} min ago (minimum ${OVERRIDE_MIN_GAP_MINUTES} min, even when you override)` };
+    } else if (gapH < MIN_GAP_HOURS[i.tier]) return { action: 'SKIP', reason: `last sync ${gapH.toFixed(1)} h ago (minimum ${MIN_GAP_HOURS[i.tier]} h)` };
   }
   const t = evaluate(i.day, i.week, i.caps);
   if (t.action === 'PAUSE' || t.action === 'SKIP') return { action: 'SKIP', reason: t.reason!, threshold: t.action === 'PAUSE' ? 'PAUSE' : undefined };

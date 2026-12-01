@@ -102,7 +102,11 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
     // the member the connection is for; LoyaltySync also updates one of their accounts (an empty choice: made for them)
     return { path: `${base}/links`, method: 'POST', body: { provider, tier, profileId: memberId || undefined, ...(spec.needsAccount && tier !== 'EMAIL' && form.accountId ? { loyaltyAccountId: form.accountId } : {}) } };
   }, KEY);
-  const sync = useApiMutation<string, { status: string; decision: string; changed?: boolean }>((id) => ({ path: `${base}/links/${id}/sync`, method: 'POST' }), KEY);
+  // override: the member confirmed a sync before the service's minimum gap (its other limits still apply)
+  const sync = useApiMutation<{ id: string; override?: boolean }, { status: string; decision: string; changed?: boolean }>(
+    ({ id, override }) => ({ path: `${base}/links/${id}/sync`, method: 'POST', ...(override ? { body: { override: true } } : {}) }),
+    KEY,
+  );
   const resume = useApiMutation<string>((id) => ({ path: `${base}/links/${id}/resume`, method: 'POST' }), KEY);
   const remove = useApiMutation<string>((id) => ({ path: `${base}/links/${id}`, method: 'DELETE' }), KEY);
   const cards = useApiMutation<void, { pushed: number }>(() => ({ path: `${base}/cards/sync`, method: 'POST' }), KEY);
@@ -169,7 +173,7 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                         Resume
                       </Button>
                     ) : (
-                      <Button variant="secondary" onClick={() => sync.mutate(l.id)} disabled={l.status !== 'ACTIVE'}>
+                      <Button variant="secondary" onClick={() => sync.mutate({ id: l.id })} disabled={l.status !== 'ACTIVE'}>
                         Sync now
                       </Button>
                     )}
@@ -193,6 +197,21 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
                   ? 'Started in PointWise Sync on your computer. If its window asks, sign in there; the balance updates when it finishes.'
                   : 'Still running. If the program sends you a verification code, enter it above when PointWise asks.'
                 : `Not now: ${sync.data.decision}.`}
+            {sync.data.status === 'SKIPPED' && /\(minimum \d+ h\)/.test(sync.data.decision) && sync.variables && !sync.variables.override ? (
+              <span className="mt-2 block">
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    const ok = window.confirm(
+                      `Sync now anyway?\n\nThe ${spec.name} waits between syncs you start so the program sees ordinary use. Syncing more often makes it likelier that the program flags or locks the account. A block from the site, the daily limits and any verification code still apply.`,
+                    );
+                    if (ok && sync.variables) sync.mutate({ id: sync.variables.id, override: true });
+                  }}
+                >
+                  Sync anyway
+                </Button>
+              </span>
+            ) : null}
           </p>
         ) : null}
         <ErrorText error={sync.error ?? resume.error ?? remove.error} />
