@@ -6,23 +6,25 @@ Start with **[final-report/final-report.md](final-report/final-report.md)**. Pro
 
 ```
 project-analysis/
-├── docs/            Phase docs 1–25 (analysis, PRD, specs, reviews, validation)
-├── diagrams/        30 Mermaid sources extracted from docs
-├── api/             openapi.json (PointWise) · cardpointers-observed.openapi.json (reverse-engineered)
-├── database/        schema.prisma (canonical)
-├── backend/         NestJS API + worker (Prisma, BullMQ) — Dockerfile, tests
-├── frontend/        Next.js 15 app (NextAuth, TanStack Query, Tailwind) — Dockerfile, tests
-├── tests/           test-cases/ catalog (134 cases, CSV) + generator
-├── playwright/      E2E suite (+ axe accessibility) — Dockerfile
-├── cypress/         E2E suite — Dockerfile
+├── start.sh         the whole development stack in Docker, in one command
+├── sync.sh          PointWise Sync: real loyalty and card status updates through your own browser
+├── Makefile         every developer command (make help)
+├── scripts/         setup.sh (apps on your machine), doctor.sh (health check), send-test-alert.sh
+├── backend/         NestJS API + worker, scheduler, notifications (Prisma, BullMQ); prisma/schema.prisma is the canonical schema
+├── frontend/        Next.js 15 app (NextAuth, TanStack Query, Tailwind)
 ├── loyaltysync/     LoyaltySync: separate loyalty sync service (on by default)
 ├── benefitsync/     BenefitSync: separate card benefit and offer sync service (on by default)
-├── sync-platform/   shared code of the sync services (vault, safety rules, connectors, recipes, events, tenancy)
-├── sync-runner/     PointWise Sync: runs recipes in your own browser on your Mac (bash sync.sh)
-├── docker/          postgres init, pgAdmin servers
-├── screenshots/     written by Playwright runs
-├── raw/             reverse-engineering evidence (strings, symbols, models)
-└── final-report/
+├── sync-platform/   shared code of the sync services (vault, safety rules, connectors, recipes); copied into them by npm run sync:all
+├── sync-runner/     PointWise Sync: runs recipes in your own browser on your Mac
+├── extension/       browser extension: loyalty capture · extension-offers/: assisted offer activation
+├── deploy/          production: install, deploy, backup, restore, migrate to another server
+├── docker/          postgres init, pgAdmin servers, validation and transfer helpers
+├── playwright/      E2E suite (+ axe accessibility) · cypress/: E2E suite
+├── database/        schema.prisma (a reference copy of backend/prisma/schema.prisma: npm run prisma:sync)
+├── docs/            guides, specs, reviews · api/: OpenAPI · diagrams/: Mermaid sources
+├── tests/           test-cases/ catalog (CSV) + generator
+├── raw/, final-report/   reverse-engineering evidence and the analysis report
+└── screenshots/     written by Playwright runs
 ```
 
 ## Step-by-step guides
@@ -60,17 +62,36 @@ docker compose --profile e2e run --rm e2e
 docker compose --profile cypress run --rm cypress
 ```
 
-## Local development (without Docker for the apps)
+Or with make: `make up` · `make status` · `make down` · `make test-docker` · `make test-e2e` (`make help` lists them all).
+
+## Developer quickstart
+
+**You need:** Docker Desktop (or Docker Engine) with Compose v2, Git, and for working on the code Node.js 22 (`.nvmrc`; `nvm use`). About 6 GB of disk.
 
 ```bash
-docker compose up -d postgres redis mailhog
-cd backend && cp .env.example .env && npm ci && npx prisma migrate deploy && npm run build && npm run seed && npm run start:dev
-cd frontend && cp .env.example .env.local && npm ci && npm run dev
+git clone <repository address> pointwise && cd pointwise
 ```
 
-Both `.env.example` files set `TZ=America/New_York`; change it to your own zone.
+| | Path A: everything in Docker | Path B: apps on your machine, with hot reload |
+|---|---|---|
+| Set up | `make up` (= `bash start.sh`) | `make setup` (= `bash scripts/setup.sh`) |
+| Run | already running | `make dev-api` and `make dev-web`, in two terminals |
+| Good for | trying it, end-to-end tests, the sync services | changing the API or the web app |
 
-Tests: `backend: npm run test:cov` · `backend: DATABASE_URL=…/pointwise_test npm run test:integration` · `frontend: npm run test:cov`.
+`make setup` checks your tools and writes `.env`, `backend/.env` and `frontend/.env.local` with matching secrets (it never overwrites them). It installs every package and Playwright's Chromium, and starts Postgres, Redis and MailHog. Then it migrates and seeds the database. It is safe to run again.
+
+**Check it:** `make doctor` checks tools, settings, packages, the database, Redis, ports, the browser and the running apps. Then open http://localhost:3000 and sign in as `demo@pointwise.local` / `Demo12345!`.
+
+| Everyday commands | |
+|---|---|
+| `make test` · `make test-integration` · `make test-e2e` | unit tests in every package · with Postgres · Playwright against the Docker stack |
+| `make lint` (= `make typecheck` + `make sync-check`) | `tsc --noEmit` in every package, and the sync-platform copy check |
+| `make check` | what a pull request should pass: lint and unit tests |
+| `make db-migrate` · `make db-seed` · `make db-reset YES=1` | the API's database (Path B) |
+| `make send-test-alert` | a made-up card alert e-mail to the local webhook (alert-email capture) |
+| `make help` | everything else |
+
+Settings: [docs/environment-variables.md](docs/environment-variables.md) lists every variable with its default and purpose. More in [Guide 1](docs/guides/01-local-development.md).
 
 ## Notes
 
