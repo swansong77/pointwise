@@ -9,7 +9,8 @@ TSC_PACKAGES  := backend frontend sync-platform loyaltysync benefitsync
 
 .PHONY: help setup doctor up up-fast status down reset infra dev-api dev-web dev-worker dev-scheduler dev-notification \
         build test test-cov test-integration test-runner test-docker test-e2e test-cypress lint typecheck check \
-        db-migrate db-seed db-reset db-studio sync-copy sync-check send-test-alert logs
+        db-migrate db-seed db-reset db-studio sync-copy sync-check send-test-alert logs \
+        test-deploy server-prep promote
 
 help: ## list the commands
 	@awk 'BEGIN{FS=":.*## "} /^[a-z][a-z0-9-]*:.*## /{printf "  \033[36mmake %-18s\033[0m %s\n", $$1, $$2} /^## /{printf "\n\033[1m%s\033[0m\n", substr($$0,4)}' $(MAKEFILE_LIST)
@@ -75,6 +76,8 @@ test-e2e: ## Playwright end-to-end tests against the running Docker stack
 	docker compose --profile e2e run --rm e2e
 test-cypress: ## Cypress end-to-end tests against the running Docker stack
 	docker compose --profile cypress run --rm cypress
+test-deploy: ## the deploy scripts' tests (throwaway settings, fake Tailscale and SSH; needs Docker)
+	@set -e; for t in deploy/tests/test-*.sh; do echo "== $$t"; bash $$t; done
 check: lint test ## everything a pull request should pass without Docker: type check, copy check, unit tests
 
 ## Database (the API's; Path B)
@@ -98,3 +101,11 @@ sync-check: ## check the copies are current
 	cd sync-platform && npm run -s check:all
 send-test-alert: ## send a made-up card alert e-mail to the local API (docs/auto-capture.md)
 	bash scripts/send-test-alert.sh
+
+## Production server (docs/DEPLOYMENT_HYBRID.md)
+server-prep: ## audit the server, then with ARGS=--apply back up + remove test leftovers and prepare it (make server-prep TO=you@192.168.1.20)
+	@[ -n "$(TO)" ] || { echo "Say which server: make server-prep TO=you@192.168.1.20 [ARGS=--apply]"; exit 1; }
+	bash scripts/server-clean-and-prep.sh --to $(TO) $(ARGS)
+promote: ## ship merged code (origin/main) to the server: checks, backup, build, health checks, rollback (make promote TO=you@192.168.1.20)
+	@[ -n "$(TO)" ] || { echo "Say which server: make promote TO=you@192.168.1.20 [ARGS=--yes]"; exit 1; }
+	bash scripts/promote-to-prod.sh --to $(TO) $(ARGS)

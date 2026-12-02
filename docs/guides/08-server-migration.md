@@ -67,6 +67,7 @@ These are the same choices as in Guide 2:
 | `--domain pointwise.example.com` | `https://pointwise.example.com` with a free certificate | the server is on the internet and the name points at it |
 | `--private-address http://192.168.1.20` | plain HTTP on your network | a home server reached only from your own network or VPN |
 | `--tailscale` | private HTTPS at the machine's tailnet name | phones and laptops on your tailnet ([Guide 7](07-phone-app.md)) |
+| `--hybrid` | the same private HTTPS name on your home network **and** through Tailscale | a home server used both at home and away; prepare it first with `scripts/server-clean-and-prep.sh` ([hybrid runbook](../DEPLOYMENT_HYBRID.md)) |
 
 The time zone is taken from the current PointWise. Use `--timezone Europe/Berlin` to set another one.
 
@@ -134,7 +135,13 @@ Put it in a password manager or on an encrypted drive. Then set up updates and o
 
 ### 7. Keep the new server up to date
 
-The folder on the server is a copy of the code, not a git checkout. To let Guide 3's `deploy.sh` update it, turn it into a checkout once. Your `.env` and `backups/` are not tracked by git, so they are kept:
+The folder on the server is a copy of the code, not a git checkout. The simplest way to update it is from this machine, after a change is merged:
+
+```bash
+bash scripts/promote-to-prod.sh --to you@server --dir /opt/pointwise     # checks here, then the server's deploy.sh
+```
+
+It needs the folder to be marked as production once (`bash scripts/server-clean-and-prep.sh --to you@server --apply`; the [hybrid runbook](../DEPLOYMENT_HYBRID.md) has the details). If you would rather have the server update itself (Guide 3's timer), turn the folder into a checkout once instead. Your `.env` and `backups/` are not tracked by git, so they are kept:
 
 ```bash
 cd /opt/pointwise

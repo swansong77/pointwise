@@ -11,7 +11,8 @@
 #   --to USER@HOST          the new server (key-based SSH; nothing asks for a password)
 #   --dir DIR               where PointWise goes there (default /opt/pointwise)
 #   --ssh-opts "..."        extra ssh/scp options, e.g. "-i ~/.ssh/id_ed25519 -p 2222"
-#   --domain HOST | --private-address URL | --tailscale     how the new server is reached (as for deploy/install.sh)
+#   --domain HOST | --private-address URL | --tailscale | --hybrid     how the new server is reached (as for deploy/install.sh;
+#                           --hybrid: one https name on its home network and through Tailscale, docs/DEPLOYMENT_HYBRID.md)
 #   --timezone ZONE         the new server's time zone (default: this machine's PointWise setting)
 #   --keep-secrets          reuse this machine's sign-in and service keys, so members stay signed in. Refused when they are
 #                           development defaults; by default the new server gets fresh ones and everyone signs in again once
@@ -48,6 +49,7 @@ while [ $# -gt 0 ]; do
       case "$v" in *[\ \'\"\;\&\|\$\`\\]*) die "$1 must not contain spaces, quotes or shell characters." ;; esac
       ACCESS="$1 '$v'"; ACCESS_DESC="${1#--} $v"; shift 2 ;;
     --tailscale) ACCESS="--tailscale"; ACCESS_DESC="Tailscale"; shift ;;
+    --hybrid) ACCESS="--hybrid"; ACCESS_DESC="hybrid: home network + Tailscale"; shift ;;
     --timezone) TZ_OPT="${2:?--timezone needs a value}"; shift 2 ;;
     --keep-secrets) KEEP_SECRETS=1; shift ;;
     --keep-local-running) KEEP_LOCAL=1; shift ;;
@@ -55,7 +57,7 @@ while [ $# -gt 0 ]; do
     --worktree) WORKTREE=1; shift ;;
     --check|--dry-run) CHECK=1; shift ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
     *) die "Unknown option: $1 (try --help)" ;;
   esac
 done
@@ -77,10 +79,13 @@ SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 ${SSH_O
 # shellcheck disable=SC2206
 SCP=(scp -q -o BatchMode=yes -o ConnectTimeout=15 ${SSH_OPTS})
 
+# what every command on the server starts with: Docker Desktop's and Homebrew's tools, which an SSH command on macOS does not
+# have on its PATH
+RPATH='export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH";'
 # runs a command in the PointWise folder on the server; stdin is passed through
 rrun() {
   if [ -n "$LOCAL_DIR" ]; then (cd "$LOCAL_DIR" && COMPOSE_PROJECT_NAME="$TARGET_PROJECT" bash -c "$1")
-  else "${SSH[@]}" "$HOST" "cd '$DIR' && $1"; fi
+  else "${SSH[@]}" "$HOST" "$RPATH cd '$DIR' && $1"; fi
 }
 # copies a local file to a path in the server's PointWise folder
 rput() {
@@ -140,7 +145,7 @@ if [ -n "$LOCAL_DIR" ]; then
   REMOTE_DOCKER="$(docker compose version --short 2>/dev/null || true)"
 else
   "${SSH[@]}" "$HOST" true 2>/dev/null || die "Cannot reach $HOST with an SSH key. Check: ssh $SSH_OPTS $HOST  (password sign-in is not used)."
-  REMOTE_DOCKER="$("${SSH[@]}" "$HOST" "docker info >/dev/null 2>&1 && docker compose version --short 2>/dev/null" || true)"
+  REMOTE_DOCKER="$("${SSH[@]}" "$HOST" "$RPATH docker info >/dev/null 2>&1 && docker compose version --short 2>/dev/null" || true)"
 fi
 [ -n "$REMOTE_DOCKER" ] || die "Docker with Compose v2 is not usable by this user on the server. Install it (curl -fsSL https://get.docker.com | sudo sh), then: sudo usermod -aG docker \$USER, and sign in again."
 if [ -z "$LOCAL_DIR" ]; then
@@ -168,13 +173,13 @@ else
 fi
 
 # the address the server will have
-[ -n "$ACCESS" ] || [ "$STATE" != "state=empty" ] || die "Say how the server is reached: --domain pointwise.example.com, --private-address http://192.168.1.20, or --tailscale"
+[ -n "$ACCESS" ] || [ "$STATE" != "state=empty" ] || die "Say how the server is reached: --domain pointwise.example.com, --private-address http://192.168.1.20, --tailscale or --hybrid"
 TZ_NEW="${TZ_OPT:-$(src_val TZ)}"; TZ_NEW="${TZ_NEW:-$PW_DEFAULT_TZ}"
 
 # settings carried over: what the production stack reads and this machine's .env sets, less what belongs to the new server or
 # is generated there fresh
 FRESH="POSTGRES_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET INTERNAL_API_SECRET NEXTAUTH_SECRET TOKEN_ENC_KEY BACKUP_PASSPHRASE LS_MASTER_KEY BS_MASTER_KEY LS_ADMIN_KEY BS_ADMIN_KEY LOYALTYSYNC_API_KEY LOYALTYSYNC_WEBHOOK_SECRET BENEFITSYNC_API_KEY BENEFITSYNC_WEBHOOK_SECRET"
-SERVER_ONLY="PW_PUBLIC_URL PW_SITE_ADDRESS PW_HTTP_PORT PW_HTTPS_PORT PW_BIND_PREFIX PW_CADDYFILE PW_TAILSCALE_HOST PW_BACKEND_IMAGE PW_FRONTEND_IMAGE PW_LOYALTYSYNC_IMAGE PW_BENEFITSYNC_IMAGE VAPID_SUBJECT WEBAUTHN_ORIGINS WEBAUTHN_RP_ID LOYALTYSYNC_URL BENEFITSYNC_URL TZ AI_ENABLE_MOCK"
+SERVER_ONLY="PW_CERT_DIR PW_PUBLIC_URL PW_SITE_ADDRESS PW_HTTP_PORT PW_HTTPS_PORT PW_BIND_PREFIX PW_CADDYFILE PW_TAILSCALE_HOST PW_BACKEND_IMAGE PW_FRONTEND_IMAGE PW_LOYALTYSYNC_IMAGE PW_BENEFITSYNC_IMAGE VAPID_SUBJECT WEBAUTHN_ORIGINS WEBAUTHN_RP_ID LOYALTYSYNC_URL BENEFITSYNC_URL TZ AI_ENABLE_MOCK"
 in_list() { case " $2 " in *" $1 "*) return 0 ;; esac; return 1; }
 CARRY="$WORK/carry.env"; : > "$CARRY"; chmod 600 "$CARRY"
 CARRIED="" SKIPPED=""
@@ -331,8 +336,8 @@ echo
 echo "   PointWise Sync on this computer is still paired: reach the server's sync services through SSH, then run it as before:"
 echo "     ssh -N -L 4100:127.0.0.1:4100 -L 4200:127.0.0.1:4200 ${HOST:-user@server} &    then: bash sync.sh start"
 echo "   Browser extensions and the phone app: change the address to $RESULT_URL."
-echo "   Later updates: the server's folder is a copy, not a git checkout. Run this machine's newer code there with"
-echo "     bash deploy/migrate.sh ... --replace   (moves the data again), or clone the repository there and use deploy/deploy.sh."
+echo "   Later updates: the server's folder is a copy, not a git checkout. Ship newer code (and only code) with"
+echo "     bash scripts/promote-to-prod.sh --to ${HOST:-user@server} --dir $DIR   (checks, backup, build, health checks, rollback)"
 echo
 warn "Save the server's settings file now (it holds every secret, including the backup passphrase):"
 echo "   ${HOST:+ssh $HOST }cat ${LOCAL_DIR:-$DIR}/.env    → a password manager or an encrypted drive"
