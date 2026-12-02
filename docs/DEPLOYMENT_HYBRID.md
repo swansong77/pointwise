@@ -216,7 +216,8 @@ In a browser, once from a device on the home Wi-Fi **without** Tailscale and onc
 |---|---|
 | `SSH is off on 192.168.1.20` / `Connection refused` | Remote Login is off on the server ([part 0](#0-one-time-preparation-of-the-server)) |
 | `does not accept this machine's SSH key` | `ssh-copy-id you@192.168.1.20` |
-| `Docker cannot download images here` | Over SSH, Docker Desktop can't open the macOS keychain. On the server, set `"credsStore": ""` in `~/.docker/config.json`, or run the step while signed in at the screen |
+| `Docker cannot download images here` | Over SSH, Docker cannot open the macOS keychain, and an empty `credsStore` does not help (Docker then uses its `osxkeychain` helper). On the server, install a helper that never touches the keychain, so public images are pulled anonymously: save `case "$1" in get) cat >/dev/null; echo "credentials not found in native keychain"; exit 1 ;; list) echo "{}" ;; *) cat >/dev/null ;; esac` (with a `#!/bin/sh` line) as `/opt/homebrew/bin/docker-credential-pwnone`, make it executable, and set `"credsStore": "pwnone"` in `~/.docker/config.json` (back it up first). `docker login` then no longer saves logins on that Mac |
+| `Operation not permitted` reading an external drive over SSH | System Settings → General → Sharing → ⓘ next to Remote Login → **Allow full disk access for remote users** |
 | `docker: command not found` over SSH | the scripts add `/usr/local/bin` and `/opt/homebrew/bin` themselves; for your own SSH commands, use `export PATH=/usr/local/bin:$PATH` |
 | `HTTPS certificates are off for your tailnet` | admin console → DNS → Enable HTTPS (MagicDNS first) |
 | `Could not get the certificate` | run the printed `tailscale cert …` on the server. Some Mac App Store builds of Tailscale cannot write the files outside their sandbox: install the standalone build from tailscale.com. On Linux it needs sudo |
