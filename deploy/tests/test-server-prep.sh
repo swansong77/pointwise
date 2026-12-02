@@ -19,6 +19,21 @@ PW_PREP_SOURCE_ONLY=1 . "$ROOT/deploy/server-prep.sh"
 set +e  # the script sets -e; a failing check here must not end the test run
 PROD_DIR="$TMP/opt/pointwise"; mkdir -p "$PROD_DIR"
 
+echo "Where backups go"
+if [ "$(uname -s)" = Darwin ]; then
+  is "on macOS, a folder you own (no sudo, no root-only /var/backups)" "$BACKUP_ROOT" "$HOME/.local/backups"
+else
+  is "on Linux, /var/backups" "$BACKUP_ROOT" /var/backups
+fi
+OUTB="$(PW_TS_NAME=x.ts.net PW_TS_IP=100.1.1.1 bash "$ROOT/deploy/server-prep.sh" --dir "$TMP/nowhere" --backup-root "$TMP/elsewhere/" 2>&1 || true)"
+if printf '%s' "$OUTB" | grep -q "backed up to $TMP/elsewhere/pointwise-<time>/"; then pass "--backup-root is used as given"; else fail "--backup-root is used as given"; fi
+OUTD="$(bash "$ROOT/deploy/server-prep.sh" --prod-dir "$TMP/pd" 2>&1 || true)"
+if printf '%s' "$OUTD" | grep -q "Production folder: $TMP/pd"; then pass "--prod-dir is the same as --dir"; else fail "--prod-dir is the same as --dir"; fi
+BK=""; BACKUP_ROOT="$TMP/bkroot"; STAMP=unit
+( backup_dir >/dev/null 2>&1; [ "$(stat -f %Lp "$BK" 2>/dev/null || stat -c %a "$BK")" = 700 ] && [ -w "$BK" ] && [ "$(stat -f %Su "$BK" 2>/dev/null || stat -c %U "$BK")" = "$(id -un)" ] ) \
+  && pass "the backup folder is yours, private and writable" || fail "the backup folder is yours, private and writable"
+BK=""
+
 echo "Docker projects, before the production folder is prepared"
 is "the development stack is a test leftover" "$(classify_project pointwise /Users/me/cardpointers/project-analysis 'pointwise-backend')" test
 is "a production stack in the folder, not yet prepared, is a test leftover" "$(classify_project pointwise-prod "$PROD_DIR" 'pointwise/backend:prod')" test

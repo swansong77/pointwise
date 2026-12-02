@@ -101,7 +101,7 @@ bash scripts/server-clean-and-prep.sh --to you@192.168.1.20 --force     # no que
 
 For each test item, in this order:
 
-1. **Back up** to `/var/backups/pointwise-<UTC time>/` on the server (mode 700, owned by you):
+1. **Back up** on the server to `pointwise-<UTC time>/` (mode 700, owned by you) in the backup folder: on macOS `~/.local/backups` (no sudo needed), on Linux `/var/backups`. For an external drive, add `--backup-root /Volumes/<drive>/backups`. The folder holds:
    - `settings/…`: every `.env`, `backend/.env` and `frontend/.env.local` of that project;
    - `postgres-<project>.sql.gz`: a `pg_dumpall` of a running PointWise Postgres (checked with `gzip -t` before anything is removed);
    - `volume-<name>.tgz`: every volume of the project, archived from inside Docker and checked;
@@ -109,7 +109,7 @@ For each test item, in this order:
    - `MANIFEST.txt`: SHA-256 of every file.
 2. **Remove:** the containers, then each volume **only after its archive checked out**, then the project's networks. launchd/systemd jobs are unloaded and deleted, and pm2 apps deleted. A proxy config is renamed to `*.disabled-<time>`; reload that web server yourself. A project's folder is never deleted.
 
-If a backup step fails, the script stops and nothing of that item is removed. Without sudo, backups go to `~/pointwise-backups/` instead.
+If a backup step fails, the script stops and nothing of that item is removed. On Linux without sudo, backups go to `~/.local/backups/` instead.
 
 Then it **prepares** the server:
 
@@ -217,6 +217,7 @@ In a browser, once from a device on the home Wi-Fi **without** Tailscale and onc
 | `SSH is off on 192.168.1.20` / `Connection refused` | Remote Login is off on the server ([part 0](#0-one-time-preparation-of-the-server)) |
 | `does not accept this machine's SSH key` | `ssh-copy-id you@192.168.1.20` |
 | `Docker cannot download images here` | Over SSH, Docker cannot open the macOS keychain, and an empty `credsStore` does not help (Docker then uses its `osxkeychain` helper). On the server, install a helper that never touches the keychain, so public images are pulled anonymously: save `case "$1" in get) cat >/dev/null; echo "credentials not found in native keychain"; exit 1 ;; list) echo "{}" ;; *) cat >/dev/null ;; esac` (with a `#!/bin/sh` line) as `/opt/homebrew/bin/docker-credential-pwnone`, make it executable, and set `"credsStore": "pwnone"` in `~/.docker/config.json` (back it up first). `docker login` then no longer saves logins on that Mac |
+| `chmod: …/pointwise-<time>: Permission denied` (older versions of the script, macOS) | `sudo mkdir -p /var/backups/…` had made `/var/backups` root-only (mode 700). The script now backs up to `~/.local/backups` on macOS; remove the empty leftover with `sudo rm -r /var/backups` if nothing else is in it |
 | `Operation not permitted` reading an external drive over SSH | System Settings → General → Sharing → ⓘ next to Remote Login → **Allow full disk access for remote users** |
 | `docker: command not found` over SSH | the scripts add `/usr/local/bin` and `/opt/homebrew/bin` themselves; for your own SSH commands, use `export PATH=/usr/local/bin:$PATH` |
 | `HTTPS certificates are off for your tailnet` | admin console → DNS → Enable HTTPS (MagicDNS first) |
@@ -236,7 +237,7 @@ In a browser, once from a device on the home Wi-Fi **without** Tailscale and onc
 |---|---|
 | Hybrid access | on the server: `bash deploy/hybrid.sh --off` restores the previous address (kept as `PW_PREVIOUS_*` in `.env`) |
 | The firewall | `bash scripts/server-clean-and-prep.sh --to you@192.168.1.20 --firewall-off` |
-| A removed test install | restore it from `/var/backups/pointwise-<time>/` ([part 1](#then-apply)) |
+| A removed test install | restore it from the backup folder, `pointwise-<time>/` ([part 1](#then-apply)) |
 | A bad promotion | it rolls back by itself; to also put the files back, ship the previous commit with `--ref` |
 
 **Tests** for these scripts (no second machine needed; fake SSH and Tailscale, throwaway Docker projects): `make test-deploy`, or `bash deploy/tests/test-hybrid.sh`, `test-server-prep.sh`, `test-promote.sh`.

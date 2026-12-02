@@ -11,10 +11,13 @@
 #   bash deploy/server-prep.sh --force             the same without asking (automation); "review" items are left alone
 #
 # Options
-#   --dir DIR           where production PointWise lives (default /opt/pointwise). Once prepared it holds .pw-production, and
-#                       from then on its Docker project, settings and jobs are protected: a later run never touches them
+#   --dir DIR           where production PointWise lives (default /opt/pointwise; --prod-dir is the same). It is created with
+#                       sudo and handed to you (chown -R). Once prepared it holds .pw-production, and from then on its Docker
+#                       project, settings and jobs are protected: a later run never touches them
 #   --lan-cidr CIDR     the home network allowed through the firewall (default: this machine's LAN address as a /24)
-#   --backup-root DIR   where backups go (default /var/backups; each run makes pointwise-<UTC time>/ there, mode 700)
+#   --backup-root DIR   where backups go; each run makes pointwise-<UTC time>/ there, mode 700, owned by you. Default: on
+#                       macOS ~/.local/backups (no sudo; e.g. --backup-root /Volumes/<drive>/backups for an external drive),
+#                       on Linux /var/backups (created with sudo, then handed to you)
 #   --no-firewall       do not install the firewall rules
 #   --firewall-off      remove the firewall rules this script installed, and stop
 #   --skip-cleanup      only the preparation part
@@ -35,10 +38,10 @@ case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/bin:$PATH" ;; esac
 [ -d /Applications/Docker.app/Contents/Resources/bin ] && PATH="$PATH:/Applications/Docker.app/Contents/Resources/bin"
 export PATH
 
-PROD_DIR=/opt/pointwise APPLY=0 FORCE=0 LAN_CIDR="" BACKUP_ROOT=/var/backups FIREWALL=1 FIREWALL_OFF=0 CLEANUP=1
+PROD_DIR=/opt/pointwise APPLY=0 FORCE=0 LAN_CIDR="" BACKUP_ROOT="" FIREWALL=1 FIREWALL_OFF=0 CLEANUP=1
 while [ $# -gt 0 ]; do
   case "$1" in
-    --dir) PROD_DIR="${2:?--dir needs a folder}"; shift 2 ;;
+    --dir|--prod-dir) PROD_DIR="${2:?$1 needs a folder}"; shift 2 ;;
     --apply) APPLY=1; shift ;;
     --force) APPLY=1; FORCE=1; shift ;;
     --lan-cidr) LAN_CIDR="${2:?--lan-cidr needs a value like 192.168.1.0/24}"; shift 2 ;;
@@ -52,6 +55,12 @@ while [ $# -gt 0 ]; do
 done
 PROD_DIR="${PROD_DIR%/}"
 OS="$(uname -s)"
+# macOS: a folder you own, so no sudo and no root-only parent folder (sudo mkdir -p /var/backups/x makes /var/backups
+# root-only, mode 700, and the backup folder inside it then cannot be reached by you even when you own it)
+if [ -z "$BACKUP_ROOT" ]; then
+  if [ "$OS" = Darwin ]; then BACKUP_ROOT="$HOME/.local/backups"; else BACKUP_ROOT=/var/backups; fi
+fi
+BACKUP_ROOT="${BACKUP_ROOT%/}"
 STAMP="$(date -u +%Y%m%d-%H%M%SZ)"
 PF_ANCHOR_NAME="com.apple/250.PointWise"
 PF_ANCHOR_FILE=/etc/pf.anchors/com.pointwise
@@ -115,12 +124,19 @@ BK=""
 backup_dir() {
   [ -z "$BK" ] || return 0
   BK="$BACKUP_ROOT/pointwise-$STAMP"
-  if mkdir -p "$BK" 2>/dev/null || { can_sudo && asudo mkdir -p "$BK" && asudo chown "$(id -u):$(id -g)" "$BK"; }; then :
+  if mkdir -p "$BK" 2>/dev/null; then :
+  elif can_sudo; then
+    # the root folder: created by sudo if needed, and kept reachable (755) so the folder below it can be yours
+    [ -d "$BACKUP_ROOT" ] || asudo mkdir -p -m 755 "$BACKUP_ROOT"
+    [ -x "$BACKUP_ROOT" ] || die "$BACKUP_ROOT is not reachable by $(id -un) (mode $(stat -f %Lp "$BACKUP_ROOT" 2>/dev/null || stat -c %a "$BACKUP_ROOT")); choose another place with --backup-root"
+    asudo mkdir -p "$BK"
+    asudo chown -R "$(id -un):$(id -gn)" "$BK"
   else
-    BK="$HOME/pointwise-backups/pointwise-$STAMP"; mkdir -p "$BK"
+    BK="$HOME/.local/backups/pointwise-$STAMP"; mkdir -p "$BK"
     warn "Could not create a folder in $BACKUP_ROOT (no sudo); backups go to $BK"
   fi
   chmod 700 "$BK"
+  [ -w "$BK" ] || die "The backup folder $BK is not writable by $(id -un); nothing was removed."
   say "Backups go to $BK"
 }
 confirm() { # question
@@ -392,9 +408,13 @@ if [ -n "$LAN" ]; then ok "LAN address: $LAN"; else bad "Could not tell this mac
 # the production folder
 if [ "$APPLY" = 1 ]; then
   if [ ! -d "$PROD_DIR" ]; then
-    mkdir -p "$PROD_DIR" 2>/dev/null || { can_sudo && asudo mkdir -p "$PROD_DIR" && asudo chown "$(id -u):$(id -g)" "$PROD_DIR"; } || die "Could not create $PROD_DIR"
+    mkdir -p "$PROD_DIR" 2>/dev/null || { can_sudo && asudo mkdir -p "$PROD_DIR"; } || die "Could not create $PROD_DIR (run on a terminal, so sudo can ask for your password)"
   fi
-  [ -w "$PROD_DIR" ] || { can_sudo && asudo chown "$(id -u):$(id -g)" "$PROD_DIR"; } || die "$PROD_DIR is not writable by $(id -un)"
+  # everything in it belongs to you, so copying code, docker compose and the certificate need no sudo
+  if [ ! -w "$PROD_DIR" ] || [ -n "$(find "$PROD_DIR" ! -user "$(id -un)" -print -quit 2>/dev/null)" ]; then
+    { can_sudo && asudo chown -R "$(id -un):$(id -gn)" "$PROD_DIR"; } || die "$PROD_DIR is not yours and sudo is not available: sudo chown -R $(id -un):$(id -gn) $PROD_DIR"
+  fi
+  [ -w "$PROD_DIR" ] || die "$PROD_DIR is not writable by $(id -un)"
   if ! prod_marked; then
     printf 'PointWise production folder, prepared %s by deploy/server-prep.sh on %s\n' "$STAMP" "$(hostname)" > "$PROD_DIR/.pw-production"
     ok "$PROD_DIR is ready and marked as production (later runs protect it)"

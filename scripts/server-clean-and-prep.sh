@@ -11,7 +11,7 @@
 # Options (the rest are passed to deploy/server-prep.sh: --lan-cidr, --backup-root, --no-firewall, --firewall-off,
 # --skip-cleanup; see bash deploy/server-prep.sh --help)
 #   --to USER@HOST     the server (key-based SSH: ssh-copy-id USER@HOST once)
-#   --dir DIR          where production PointWise goes there (default /opt/pointwise)
+#   --dir DIR          where production PointWise goes there (default /opt/pointwise; --prod-dir is the same)
 #   --ssh-opts "..."   extra ssh/scp options, e.g. "-i ~/.ssh/id_ed25519 -p 2222"
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,7 +23,7 @@ HOST="" DIR=/opt/pointwise SSH_OPTS="" PASS=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --to) HOST="${2:?--to needs USER@HOST}"; shift 2 ;;
-    --dir) DIR="${2:?--dir needs a folder}"; shift 2 ;;
+    --dir|--prod-dir) DIR="${2:?$1 needs a folder}"; shift 2 ;;
     --ssh-opts) SSH_OPTS="${2:-}"; shift 2 ;;
     --lan-cidr|--backup-root) PASS+=("$1" "${2:?$1 needs a value}"); shift 2 ;;
     --apply|--force|--no-firewall|--firewall-off|--skip-cleanup) PASS+=("$1"); shift ;;
@@ -54,6 +54,11 @@ ok "Reached $HOST ($out)"
 say "Copying the preparation script"
 "${SSH[@]}" -o BatchMode=yes "$HOST" 'mkdir -p ~/.pointwise-prep/deploy && chmod 700 ~/.pointwise-prep'
 "${SCP[@]}" "$ROOT/deploy/server-prep.sh" "$ROOT/deploy/lib.sh" "$HOST:.pointwise-prep/deploy/"
+
+# --apply/--force need sudo there (the production folder, the firewall), and sudo asks for the password on a terminal
+case " ${PASS[*]+${PASS[*]}} " in
+  *" --apply "*|*" --force "*) [ -t 0 ] && [ -t 1 ] || die "Run this from a terminal: on the server, sudo asks for your password (ssh -t passes the terminal through)." ;;
+esac
 
 say "Running it on $HOST"
 # -t: a terminal, for sudo's password and the questions
