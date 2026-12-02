@@ -13,6 +13,8 @@
     "start": "node dist/main.js",
     "start:dev": "nest start --watch",
     "start:worker": "node dist/worker.js",
+    "start:scheduler": "node dist/scheduler.js",
+    "start:notification": "node dist/notification.js",
     "prisma:sync": "node scripts/sync-schema.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy",
