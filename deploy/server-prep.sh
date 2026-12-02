@@ -270,7 +270,7 @@ if [ "$OS" = Darwin ] && command -v brew >/dev/null 2>&1; then
   while read -r name status _; do
     [ -n "$name" ] || continue
     case "$status" in started|scheduled) ;; *) continue ;; esac
-    [ "$(classify_service "$name")" = review ] && add_item review brew "$name" "Homebrew service $name ($status)"
+    if [ "$(classify_service "$name")" = review ]; then add_item review brew "$name" "Homebrew service $name ($status)"; fi
   done <<EOF
 $(brew services list 2>/dev/null | tail -n +2 || true)
 EOF
@@ -298,7 +298,7 @@ fi
 if [ -z "$(printf '%s' "$ITEMS" | tr -d '\n')" ]; then
   ok "No PointWise leftovers, nothing to review."
 else
-  printf '%s' "$ITEMS" | while IFS='|' read -r c k i d; do [ -n "$c" ] && row "$c" "$k" "$i" "$d"; done
+  printf '%s' "$ITEMS" | while IFS='|' read -r c k i d; do if [ -n "$c" ]; then row "$c" "$k" "$i" "$d"; fi; done
 fi
 echo "  Ports PointWise uses:"
 any=0
