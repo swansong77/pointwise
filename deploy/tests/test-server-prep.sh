@@ -68,6 +68,22 @@ is "a Caddy service is for review" "$(classify_service caddy)" review
 is "a Postgres service is for review" "$(classify_service postgresql@16)" review
 is "an unrelated service is left alone" "$(classify_service syncthing)" other
 
+echo "The macOS firewall (pf)"
+R="$(pf_rules 192.168.1.0/24)"
+if printf '%s' "$R" | grep -q '192.168.1.0/24' && printf '%s' "$R" | grep -q '100.64.0.0/10'; then pass "the home network and the tailnet are allowed"; else fail "the home network and the tailnet are allowed"; fi
+if [ "$(printf '%s\n' "$R" | grep -E '^(pass|block)' | grep -vc 'port { 80, 443 }')" = 0 ]; then pass "every rule is limited to ports 80 and 443 (SSH and the rest untouched)"; else fail "every rule is limited to ports 80 and 443 (SSH and the rest untouched)"; fi
+if printf '%s' "$R" | grep -q '^pass in quick' && [ "$(printf '%s\n' "$R" | grep -nE '^(pass|block)' | head -n 1 | cut -d: -f2 | cut -c1-4)" = pass ]; then pass "the allow rule comes before the block"; else fail "the allow rule comes before the block"; fi
+if [ "$(uname -s)" = Darwin ]; then
+  printf '%s\n' "$R" > "$TMP/pf.rules"
+  if /sbin/pfctl -a 'com.apple/250.PointWise' -n -f "$TMP/pf.rules" >/dev/null 2>&1; then pass "pfctl accepts them as an anchor"; else fail "pfctl accepts them as an anchor"; fi
+fi
+L="$(pf_loader)"
+if printf '%s' "$L" | sh -n 2>/dev/null; then pass "the loader is valid sh"; else fail "the loader is valid sh"; fi
+if printf '%s' "$L" | grep -q 'grep -q .anchor "com.apple/' && printf '%s' "$L" | grep -q "Status: Enabled"; then pass "the loader only reloads pf.conf or enables pf when needed"; else fail "the loader only reloads pf.conf or enables pf when needed"; fi
+if printf '%s' "$(pf_daemon)" | plutil -lint - >/dev/null 2>&1 || ! command -v plutil >/dev/null; then pass "the boot job is a valid plist that runs the loader"; else fail "the boot job is a valid plist that runs the loader"; fi
+E="$(pf_errors "$(printf 'No ALTQ support in kernel\nALTQ related functions disabled\npfctl: Use of -f option, could result in flushing of rules\npresent in the main ruleset added by the system at startup.\nSee /etc/pf.conf for further details.\n/etc/pf.anchors/com.pointwise:3: syntax error')")"
+is "pfctl errors are shown without its usual noise" "$E" "/etc/pf.anchors/com.pointwise:3: syntax error"
+
 echo "The audit changes nothing"
 AUD="$TMP/fresh/opt/pointwise"
 OUT="$(PW_TS_NAME=home-server.tail1234.ts.net PW_TS_IP=100.101.102.103 bash "$ROOT/deploy/server-prep.sh" --dir "$AUD" --backup-root "$TMP/backups" 2>&1)"

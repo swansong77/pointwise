@@ -65,6 +65,7 @@ STAMP="$(date -u +%Y%m%d-%H%M%SZ)"
 PF_ANCHOR_NAME="com.apple/250.PointWise"
 PF_ANCHOR_FILE=/etc/pf.anchors/com.pointwise
 PF_DAEMON=/Library/LaunchDaemons/com.pointwise.pf.plist
+PF_LOADER=/etc/pf.anchors/com.pointwise.load.sh
 
 # ── classification (pure functions; deploy/tests/test-server-prep.sh checks them) ──
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -201,6 +202,71 @@ clean_job() { # kind file
   fi
 }
 
+# ── the macOS firewall (pf) ─────────────────────────────────────────────────────
+# The rules live in their own anchor, com.apple/250.PointWise: Apple's /etc/pf.conf evaluates every anchor under com.apple/
+# (anchor "com.apple/*"), so /etc/pf.conf is never edited. They match only inbound TCP to ports 80 and 443; SSH (22), Docker
+# Desktop's own traffic, Tailscale (UDP 41641, and everything inside the tunnel to other ports) and all outgoing traffic are
+# not matched, so a remote session cannot be locked out by them.
+pf_rules() { # lan_cidr
+  cat <<RULES
+# PointWise (deploy/server-prep.sh): the web ports (TCP 80, 443) only from this machine, the home network and the tailnet.
+# Nothing else is matched: SSH (22), Tailscale itself, Docker's other ports and outgoing traffic are untouched.
+table <pw_allowed> const { 127.0.0.0/8, ::1, $1, 100.64.0.0/10, fd7a:115c:a1e0::/48, fe80::/10 }
+pass in quick proto tcp from <pw_allowed> to any port { 80, 443 }
+block drop in quick proto tcp from any to any port { 80, 443 }
+RULES
+}
+# the loader: run by this script (and waited for) and by the boot job. Safe to repeat.
+pf_loader() {
+  cat <<LOADER
+#!/bin/sh
+# PointWise (deploy/server-prep.sh): loads the web-port rules into pf. Run at boot by $PF_DAEMON. Safe to repeat.
+PFCTL=/sbin/pfctl
+# Apple's main ruleset evaluates every anchor under com.apple/. It is loaded only when it is not active: reloading the main
+# ruleset can flush rules the system added at startup.
+if ! \$PFCTL -sr 2>/dev/null | grep -q 'anchor "com.apple/\*"'; then \$PFCTL -f /etc/pf.conf || exit 1; fi
+# pf itself: enabled (with a reference, so other users of pf do not turn it off under us)
+if ! \$PFCTL -s info 2>/dev/null | grep -q 'Status: Enabled'; then \$PFCTL -E || exit 1; fi
+\$PFCTL -a '$PF_ANCHOR_NAME' -f '$PF_ANCHOR_FILE'
+LOADER
+}
+pf_daemon() {
+  cat <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.pointwise.pf</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/sh</string><string>$PF_LOADER</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>/var/log/com.pointwise.pf.log</string>
+</dict>
+</plist>
+PLIST
+}
+# pfctl's messages without its usual noise (ALTQ, the -f flush warning), on one line
+pf_errors() { printf '%s\n' "$1" | grep -viE 'ALTQ|could result in flushing|present in the main ruleset|See /etc/pf.conf|^$|^Token|pf enabled|pf already enabled' | tr '\n' ' ' | sed 's/ *$//'; }
+# what pf has loaded: enabled, the main ruleset evaluates com.apple/*, and the anchor holds both rules
+pf_verify() {
+  local rules info main
+  info="$(asudo pfctl -s info 2>&1 || true)"
+  main="$(asudo pfctl -sr 2>&1 || true)"
+  rules="$(asudo pfctl -a "$PF_ANCHOR_NAME" -sr 2>&1 || true)"
+  if ! printf '%s' "$info" | grep -q 'Status: Enabled'; then
+    bad "pf is not enabled (sudo pfctl -s info: $(printf '%s' "$info" | grep -m1 Status || pf_errors "$info"))"; return
+  fi
+  if ! printf '%s' "$main" | grep -q 'anchor "com.apple/\*"'; then
+    bad "pf's main ruleset does not evaluate the com.apple/* anchors, so the rules would be ignored (sudo pfctl -sr). Check /etc/pf.conf"; return
+  fi
+  if printf '%s' "$rules" | grep -q '^pass in quick' && printf '%s' "$rules" | grep -q '^block drop in quick'; then
+    ok "Firewall: ports 80/443 only from $LAN_CIDR, the tailnet and this machine (pf anchor $PF_ANCHOR_NAME, $(printf '%s\n' "$rules" | grep -cE '^(pass|block)') rules, loaded at boot)"
+    echo "  SSH (22), Tailscale and Docker's other ports are not affected. Rules: sudo pfctl -a '$PF_ANCHOR_NAME' -sr"
+  else
+    bad "The firewall rules are not in pf: sudo pfctl -a '$PF_ANCHOR_NAME' -sr shows: ${rules:-nothing}$( [ -s /var/log/com.pointwise.pf.log ] && printf ' (boot job log: /var/log/com.pointwise.pf.log)')"
+  fi
+}
+
 [ "${PW_PREP_SOURCE_ONLY:-}" = "1" ] && return 0
 
 # ── firewall removal (and stop) ─────────────────────────────────────────────────
@@ -209,7 +275,7 @@ if [ "$FIREWALL_OFF" = 1 ]; then
   say "Removing PointWise's firewall rules"
   asudo pfctl -a "$PF_ANCHOR_NAME" -F all >/dev/null 2>&1 || true
   asudo launchctl bootout system/com.pointwise.pf >/dev/null 2>&1 || true
-  asudo rm -f "$PF_DAEMON" "$PF_ANCHOR_FILE"
+  asudo rm -f "$PF_DAEMON" "$PF_ANCHOR_FILE" "$PF_LOADER" /var/log/com.pointwise.pf.log
   ok "Removed. Ports 80 and 443 are open to every network this machine is on (as before)."
   exit 0
 fi
@@ -431,42 +497,36 @@ fi
 if [ "$FIREWALL" = 1 ]; then
   if [ -z "$LAN_CIDR" ]; then bad "No LAN range for the firewall (use --lan-cidr 192.168.1.0/24)"
   elif [ "$OS" = Darwin ]; then
-    RULES="# PointWise (deploy/server-prep.sh): the web ports only from this machine, the home network and the tailnet
-table <pw_allowed> const { 127.0.0.0/8, ::1, $LAN_CIDR, 100.64.0.0/10, fd7a:115c:a1e0::/48, fe80::/10 }
-pass in quick proto tcp from <pw_allowed> to any port { 80, 443 }
-block drop in quick proto tcp from any to any port { 80, 443 }"
+    RULES="$(pf_rules "$LAN_CIDR")"
     if [ "$APPLY" = 1 ]; then
       can_sudo || die "Installing the firewall needs sudo. Run this on a terminal (scripts/server-clean-and-prep.sh does), or add --no-firewall."
+      # 1. the rules, checked as an anchor (the context they load in) before anything is written
       tmpf="$(mktemp)"; printf '%s\n' "$RULES" > "$tmpf"
-      asudo pfctl -n -f "$tmpf" >/dev/null 2>&1 || { rm -f "$tmpf"; die "pf did not accept the rules (pfctl -n)."; }
-      if ! asudo cmp -s "$tmpf" "$PF_ANCHOR_FILE" 2>/dev/null; then asudo install -m 644 "$tmpf" "$PF_ANCHOR_FILE"; fi
+      if ! err="$(asudo pfctl -a "$PF_ANCHOR_NAME" -n -f "$tmpf" 2>&1)"; then
+        rm -f "$tmpf"; die "pf rejected the rules (pfctl -a '$PF_ANCHOR_NAME' -n): $(pf_errors "$err")"
+      fi
+      asudo cmp -s "$tmpf" "$PF_ANCHOR_FILE" 2>/dev/null || asudo install -m 644 -o root -g wheel "$tmpf" "$PF_ANCHOR_FILE"
       rm -f "$tmpf"
-      tmpd="$(mktemp)"
-      cat > "$tmpd" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>com.pointwise.pf</string>
-  <key>ProgramArguments</key>
-  <array><string>/bin/sh</string><string>-c</string><string>/sbin/pfctl -E -f /etc/pf.conf; /sbin/pfctl -a '$PF_ANCHOR_NAME' -f $PF_ANCHOR_FILE</string></array>
-  <key>RunAtLoad</key><true/>
-</dict>
-</plist>
-PLIST
+      # 2. the loader (also what runs at boot), then load now and wait for it: the check below must not race a background job
+      tmpl="$(mktemp)"; pf_loader > "$tmpl"
+      asudo cmp -s "$tmpl" "$PF_LOADER" 2>/dev/null || asudo install -m 755 -o root -g wheel "$tmpl" "$PF_LOADER"
+      rm -f "$tmpl"
+      if ! err="$(asudo /bin/sh "$PF_LOADER" 2>&1)"; then
+        bad "The firewall rules did not load: $(pf_errors "$err")"
+      fi
+      # 3. load it again at every boot
+      tmpd="$(mktemp)"; pf_daemon > "$tmpd"
       if ! asudo cmp -s "$tmpd" "$PF_DAEMON" 2>/dev/null; then
         asudo install -m 644 -o root -g wheel "$tmpd" "$PF_DAEMON"
         asudo launchctl bootout system/com.pointwise.pf >/dev/null 2>&1 || true
-        asudo launchctl bootstrap system "$PF_DAEMON"
-      else
-        asudo /bin/sh -c "/sbin/pfctl -E -f /etc/pf.conf >/dev/null 2>&1; /sbin/pfctl -a '$PF_ANCHOR_NAME' -f $PF_ANCHOR_FILE >/dev/null 2>&1"
+        asudo launchctl bootstrap system "$PF_DAEMON" || bad "Could not register the boot job $PF_DAEMON (the rules are loaded now, but not after a restart)"
       fi
       rm -f "$tmpd"
-      if asudo pfctl -a "$PF_ANCHOR_NAME" -sr 2>/dev/null | grep -q 'block drop in quick'; then
-        ok "Firewall: ports 80/443 only from $LAN_CIDR, the tailnet and this machine (pf anchor $PF_ANCHOR_NAME, loaded at boot)"
-      else bad "The firewall rules did not load (sudo pfctl -a '$PF_ANCHOR_NAME' -sr shows nothing)"; fi
+      # 4. check what pf actually has
+      pf_verify
     else
       echo "  --apply limits ports 80/443 to $LAN_CIDR, the tailnet (100.64.0.0/10) and this machine with pf (undo: --firewall-off)"
+      echo "  SSH (22), Tailscale itself and Docker's other ports are not touched by these rules"
     fi
   else
     warn "On Linux the rules are not installed automatically (Docker's published ports bypass ufw). Apply them with:"
