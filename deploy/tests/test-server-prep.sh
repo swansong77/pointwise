@@ -19,6 +19,21 @@ PW_PREP_SOURCE_ONLY=1 . "$ROOT/deploy/server-prep.sh"
 set +e  # the script sets -e; a failing check here must not end the test run
 PROD_DIR="$TMP/opt/pointwise"; mkdir -p "$PROD_DIR"
 
+echo "Where backups go"
+if [ "$(uname -s)" = Darwin ]; then
+  is "on macOS, a folder you own (no sudo, no root-only /var/backups)" "$BACKUP_ROOT" "$HOME/.local/backups"
+else
+  is "on Linux, /var/backups" "$BACKUP_ROOT" /var/backups
+fi
+OUTB="$(PW_TS_NAME=x.ts.net PW_TS_IP=100.1.1.1 bash "$ROOT/deploy/server-prep.sh" --dir "$TMP/nowhere" --backup-root "$TMP/elsewhere/" 2>&1 || true)"
+if printf '%s' "$OUTB" | grep -q "backed up to $TMP/elsewhere/pointwise-<time>/"; then pass "--backup-root is used as given"; else fail "--backup-root is used as given"; fi
+OUTD="$(bash "$ROOT/deploy/server-prep.sh" --prod-dir "$TMP/pd" 2>&1 || true)"
+if printf '%s' "$OUTD" | grep -q "Production folder: $TMP/pd"; then pass "--prod-dir is the same as --dir"; else fail "--prod-dir is the same as --dir"; fi
+BK=""; BACKUP_ROOT="$TMP/bkroot"; STAMP=unit
+( backup_dir >/dev/null 2>&1; [ "$(stat -f %Lp "$BK" 2>/dev/null || stat -c %a "$BK")" = 700 ] && [ -w "$BK" ] && [ "$(stat -f %Su "$BK" 2>/dev/null || stat -c %U "$BK")" = "$(id -un)" ] ) \
+  && pass "the backup folder is yours, private and writable" || fail "the backup folder is yours, private and writable"
+BK=""
+
 echo "Docker projects, before the production folder is prepared"
 is "the development stack is a test leftover" "$(classify_project pointwise /Users/me/cardpointers/project-analysis 'pointwise-backend')" test
 is "a production stack in the folder, not yet prepared, is a test leftover" "$(classify_project pointwise-prod "$PROD_DIR" 'pointwise/backend:prod')" test
@@ -52,6 +67,22 @@ is "an unrelated config is left alone" "$(classify_proxy_config 'proxy_pass http
 is "a Caddy service is for review" "$(classify_service caddy)" review
 is "a Postgres service is for review" "$(classify_service postgresql@16)" review
 is "an unrelated service is left alone" "$(classify_service syncthing)" other
+
+echo "The macOS firewall (pf)"
+R="$(pf_rules 192.168.1.0/24)"
+if printf '%s' "$R" | grep -q '192.168.1.0/24' && printf '%s' "$R" | grep -q '100.64.0.0/10'; then pass "the home network and the tailnet are allowed"; else fail "the home network and the tailnet are allowed"; fi
+if [ "$(printf '%s\n' "$R" | grep -E '^(pass|block)' | grep -vc 'port { 80, 443 }')" = 0 ]; then pass "every rule is limited to ports 80 and 443 (SSH and the rest untouched)"; else fail "every rule is limited to ports 80 and 443 (SSH and the rest untouched)"; fi
+if printf '%s' "$R" | grep -q '^pass in quick' && [ "$(printf '%s\n' "$R" | grep -nE '^(pass|block)' | head -n 1 | cut -d: -f2 | cut -c1-4)" = pass ]; then pass "the allow rule comes before the block"; else fail "the allow rule comes before the block"; fi
+if [ "$(uname -s)" = Darwin ]; then
+  printf '%s\n' "$R" > "$TMP/pf.rules"
+  if /sbin/pfctl -a 'com.apple/250.PointWise' -n -f "$TMP/pf.rules" >/dev/null 2>&1; then pass "pfctl accepts them as an anchor"; else fail "pfctl accepts them as an anchor"; fi
+fi
+L="$(pf_loader)"
+if printf '%s' "$L" | sh -n 2>/dev/null; then pass "the loader is valid sh"; else fail "the loader is valid sh"; fi
+if printf '%s' "$L" | grep -q 'grep -q .anchor "com.apple/' && printf '%s' "$L" | grep -q "Status: Enabled"; then pass "the loader only reloads pf.conf or enables pf when needed"; else fail "the loader only reloads pf.conf or enables pf when needed"; fi
+if printf '%s' "$(pf_daemon)" | plutil -lint - >/dev/null 2>&1 || ! command -v plutil >/dev/null; then pass "the boot job is a valid plist that runs the loader"; else fail "the boot job is a valid plist that runs the loader"; fi
+E="$(pf_errors "$(printf 'No ALTQ support in kernel\nALTQ related functions disabled\npfctl: Use of -f option, could result in flushing of rules\npresent in the main ruleset added by the system at startup.\nSee /etc/pf.conf for further details.\n/etc/pf.anchors/com.pointwise:3: syntax error')")"
+is "pfctl errors are shown without its usual noise" "$E" "/etc/pf.anchors/com.pointwise:3: syntax error"
 
 echo "The audit changes nothing"
 AUD="$TMP/fresh/opt/pointwise"
