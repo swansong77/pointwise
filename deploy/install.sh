@@ -5,12 +5,15 @@
 #   bash deploy/install.sh --domain pointwise.example.com --admin-email you@example.com --yes
 #   bash deploy/install.sh --private-address http://192.168.1.20 --admin-email you@example.com --yes
 #   bash deploy/install.sh --tailscale --admin-email you@example.com --yes      private HTTPS for phones, nothing on the internet
+#   bash deploy/install.sh --hybrid --admin-email you@example.com --yes         the same https name on the home network and Tailscale
 #
 # Options
 #   --domain HOST            a public name that points at this server; HTTPS certificates are automatic
 #   --private-address URL    an address that is not on the internet, e.g. http://192.168.1.20 (no HTTPS)
 #   --tailscale              reach it only through Tailscale, at this machine's https://name.tailXXXX.ts.net address (needed for
 #                            the phone app and push); Tailscale must be installed and signed in, with HTTPS certificates on
+#   --hybrid                 one https address (https://name.tailXXXX.ts.net) on the home network AND through Tailscale, with
+#                            Tailscale's certificate; home devices need a DNS or hosts entry (docs/DEPLOYMENT_HYBRID.md)
 #   --admin-email EMAIL      the person who will administer this server (created if they have no account yet)
 #   --timezone ZONE          the time zone for the app's clocks, an IANA name (default America/New_York, which follows EDT/EST)
 #   --yes                    do not ask questions; use the options and defaults
@@ -26,20 +29,22 @@ set -euo pipefail
 # shellcheck source=deploy/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-DOMAIN="" PRIVATE="" TAILSCALE=0 ADMIN_EMAIL="" TIMEZONE="${PW_TIMEZONE:-}" YES=0 START=1
+DOMAIN="" PRIVATE="" TAILSCALE=0 HYBRID=0 ADMIN_EMAIL="" TIMEZONE="${PW_TIMEZONE:-}" YES=0 START=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) DOMAIN="${2:?--domain needs a value}"; shift 2 ;;
     --private-address) PRIVATE="${2:?--private-address needs a value}"; shift 2 ;;
     --tailscale) TAILSCALE=1; shift ;;
+    --hybrid) HYBRID=1; shift ;;
     --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
     --timezone) TIMEZONE="${2:?--timezone needs a value}"; shift 2 ;;
     --yes|-y) YES=1; shift ;;
     --no-start) START=0; shift ;;
-    -h|--help) sed -n '2,27p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) die "Unknown option: $1 (try --help)" ;;
   esac
 done
+[ "$TAILSCALE$HYBRID" != "11" ] || die "Choose one of --tailscale and --hybrid."
 interactive() { [ "$YES" = "0" ] && [ -t 0 ]; }
 ask() { local prompt=$1 default=${2:-} reply; read -r -p "$prompt${default:+ [$default]}: " reply; printf '%s' "${reply:-$default}"; }
 
@@ -63,7 +68,12 @@ else
   chmod 600 "$PW_ENV_FILE"
 
   # the address
-  if [ "$TAILSCALE" = "1" ]; then
+  if [ "$HYBRID" = "1" ]; then
+    TS_NAME="$(ts_name)"
+    ts_cert "$TS_NAME" "$(cert_dir)" || die "No certificate for $TS_NAME (see above). Delete $PW_ENV_FILE and run this again once it works."
+    ts_configure_hybrid "$TS_NAME"
+    ok "PointWise will be reached at https://$TS_NAME, on the home network ($(lan_ip)) and through Tailscale"
+  elif [ "$TAILSCALE" = "1" ]; then
     TS_NAME="$(ts_name)"
     ts_configure "$TS_NAME"
     ok "PointWise will be reached at https://$TS_NAME, through Tailscale only"
@@ -90,7 +100,7 @@ else
       die "Say where PointWise will be reached: --domain pointwise.example.com, or --private-address http://192.168.1.20"
     fi
   fi
-  if [ "$TAILSCALE" = "0" ]; then
+  if [ "$TAILSCALE$HYBRID" = "00" ]; then
     [ -n "${PW_HTTP_PORT:-}" ] && env_set PW_HTTP_PORT "$PW_HTTP_PORT"
     [ -n "${PW_HTTPS_PORT:-}" ] && env_set PW_HTTPS_PORT "$PW_HTTPS_PORT"
   fi
@@ -115,6 +125,9 @@ fi
 [ -n "$(env_get PW_PUBLIC_URL)" ] || die "PW_PUBLIC_URL is empty in $PW_ENV_FILE."
 if [ "$TAILSCALE" = "1" ] && [ "$NEW_ENV" = "0" ] && [ "$(env_get PW_ACCESS)" != "tailscale" ]; then
   die "This server already has its settings. To switch it to Tailscale, run: bash deploy/tailscale.sh"
+fi
+if [ "$HYBRID" = "1" ] && [ "$NEW_ENV" = "0" ] && [ "$(env_get PW_ACCESS)" != "hybrid" ]; then
+  die "This server already has its settings. To switch it to hybrid access, run: bash deploy/hybrid.sh"
 fi
 ensure_vapid
 ensure_sync_keys
@@ -174,6 +187,10 @@ echo
 echo "Next: open the address above and follow docs/guides/02-self-host-install.md, part 5 (first sign-in)."
 echo "LoyaltySync and BenefitSync are on: members connect loyalty programs and card issuers in Settings → Integrations"
 echo "(they sign in on the services' own pages at $(env_get PW_PUBLIC_URL)/loyaltysync/ and /benefitsync/; PointWise never sees a password)."
+if [ "$(env_get PW_ACCESS)" = "hybrid" ]; then
+  echo "Home network: point $(env_get PW_TAILSCALE_HOST) at $(lan_ip) in your router or Pi-hole DNS (docs/DEPLOYMENT_HYBRID.md)."
+  echo "Certificate renewal: bash deploy/launchd/install-agents.sh --tscert (macOS) or sudo bash deploy/systemd/install-timers.sh --tscert."
+fi
 if [ "$(env_get PW_ACCESS)" = "tailscale" ]; then
   echo "Phones: install Tailscale on each phone, sign in to the same tailnet, open the address, then follow docs/guides/07-phone-app.md."
 fi

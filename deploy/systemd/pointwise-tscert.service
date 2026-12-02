@@ -1,0 +1,12 @@
+[Unit]
+Description=PointWise: renew the Tailscale certificate for hybrid access (deploy/hybrid.sh --refresh)
+After=docker.service tailscaled.service
+
+[Service]
+Type=oneshot
+# tailscale cert needs root on Linux; the files are handed back to the owner of the checkout afterwards
+User=root
+WorkingDirectory=@DIR@
+ExecStart=/bin/bash @DIR@/deploy/hybrid.sh --refresh
+ExecStartPost=/bin/bash -c 'chown @USER@ @DIR@/deploy/certs/ts.crt @DIR@/deploy/certs/ts.key 2>/dev/null || true'
+TimeoutStartSec=10min

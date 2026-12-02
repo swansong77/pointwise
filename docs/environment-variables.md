@@ -190,7 +190,10 @@ These appear only in a server's `.env` ([`deploy/production.env.example`](../dep
 | `PW_PUBLIC_URL` | The address people type (no trailing slash). It sets `APP_URL`, `NEXTAUTH_URL`, `CORS_ORIGINS` and `LS_PUBLIC_URL`/`BS_PUBLIC_URL` |
 | `PW_SITE_ADDRESS` | What Caddy answers on: a host name for automatic HTTPS, or `http://host` |
 | `PW_HTTP_PORT`, `PW_HTTPS_PORT` | Host ports (80, 443) |
-| `PW_ACCESS`, `PW_BIND_PREFIX`, `PW_CADDYFILE`, `PW_TAILSCALE_HOST` | Tailscale access (`deploy/install.sh --tailscale`) |
+| `PW_ACCESS`, `PW_BIND_PREFIX`, `PW_CADDYFILE`, `PW_TAILSCALE_HOST` | Tailscale access (`deploy/install.sh --tailscale`: `PW_ACCESS=tailscale`) or hybrid access (`--hybrid` / `deploy/hybrid.sh`: `PW_ACCESS=hybrid`, `PW_CADDYFILE=Caddyfile.hybrid`, Caddy on every network with Tailscale's certificate) |
+| `PW_CERT_DIR` | Hybrid access: where the certificate for the ts.net name is kept (default `./deploy/certs`, mounted read-only into Caddy at `/certs`; never committed) |
+| `PW_LAN_ADDRESS` | Hybrid access: this server's LAN address, recorded for messages and checks (`deploy/hybrid.sh --refresh` updates it) |
+| `PW_PREVIOUS_*` | The settings before `deploy/tailscale.sh` or `deploy/hybrid.sh` changed them, so `--off` can restore them |
 | `PW_BACKEND_IMAGE`, `PW_FRONTEND_IMAGE`, `PW_LOYALTYSYNC_IMAGE`, `PW_BENEFITSYNC_IMAGE` | Pull prebuilt images instead of building on the server |
 
 ## Test-only

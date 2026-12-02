@@ -50,6 +50,12 @@ extension/dist/
 /backup-launchd.log
 /deploy-task.log
 /backup-task.log
+/tscert-launchd.log
+/.pw-production
+/.pointwise-commit
+/.release-*/
+/deploy/certs/*
+!/deploy/certs/.gitkeep
 
 # transfer settings (host and path of the other server)
 docker/transfer.env

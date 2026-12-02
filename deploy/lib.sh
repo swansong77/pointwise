@@ -17,10 +17,11 @@ need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but was not foun
 # docker compose against the production file and settings, from any folder
 pw_compose() { docker compose --project-directory "$PW_ROOT" --env-file "$PW_ENV_FILE" -f "$PW_COMPOSE_FILE" "$@"; }
 
-# the value of KEY in the settings file ("" when absent); quotes are removed
+# the value of KEY in the settings file ("" when absent); quotes are removed. Always succeeds, so X="$(env_get KEY)" is safe
+# under set -e with pipefail.
 env_get() {
   [ -f "$PW_ENV_FILE" ] || return 0
-  grep -E "^$1=" "$PW_ENV_FILE" | tail -n 1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//'
+  { grep -E "^$1=" "$PW_ENV_FILE" || true; } | tail -n 1 | cut -d= -f2- | sed -e 's/^"//' -e 's/"$//'
 }
 
 # set KEY to VALUE in the settings file (replaces the line, or adds it). The value is passed through the environment so it
@@ -203,6 +204,85 @@ ts_configure() {
   env_set VAPID_SUBJECT "https://$name"
 }
 
+# ── hybrid access: one https name on the home network and through Tailscale ─────
+# PointWise answers at https://<name>.tailXXXX.ts.net everywhere. Tailscale devices reach the name through MagicDNS (100.x);
+# devices on the home network reach the same name at this machine's LAN address (a DNS entry in the router, Pi-hole or a
+# hosts file). Caddy listens on every network with the certificate Tailscale issues for the name (tailscale cert), so cookies,
+# sign-in, passkeys and push behave the same on both. Plain http (http://192.168.1.x) is redirected to the name.
+
+# this machine's address on the home network (the interface of the default route), "" when it cannot be told
+lan_ip() {
+  if [ -n "${PW_LAN_IP:-}" ]; then printf '%s' "$PW_LAN_IP"; return 0; fi
+  local ifc ip=""
+  if [ "$(uname -s)" = Darwin ]; then
+    ifc="$(route -n get default 2>/dev/null | awk '/interface:/{print $2}')"
+    [ -n "$ifc" ] && ip="$(ipconfig getifaddr "$ifc" 2>/dev/null || true)"
+  elif command -v ip >/dev/null 2>&1; then
+    ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}')"
+  fi
+  printf '%s' "$ip"
+}
+
+# this machine's Tailscale IPv4 address ("" when Tailscale is not running)
+ts_ip() {
+  if [ -n "${PW_TS_IP:-}" ]; then printf '%s' "$PW_TS_IP"; return 0; fi
+  local cli; cli="$(ts_cli)" || return 0
+  "$cli" ip -4 2>/dev/null | head -n 1 || true
+}
+
+# where the certificate for the name is kept (mounted read-only into Caddy at /certs). A relative PW_CERT_DIR is inside the
+# PointWise folder (PW_DEPLOY_DIR when the scripts run from a staged copy, as scripts/promote-to-prod.sh does).
+cert_dir() {
+  local d; d="$(env_get PW_CERT_DIR)"; d="${d:-./deploy/certs}"
+  case "$d" in /*) printf '%s' "$d" ;; *) printf '%s/%s' "${PW_DEPLOY_DIR:-$PW_ROOT}" "${d#./}" ;; esac
+}
+
+# Gets (or renews) Tailscale's certificate for NAME into DIR/ts.crt and DIR/ts.key. Tailscale reuses a certificate until it
+# is close to expiry, so this is cheap to repeat. Linux needs root (or a Tailscale operator); sudo is tried without a prompt.
+# PW_TS_CERT_CMD replaces the command (tests).
+ts_cert() {
+  local name=$1 dir=$2 cli
+  mkdir -p "$dir"; chmod 700 "$dir"
+  if [ -n "${PW_TS_CERT_CMD:-}" ]; then
+    $PW_TS_CERT_CMD --cert-file "$dir/ts.crt" --key-file "$dir/ts.key" "$name" >/dev/null 2>&1 || return 1
+  else
+    cli="$(ts_cli)" || { warn "Tailscale was not found, so there is no certificate for $name."; return 1; }
+    if ! "$cli" cert --cert-file "$dir/ts.crt" --key-file "$dir/ts.key" "$name" >/dev/null 2>&1; then
+      if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null && sudo "$cli" cert --cert-file "$dir/ts.crt" --key-file "$dir/ts.key" "$name" >/dev/null 2>&1; then
+        sudo chown "$(id -u):$(id -g)" "$dir/ts.crt" "$dir/ts.key"
+      else
+        warn "Could not get the certificate for $name. Run this once on this machine (with sudo on Linux), then try again:"
+        echo "   $cli cert --cert-file $dir/ts.crt --key-file $dir/ts.key $name"
+        return 1
+      fi
+    fi
+  fi
+  chmod 600 "$dir/ts.key"; chmod 644 "$dir/ts.crt"
+  [ -s "$dir/ts.crt" ] && [ -s "$dir/ts.key" ]
+}
+
+# the day the certificate in DIR stops being valid ("" when there is none)
+cert_expiry() { [ -f "$1/ts.crt" ] || return 0; openssl x509 -noout -enddate -in "$1/ts.crt" 2>/dev/null | cut -d= -f2 || true; }
+
+# Settings for hybrid access at https://NAME. Caddy listens on ports 80 and 443 on every network (the firewall from
+# deploy/server-prep.sh keeps them to the home network and the tailnet).
+ts_configure_hybrid() {
+  local name=$1
+  env_set PW_ACCESS hybrid
+  env_set PW_PUBLIC_URL "https://$name"
+  env_set PW_SITE_ADDRESS "$name"
+  env_set PW_TAILSCALE_HOST "$name"
+  env_set PW_CADDYFILE Caddyfile.hybrid
+  env_set PW_BIND_PREFIX ""
+  env_set PW_HTTP_PORT "${PW_HTTP_PORT:-80}"
+  env_set PW_HTTPS_PORT "${PW_HTTPS_PORT:-443}"
+  env_set PW_LAN_ADDRESS "$(lan_ip)"
+  env_set VAPID_SUBJECT "https://$name"
+}
+
+# The settings keys a production .env must have with a real value (deploy/check-env.sh, scripts/promote-to-prod.sh)
+PW_REQUIRED_KEYS="PW_PUBLIC_URL PW_SITE_ADDRESS TZ POSTGRES_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET INTERNAL_API_SECRET NEXTAUTH_SECRET TOKEN_ENC_KEY BACKUP_PASSPHRASE LS_MASTER_KEY BS_MASTER_KEY LS_ADMIN_KEY BS_ADMIN_KEY LOYALTYSYNC_API_KEY LOYALTYSYNC_WEBHOOK_SECRET BENEFITSYNC_API_KEY BENEFITSYNC_WEBHOOK_SECRET VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY"
+
 check_docker() {
   need docker "Install Docker Engine: https://docs.docker.com/engine/install/"
   docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required (the 'docker compose' command). https://docs.docker.com/compose/install/"
@@ -245,6 +325,7 @@ prepare_ports() {
   hp="$(env_get PW_HTTP_PORT)"; hp="${hp:-80}"
   sp="$(env_get PW_HTTPS_PORT)"; sp="${sp:-443}"
   # Tailscale access: Caddy speaks plain HTTP on this machine only and Tailscale adds HTTPS, so it is the http case
+  # hybrid access (an https address with Tailscale's certificate) is the https case: it needs ports 80 and 443
   case "$(env_get PW_ACCESS):$(env_get PW_PUBLIC_URL)" in
     tailscale:*|*:http://*)
       if port_busy "$sp"; then

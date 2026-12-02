@@ -1,0 +1,52 @@
+# Reverse proxy for PointWise with hybrid access (bash deploy/hybrid.sh, or install.sh --hybrid): one https address,
+# https://<name>.tailXXXX.ts.net, on the home network and through Tailscale. The certificate is the one Tailscale issues for the
+# name (tailscale cert), kept in deploy/certs and mounted at /certs; deploy/hybrid.sh --refresh renews it. PW_TAILSCALE_HOST
+# comes from .env. Any plain-http request (http://192.168.1.x, or the name over http) is sent to the https address.
+{$PW_TAILSCALE_HOST} {
+	tls /certs/ts.crt /certs/ts.key
+
+	encode zstd gzip
+
+	# statement uploads can be large
+	request_body {
+		max_size 70MB
+	}
+
+	# the API reference is for developers; keep it off the address
+	@docs path /api/docs*
+	respond @docs "Not found" 404
+
+	# the sync services' own consent and approval pages (members type credentials and codes there, never into PointWise);
+	# their APIs stay on the internal network
+	handle_path /loyaltysync/* {
+		@pages path /connect/* /approve/* /oauth/callback /v1/runner/*
+		handle @pages {
+			reverse_proxy loyaltysync:4100
+		}
+		handle {
+			respond "Not found" 404
+		}
+	}
+	handle_path /benefitsync/* {
+		@pages path /connect/* /approve/* /oauth/callback /v1/runner/*
+		handle @pages {
+			reverse_proxy benefitsync:4200
+		}
+		handle {
+			respond "Not found" 404
+		}
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	reverse_proxy frontend:3000
+}
+
+# http://192.168.1.x and any other plain-http request: to the one https address (sign-in only works there)
+http:// {
+	redir https://{$PW_TAILSCALE_HOST}{uri} 308
+}

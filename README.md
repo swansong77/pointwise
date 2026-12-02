@@ -39,6 +39,7 @@ project-analysis/
 | [6. Getting started (for your household)](docs/guides/06-getting-started.md) | for the people who use it: add cards, spending, transactions and loyalty data, and what can be automatic |
 | [7. On your phone](docs/guides/07-phone-app.md) | PointWise as an app on iPhone and Android, with notifications, for free: private HTTPS through Tailscale |
 | [8. Move to another server](docs/guides/08-server-migration.md) | one command moves a running PointWise (your Mac, or an old server) to a new server: code, settings and all data, checked, with automatic rollback |
+| [Home server: LAN + Tailscale](docs/DEPLOYMENT_HYBRID.md) | a home server reached at one private `https://` name at home and through Tailscale: clean up old test installs, firewall, move your data, then promote updates with one command |
 
 **Fastest install on a fresh Linux server:** `curl -fsSL <raw address of deploy/get.sh> | sudo bash -s -- --domain your.name --admin-email you@example.com` (details in guide 2).
 

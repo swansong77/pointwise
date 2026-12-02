@@ -315,6 +315,8 @@ services:
     volumes:
       # Caddyfile.tailscale when PointWise is reached through Tailscale (deploy/tailscale.sh)
       - ./deploy/${PW_CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
+      # Caddyfile.hybrid: the certificate Tailscale issues for the ts.net name (deploy/hybrid.sh); unused by the other modes
+      - ${PW_CERT_DIR:-./deploy/certs}:/certs:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
