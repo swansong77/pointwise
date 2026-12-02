@@ -71,7 +71,8 @@ export class PushService {
     if (pub && priv) {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const wp = require('web-push') as WebPush;
-      wp.setVapidDetails(subject ?? 'mailto:alerts@pointwise.local', pub, priv);
+      // an empty value counts as unset: docker-compose.prod.yml passes VAPID_SUBJECT through as "" on a private http address
+      wp.setVapidDetails(subject || 'mailto:alerts@pointwise.local', pub, priv);
       this.webpush = wp;
       this.publicKey = pub;
     } else {

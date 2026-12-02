@@ -1,5 +1,7 @@
 # Moving PointWise to another server
 
+> **The automated way:** `bash deploy/migrate.sh` does every step below in one command, with checks and automatic rollback. See [Guide 8](guides/08-server-migration.md). This runbook explains the manual procedure and what depends on the address.
+
 Everything lives in Postgres, so a move is: prepare the new server, rehearse, freeze the old one, take a final backup, restore on the new one, verify, switch the address. Nothing on the old server is changed by a move, so you can always go back.
 
 ## 0. What changes with the new address

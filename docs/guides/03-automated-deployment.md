@@ -228,6 +228,9 @@ Anything members entered after the update started is lost; the restore also make
 
 ### Disaster: the server is gone
 
+If the old machine still runs, do not restore by hand: `bash deploy/migrate.sh` moves everything to the new server ([Guide 8](08-server-migration.md)). The steps below are for when it is gone.
+
+
 1. Build a new server (Guide 2, Part 1) and clone the repository.
 2. Put your saved `.env` in the project folder (`chmod 600 .env`). Do **not** generate a new one: the same `TOKEN_ENC_KEY` and `JWT_*` values keep stored logins readable and members signed in.
 3. `bash deploy/deploy.sh --no-pull --skip-backup` (builds and starts an empty stack).

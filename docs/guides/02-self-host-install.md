@@ -232,7 +232,7 @@ This is what each person does once. About 10 minutes.
 | Read logs | `docker compose -p pointwise-prod logs -f --tail 100 backend` (or `frontend`, `caddy`, `worker`) |
 | Stop or start | `docker compose -p pointwise-prod stop` / `start` (it also restarts itself after a reboot) |
 | Add an administrator | `bash deploy/make-admin.sh someone@example.com` |
-| Move to a new server | `docs/migration-runbook.md` |
+| Move to a new server | `bash deploy/migrate.sh --to you@new-server ...` ([Guide 8](08-server-migration.md)) |
 | Turn on a cloud AI model | add `ANTHROPIC_API_KEY=...` (or `OPENAI_API_KEY`, `GEMINI_API_KEY`) to `.env`, then `bash deploy/deploy.sh --no-pull`. These are paid by you to the provider and optional. |
 
 ### Turn on e-mail
@@ -258,6 +258,19 @@ Then apply it with `bash deploy/deploy.sh --no-pull`. Test with **Forgot passwor
 - Do not open any port except 80 and 443 (or none for choice C).
 - The `.env` file and `backups/` folder are private. They are in `.gitignore`; keep it that way.
 - Never turn the sample accounts back on: nothing in this stack creates them.
+
+## Move an existing PointWise to a new server
+
+When PointWise already runs somewhere (your Mac's development stack, or an older server), you do not install from scratch. Run
+one command on **that** machine instead, and it moves the code, the settings and all three databases to this server:
+
+```bash
+bash deploy/migrate.sh --to you@new-server --domain pointwise.example.com --check   # checks both machines, changes nothing
+bash deploy/migrate.sh --to you@new-server --domain pointwise.example.com           # shows the plan, asks, then moves it
+```
+
+The new server only needs Part 1 (Docker). [Guide 8](08-server-migration.md) covers what moves, every option, and what to do
+afterwards.
 
 ## When something goes wrong
 

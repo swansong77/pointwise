@@ -35,6 +35,9 @@ env_set() {
   rm -f "$tmp"
 }
 
+# "<table> <rows>" for every table of a database, sorted. deploy/migrate.sh compares it before and after a move.
+PW_COUNT_SQL="select table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from public.%I', table_name), false, true, '')))[1]::text from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by table_name"
+
 rand_hex() { openssl rand -hex "${1:-32}"; }
 
 # a password that satisfies the sign-up rules (10+ characters, a letter and a non-letter), easy to read aloud
