@@ -220,6 +220,7 @@ export class SyncService {
           status: link.status,
           consented: !!link.consentAt,
           termsReviewed: !!policy?.termsReviewed,
+          method: connector.meta.recipe?.method,
           risk,
           backoffUntil: state.backoffUntil,
           backoffSignal: state.backoffUntil && state.backoffUntil > now ? await this.lastSignal(linkId) : null,

@@ -5,6 +5,8 @@ module.exports = {
   moduleFileExtensions: ['ts', 'js', 'json'],
   testMatch: ['<rootDir>/test/unit/**/*.spec.ts'],
   transform: { '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json' }] },
+  // the browser extensions import their own modules as './x.js' (ES modules); map those to the .ts sources
+  moduleNameMapper: { '^\\./(capture|refresh|programs\\.generated)\\.js$': './$1' },
   collectCoverageFrom: ['src/domain/**/*.ts', 'src/ai/**/*.ts', 'src/**/*.service.ts', '!src/**/prisma.service.ts', '!src/jobs/mail.service.ts'],
   coverageDirectory: 'coverage/unit',
   coverageReporters: ['text-summary', 'lcov', 'json-summary'],

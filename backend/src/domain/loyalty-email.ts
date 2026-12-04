@@ -35,6 +35,14 @@ export interface ProgramRule {
   tiers: string[];
   /** where this rule set came from; all are unverified until a real sample confirms them */
   verified: false;
+  /**
+   * The browser extension's "Refresh" (docs/loyalty-extension.md): the account page that shows the balance, and whether the
+   * extension may open and read it on the member's click. `auto: false` when the program's terms forbid scripts or automatic
+   * devices (the member can still capture the page by hand); `note` says why (docs/balance-refresh-research.md).
+   */
+  refresh?: { url: string; auto: boolean; note?: string };
+  /** how the program's own pages label a balance ("Membership Rewards points"), for page captures; checked after the generic rules */
+  balanceLabels?: string[];
 }
 
 const T = (...t: string[]) => t;
@@ -62,10 +70,18 @@ export const PROGRAM_RULES: ProgramRule[] = [
   { programCode: 'CHOICE_PRIV', name: 'Choice Privileges', unit: 'points', domains: ['choicehotels.com', 'choiceprivileges.com'], tiers: T('Diamond', 'Platinum', 'Gold', 'Member'), verified: false },
   { programCode: 'BW_REWARDS', name: 'Best Western Rewards', unit: 'points', domains: ['bestwestern.com'], tiers: T('Diamond Select', 'Diamond', 'Platinum', 'Gold', 'Blue'), verified: false },
   { programCode: 'ACCOR_ALL', name: 'Accor Live Limitless', unit: 'points', domains: ['accor.com', 'all.accor.com'], tiers: T('Diamond', 'Platinum', 'Gold', 'Silver', 'Classic'), verified: false },
-  { programCode: 'AMEX_MR', name: 'American Express Membership Rewards', unit: 'points', domains: ['americanexpress.com', 'aexp.com'], tiers: T(), verified: false },
-  { programCode: 'CHASE_UR', name: 'Chase Ultimate Rewards', unit: 'points', domains: ['chase.com', 'jpmorgan.com'], tiers: T(), verified: false },
-  { programCode: 'C1_MILES', name: 'Capital One Miles', unit: 'miles', domains: ['capitalone.com'], tiers: T(), verified: false },
-  { programCode: 'CITI_TYP', name: 'Citi ThankYou Rewards', unit: 'points', domains: ['citi.com', 'citibank.com', 'thankyou.com'], tiers: T(), verified: false },
+  { programCode: 'AMEX_MR', name: 'American Express Membership Rewards', unit: 'points', domains: ['americanexpress.com', 'aexp.com'], tiers: T(), verified: false,
+    refresh: { url: 'https://global.americanexpress.com/rewards', auto: true },
+    balanceLabels: ['Membership Rewards® points', 'Membership Rewards points', 'available points', 'points available'] },
+  { programCode: 'CHASE_UR', name: 'Chase Ultimate Rewards', unit: 'points', domains: ['chase.com', 'jpmorgan.com'], tiers: T(), verified: false,
+    refresh: { url: 'https://ultimaterewardspoints.chase.com/home', auto: false, note: "Chase's terms of use forbid agents, robots, spiders and scripts. Open the page yourself and use Capture this page." },
+    balanceLabels: ['Ultimate Rewards® points', 'Ultimate Rewards points', 'available points', 'points available'] },
+  { programCode: 'C1_MILES', name: 'Capital One Miles', unit: 'miles', domains: ['capitalone.com'], tiers: T(), verified: false,
+    refresh: { url: 'https://myaccounts.capitalone.com/rewards', auto: false, note: "Capital One's online banking terms are reported to forbid robots or automatic devices that monitor or copy the service (not yet checked word for word). Open the page yourself and use Capture this page." },
+    balanceLabels: ['available miles', 'miles available', 'total miles', 'rewards balance'] },
+  { programCode: 'CITI_TYP', name: 'Citi ThankYou Rewards', unit: 'points', domains: ['citi.com', 'citibank.com', 'thankyou.com'], tiers: T(), verified: false,
+    refresh: { url: 'https://online.citi.com/US/ag/rewards-summary', auto: true },
+    balanceLabels: ['ThankYou® points', 'ThankYou points', 'available points', 'points available'] },
   { programCode: 'BILT_POINTS', name: 'Bilt Rewards', unit: 'points', domains: ['biltrewards.com', 'bilt.com'], tiers: T('Platinum', 'Gold', 'Silver', 'Blue'), verified: false },
   { programCode: 'WF_REWARDS', name: 'Wells Fargo Rewards', unit: 'points', domains: ['wellsfargo.com'], tiers: T(), verified: false },
   { programCode: 'BOA_POINTS', name: 'Bank of America Rewards', unit: 'points', domains: ['bankofamerica.com', 'ealerts.bankofamerica.com'], tiers: T(), verified: false },
@@ -129,6 +145,30 @@ const TRANSFER_RE = new RegExp(`(?:you )?transferred\\s+${NUM}\\s*${UNIT}`, 'i')
 const STATUS_INTRO = /(?:\byour\b[^.\n]{0,50}?\b(?:status|tier|membership level|level)\b(?: is|:)?|congratulations[^.]{0,40}?(?:reached|achieved|earned|are now|have been (?:promoted|upgraded) to)|welcome to|renewed (?:your )?(?:status|tier)?\s*(?:as|at|to)?|status (?:renewed|extended)[^.]{0,20}?)/i;
 const STATUS_THROUGH = new RegExp(`(?:through|until|valid through|expires?(?: on)?)\\s*${DATE}`, 'i');
 
+// words that mark a promotion rather than the member's balance ("Earn 60,000 bonus points")
+const PROMO_NEAR = /\b(?:earn(?:ed|s)?|bonus|up to|get|offer|spend|welcome|refer(?:ral)?|limited time|transfer partners?)\b/i;
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The balance next to one of the program's own labels on its account page: "Membership Rewards® points 12,345",
+ * "Available points: 12,345" or "12,345 ThankYou points". A number with promotional words just before it is skipped.
+ */
+export function programLabelBalance(program: ProgramRule, body: string): number | null {
+  for (const label of program.balanceLabels ?? []) {
+    const l = escapeRe(label).replace(/ /g, '\\s+');
+    const after = new RegExp(`${l}\\s*(?:balance)?\\s*(?::|is|-)?\\s*\\n?\\s*${NUM}(?![\\d,])`, 'gi');
+    const before = new RegExp(`(?<![\\d,])${NUM}\\s*\\n?\\s*${l}`, 'gi');
+    for (const re of [after, before]) {
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(body))) {
+        const lead = body.slice(Math.max(0, m.index - 30), m.index);
+        if (!PROMO_NEAR.test(lead) && !PROMO_NEAR.test(m[0])) return toInt(m[1]);
+      }
+    }
+  }
+  return null;
+}
+
 const parseDate = (s: string | undefined | null): Date | null => (s ? parseOfferDate(s.replace(/\./g, '')) : null);
 const snippet = (t: string, i: number, len = 160) => t.slice(Math.max(0, i - 40), i + len);
 
@@ -169,12 +209,18 @@ export function parseLoyaltyText(program: ProgramRule | null, subject: string, t
   };
 
   // balance
+  let balanceFound = false;
   for (const [rule, re, conf] of BALANCE_RES) {
     const m = re.exec(body);
     if (m) {
       add('balance', toInt(m[1]), rule, conf);
+      balanceFound = true;
       break;
     }
+  }
+  if (!balanceFound) {
+    const b = programLabelBalance(program, body);
+    if (b !== null) add('balance', b, 'balance.program-label', 80);
   }
   const pend = PENDING_RE.exec(body);
   if (pend) add('pendingBalance', toInt(pend[1]), 'balance.pending', 70);

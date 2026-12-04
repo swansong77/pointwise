@@ -5,14 +5,33 @@ Source: `extension/` (Manifest V3, plain TypeScript, no remote code, no bundler)
 ## What it does
 On your click, reads the **visible text** of the loyalty page you are viewing and sends it to **your own PointWise server** with an extension token. The server parses it with the same rules as emails (source "Browser extension", reliability 70), keeps only a hash and the resulting observations, and discards the text. Because parsing is server-side, rules can be improved without republishing the extension.
 
+## Refresh balances (AwardWallet-style, in your own browser)
+Under **Refresh balances** in the popup, tick the programs to refresh, confirm the terms note, then click **Refresh selected**. For each program, one at a time:
+1. Its account page opens in a tab.
+2. **If you are signed in,** the balance is read (the same visible-text capture as above) and sent to your PointWise. Then the tab closes.
+3. **If you are not signed in,** the tab comes forward, with a notification and a badge. Your browser's own password manager (Chrome, 1Password and the like) can fill in your saved sign-in. You finish any verification code or "are you human" check. Once the account page shows a balance, it is read. If you land on a dashboard, the extension goes back to the account page once.
+4. **If the site refuses** (access denied, too many requests), that program stops, the tab stays open so you can see why, and nothing is retried. If you don't sign in within 10 minutes, the program is skipped.
+
+You can close the popup; the refresh carries on in the background, and the popup lists each program's result. The first time, Chrome asks permission for the chosen programs' own sites, plus your PointWise address.
+
+Which programs refresh automatically is set per program (`refresh.auto` in `backend/src/domain/loyalty-email.ts`), from [the research](balance-refresh-research.md):
+
+| Program | Refresh |
+|---|---|
+| American Express Membership Rewards | automatic, on your click (Amex refuses PointWise Sync's automated browser) |
+| Citi ThankYou | automatic, on your click |
+| Chase Ultimate Rewards | by hand only: its terms forbid scripts. Open the page and use Capture this page |
+| Capital One Miles | by hand only, until its terms are checked word for word |
+
 ## What it never does
-Run in the background; read form fields, passwords, cookies or storage (inputs, textareas, selects, password fields, scripts and iframes are removed before reading); sign in to anything; send anything to a third party; act on pages outside the chosen program's own domains (the program list is generated from the backend table, so it cannot drift).
+Run on a timer or without your click; type, click or read anything on a sign-in page; store or read passwords, form fields, cookies or storage (inputs, textareas, selects, password fields, scripts and iframes are removed before reading); retry a page the site refused; send anything to a third party; act on pages outside the chosen program's own domains (the program list is generated from the backend table, so it cannot drift).
 
 ## Install (local, unpacked)
 1. `bash extension/build.sh` → `extension/dist`.
 2. Chrome/Edge: `chrome://extensions` → Developer mode → **Load unpacked** → `extension/dist`.
 3. In PointWise: Loyalty → Imports & conflicts → **Create extension token** (shown once; scope `loyalty:ingest`; expires in 90 days; at most 5 active; revocable).
-4. In the extension popup enter your PointWise address (https, or http for localhost) and the token, open your program's account page, choose the program, tick the terms note, **Capture this page**. The browser asks once for permission to contact your server only.
+4. For Refresh: rebuild (`bash extension/build.sh`) and click the reload arrow on the extension at `chrome://extensions` whenever it changes.
+5. In the extension popup enter your PointWise address (https, or http for localhost) and the token, open your program's account page, choose the program, tick the terms note, **Capture this page**. The browser asks once for permission to contact your server only.
 
 ## Security model
 - Token scope `loyalty:ingest` can post snapshots and nothing else (it cannot read your data; user endpoints answer 401); stored hashed; revoke at any time.

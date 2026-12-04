@@ -25,7 +25,7 @@ const programs: ProgramInfo[] = [
 
 maybe("TC-EXTN: extension capture helpers", () => {
   it("the extension's program list is generated from the backend table (no drift)", () => {
-    expect(PROGRAMS).toEqual(PROGRAM_RULES.map((r) => ({ code: r.programCode, name: r.name, domains: r.domains })));
+    expect(PROGRAMS).toEqual(PROGRAM_RULES.map((r) => ({ code: r.programCode, name: r.name, domains: r.domains, ...(r.refresh ? { refresh: r.refresh } : {}) })));
   });
   it("a page counts only on the program's own domain or its subdomains", () => {
     expect(hostMatches("www.marriott.com", ["marriott.com"])).toBe(true);

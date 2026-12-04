@@ -107,7 +107,7 @@ export class RunnerController {
     const policies = await this.prisma.providerPolicy.findMany({ where: { tier: 'AGENT' } });
     return this.recipes.list().map((r) => {
       const p = policies.find((x) => x.provider === r.provider);
-      return { provider: r.provider, name: r.name, service: r.service, hosts: r.hosts, verified: r.verified, source: r.source, prohibited: r.prohibited, termsNote: r.termsNote, defaultEngine: r.defaultEngine, engine: p?.engine ?? null, enabled: !!p?.termsReviewed, acceptedBy: p?.acceptedBy ?? null, acceptedAt: p?.acceptedAt ?? null, pages: r.pages.map((x) => x.name) };
+      return { provider: r.provider, name: r.name, service: r.service, hosts: r.hosts, verified: r.verified, source: r.source, prohibited: r.prohibited, method: r.method, termsNote: r.termsNote, defaultEngine: r.defaultEngine, engine: p?.engine ?? null, enabled: !!p?.termsReviewed, acceptedBy: p?.acceptedBy ?? null, acceptedAt: p?.acceptedAt ?? null, pages: r.pages.map((x) => x.name) };
     });
   }
 

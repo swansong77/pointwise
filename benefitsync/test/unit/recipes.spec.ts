@@ -14,6 +14,13 @@ describe('starter issuer recipes', () => {
     expect(files.map((f) => f.replace('.json', '')).sort()).toEqual(PROVIDERS.map((p) => p.code).filter((c) => !c.startsWith('MOCK_')).sort());
   });
 
+  it('sites that refuse automated browsers are extension-only; terms that forbid automation are by hand (docs/balance-refresh-research.md)', () => {
+    const p = files.map((f) => parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8'))));
+    const marked = Object.fromEntries(p.filter((r) => r.method && r.method !== 'agent').map((r) => [r.provider, r.method]));
+    expect(marked).toEqual({ AMEX: 'extension', CAPITAL_ONE: 'manual', CHASE: 'manual' });
+    for (const r of p) if (r.prohibited) expect(r.method).toBe('manual');
+  });
+
   it.each(files)('%s is valid, unverified, runs in the member\'s browser, and reads cards first', (f) => {
     const r = parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8')));
     expect(r.provider).toBe(f.replace('.json', ''));

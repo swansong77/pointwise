@@ -11,6 +11,7 @@
   "source": "starter",
   "termsNote": "Capital One Miles's terms of use were not reviewed for automated access. Many programs restrict it, and a site can lock or close an account it thinks is automated. Turning this on is your decision, for your own account.",
   "prohibited": false,
+  "method": "manual",
   "login": {
     "url": "https://verified.capitalone.com/auth/signin",
     "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i] || input[name*=\"email\" i], input[id*=\"email\" i], input[aria-label*=\"email\" i], input[aria-label*=\"member\" i], input[name*=\"login\" i], input[id*=\"login\" i]",

@@ -2,7 +2,8 @@
  * Pure helpers for the PointWise loyalty capture extension (no browser APIs, so they are unit-tested in Node).
  *
  * What the extension does, and does not do:
- *  - runs only when the member clicks "Capture this page" (activeTab), never in the background;
+ *  - runs only when the member clicks: "Capture this page" (activeTab), or "Refresh" (refresh.ts), which opens the
+ *    program's own account page in a tab the member can see and reads it once they are signed in; never on a timer;
  *  - only on a program's own domain (a page on any other site is refused);
  *  - reads the page's visible text, never form fields, cookies, storage or passwords;
  *  - sends the text to the member's OWN PointWise server with a revocable token that can only post loyalty
@@ -16,6 +17,8 @@ export interface ProgramInfo {
   code: string;
   name: string;
   domains: string[];
+  /** "Refresh" (refresh.ts): the account page with the balance; auto false = capture by hand only (note says why) */
+  refresh?: { url: string; auto: boolean; note?: string };
 }
 
 export interface Payload {
@@ -97,4 +100,24 @@ export function pageTextScript(): string {
   const clone = document.body.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('script,style,noscript,input,textarea,select,[type=password],iframe').forEach((n) => n.remove());
   return clone.innerText || clone.textContent || '';
+}
+
+export interface PostResult {
+  ok: boolean;
+  message: string;
+}
+
+/** Sends a capture to the member's PointWise server and turns the answer into one sentence. */
+export async function postSnapshot(server: string, token: string, payload: Payload, fetchFn: typeof fetch = fetch): Promise<PostResult> {
+  try {
+    const r = await fetchFn(`${server}/api/v1/loyalty/ingest/snapshot`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
+    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null };
+    if (r.status === 401) return { ok: false, message: 'PointWise did not accept the token. Create a new one in PointWise → Loyalty → Imports.' };
+    if (!r.ok) return { ok: false, message: body.message ?? `PointWise answered ${r.status}.` };
+    if (body.accepted === false) return { ok: false, message: body.reason ?? 'Nothing recognisable on this page.' };
+    if (body.unmatched) return { ok: false, message: body.unmatched };
+    return { ok: true, message: `Sent. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept as they were${body.conflicts ? `, ${body.conflicts} need your decision in PointWise` : ''}.` };
+  } catch {
+    return { ok: false, message: 'Could not reach your PointWise server. Check the address.' };
+  }
 }

@@ -19,6 +19,13 @@ describe('starter recipes', () => {
     expect(p.filter((r) => r.prohibited).map((r) => r.provider)).toEqual(['CHASE_UR']);
   });
 
+  it('sites that refuse automated browsers are extension-only; terms that forbid automation are by hand (docs/balance-refresh-research.md)', () => {
+    const p = files.map((f) => parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8'))));
+    const marked = Object.fromEntries(p.filter((r) => r.method && r.method !== 'agent').map((r) => [r.provider, r.method]));
+    expect(marked).toEqual({ AMEX_MR: 'extension', C1_MILES: 'manual', CHASE_UR: 'manual' });
+    for (const r of p) if (r.prohibited) expect(r.method).toBe('manual');
+  });
+
   it.each(files)('%s is valid, unverified, for LoyaltySync, and names a catalog program', (f) => {
     const r = parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8')));
     expect(r.provider).toBe(f.replace('.json', ''));

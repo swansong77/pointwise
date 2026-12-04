@@ -103,7 +103,7 @@ export class TenantController {
         // the governor runs a browser-agent or API connector only once its provider is turned on (terms reviewed)
         enabled: c.meta.tier === 'EMAIL' || !!p?.termsReviewed,
         engine: c.meta.engines ? (p?.engine ?? c.meta.defaultEngine ?? null) : null,
-        recipe: c.meta.recipe ? { verified: c.meta.recipe.verified, source: c.meta.recipe.source } : null,
+        recipe: c.meta.recipe ? { verified: c.meta.recipe.verified, source: c.meta.recipe.source, method: c.meta.recipe.method ?? 'agent' } : null,
       };
     });
     return { connectors: registered, catalog: this.catalog.list() };

@@ -1,0 +1,140 @@
+/**
+ * The extension's background worker: runs a "Refresh" the member started in the popup (refresh.ts explains the flow),
+ * so it carries on when the popup closes. One program at a time, in tabs the member can see.
+ */
+import { buildPayload, hostMatches, pageTextScript, postSnapshot, type ProgramInfo } from './capture.js';
+import { PROGRAMS } from './programs.generated.js';
+import { classifyPage, nextStep, POLL_MS, refreshable, type RefreshStatus } from './refresh.js';
+
+interface Tab { id?: number; url?: string; status?: string; windowId?: number }
+declare const chrome: {
+  runtime: { onMessage: { addListener(f: (msg: unknown, sender: unknown, reply: (r: unknown) => void) => boolean | void): void } };
+  storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> } };
+  tabs: { create(o: { url: string; active: boolean }): Promise<Tab>; get(id: number): Promise<Tab>; update(id: number, o: { active?: boolean; url?: string }): Promise<Tab>; remove(id: number): Promise<void> };
+  windows: { update(id: number, o: { focused: boolean }): Promise<unknown> };
+  scripting: { executeScript(o: { target: { tabId: number }; func: () => string }): Promise<Array<{ result?: string }>> };
+  notifications: { create(id: string, o: { type: 'basic'; iconUrl: string; title: string; message: string; requireInteraction?: boolean }): Promise<string>; clear(id: string): Promise<boolean> };
+  action: { setBadgeText(o: { text: string }): Promise<void>; setBadgeBackgroundColor(o: { color: string }): Promise<void> };
+};
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+let running = false;
+
+async function setStatus(s: RefreshStatus) {
+  const saved = await chrome.storage.local.get(['refreshStatus']);
+  const list = ((saved.refreshStatus as RefreshStatus[]) ?? []).filter((x) => x.code !== s.code);
+  list.push(s);
+  await chrome.storage.local.set({ refreshStatus: list });
+}
+
+const status = (p: ProgramInfo, state: RefreshStatus['state'], message: string) => setStatus({ code: p.code, name: p.name, state, message, at: new Date().toISOString() });
+
+/** The page's visible text, only when the tab is on the program's own secure site (otherwise nothing is read). */
+async function readText(tab: Tab, p: ProgramInfo): Promise<string | null> {
+  if (!tab.id || !tab.url) return null;
+  try {
+    const u = new URL(tab.url);
+    if (u.protocol !== 'https:' || !hostMatches(u.hostname, p.domains)) return null;
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pageTextScript });
+    return res?.result ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function refreshOne(p: ProgramInfo, server: string, token: string) {
+  const url = p.refresh!.url;
+  await status(p, 'opening', 'Opening the account page…');
+  let tab = await chrome.tabs.create({ url, active: false });
+  const tabId = tab.id!;
+  const started = Date.now();
+  let askedAt: number | null = null;
+  let wentBack = false;
+  const notifyId = `pw-refresh-${p.code}`;
+  try {
+    for (;;) {
+      await sleep(POLL_MS);
+      try {
+        tab = await chrome.tabs.get(tabId);
+      } catch {
+        await status(p, 'skipped', 'The tab was closed; skipped.');
+        return;
+      }
+      if (tab.status === 'loading') continue;
+      const text = await readText(tab, p);
+      const state = classifyPage(tab.url ?? '', text, p);
+      // after signing in, sites usually land on a dashboard: go back to the account page once
+      if (askedAt !== null && state === 'loading' && !wentBack && tab.url && new URL(tab.url).pathname !== new URL(url).pathname) {
+        wentBack = true;
+        await chrome.tabs.update(tabId, { url });
+        continue;
+      }
+      const step = nextStep(state, Date.now() - started, askedAt, p);
+      if (step.do === 'wait') {
+        if (step.ask) {
+          askedAt = Date.now();
+          await chrome.tabs.update(tabId, { active: true });
+          if (tab.windowId !== undefined) await chrome.windows.update(tab.windowId, { focused: true });
+          await chrome.action.setBadgeText({ text: '!' });
+          await chrome.notifications.create(notifyId, { type: 'basic', iconUrl: 'icons/icon-128.png', title: `Sign in to ${p.name}`, message: 'Your browser can fill in your saved sign-in. Finish any verification code; PointWise then reads the balance.', requireInteraction: true });
+          await status(p, 'sign-in', 'Waiting for you to sign in, in the tab that came forward.');
+        }
+        continue;
+      }
+      if (step.do === 'stop') {
+        await status(p, step.outcome, step.message);
+        return; // the tab stays open, so the member can see what the site showed
+      }
+      await status(p, 'reading', 'Reading the balance…');
+      const payload = await buildPayload(p, text ?? '', new Date());
+      if ('error' in payload) {
+        await status(p, 'failed', payload.error);
+        return;
+      }
+      const sent = await postSnapshot(server, token, payload);
+      await status(p, sent.ok ? 'read' : 'failed', sent.message);
+      if (sent.ok) await chrome.tabs.remove(tabId).catch(() => undefined);
+      return;
+    }
+  } finally {
+    await chrome.notifications.clear(notifyId).catch(() => false);
+  }
+}
+
+async function refreshAll(codes: string[]) {
+  if (running) return;
+  running = true;
+  try {
+    const saved = await chrome.storage.local.get(['server', 'token', 'acked']);
+    const server = saved.server as string | undefined;
+    const token = saved.token as string | undefined;
+    const acked = new Set((saved.acked as string[]) ?? []);
+    if (!server || !token) return;
+    const list = refreshable(PROGRAMS, codes).filter((p) => acked.has(p.code));
+    await chrome.storage.local.set({ refreshStatus: list.map((p) => ({ code: p.code, name: p.name, state: 'waiting', message: 'Waiting…', at: new Date().toISOString() })) });
+    await chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
+    for (const p of list) {
+      await chrome.action.setBadgeText({ text: '…' });
+      try {
+        await refreshOne(p, server, token);
+      } catch (e) {
+        await status(p, 'failed', `Something went wrong: ${(e as Error).message}`);
+      }
+    }
+  } finally {
+    running = false;
+    await chrome.action.setBadgeText({ text: '' });
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  const m = msg as { type?: string; codes?: unknown };
+  if (m?.type === 'refresh' && Array.isArray(m.codes)) {
+    if (running) {
+      reply({ started: false, reason: 'A refresh is already running.' });
+      return;
+    }
+    void refreshAll(m.codes.filter((c): c is string => typeof c === 'string'));
+    reply({ started: true });
+  }
+});

@@ -257,6 +257,11 @@ describe('SyncGovernor.decide', () => {
     expect(decide(g({ status: 'PENDING_CONSENT' })).reason).toBe('no member consent');
     expect(decide(g({ termsReviewed: false })).reason).toMatch(/terms not reviewed/);
     expect(decide(g({ tier: 'EMAIL', termsReviewed: false })).action).toBe('RUN');
+    // sites that refuse automated browsers, or whose terms forbid automation, are never run, even when turned on
+    expect(decide(g({ method: 'extension' }))).toMatchObject({ action: 'SKIP', reason: expect.stringMatching(/browser extension/) });
+    expect(decide(g({ method: 'manual', trigger: 'MANUAL' }))).toMatchObject({ action: 'SKIP', reason: expect.stringMatching(/terms forbid/) });
+    expect(decide(g({ method: 'manual', trigger: 'OVERRIDE' })).action).toBe('SKIP');
+    expect(decide(g({ method: 'agent' })).action).toBe('RUN');
     expect(decide(g({ openApproval: true })).reason).toMatch(/approval/);
     expect(decide(g({ backoffUntil: hours(3) })).reason).toMatch(/backing off/);
     expect(decide(g({ risk: 'HIGH' })).reason).toMatch(/manual sync only/);

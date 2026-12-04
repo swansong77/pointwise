@@ -70,7 +70,7 @@ export class RecipeConnector extends BaseConnector {
     super(recipe.provider, 'AGENT', kinds, recipe.hosts, undefined, Object.keys(recipe.actions ?? {}));
     this.meta.engines = ['LOCAL', 'HEADLESS'];
     this.meta.defaultEngine = recipe.defaultEngine;
-    this.meta.recipe = { name: recipe.name, verified: recipe.verified, source: recipe.source, prohibited: recipe.prohibited, termsNote: recipe.termsNote };
+    this.meta.recipe = { name: recipe.name, verified: recipe.verified, source: recipe.source, prohibited: recipe.prohibited, termsNote: recipe.termsNote, method: recipe.method };
   }
 
   engineFor(ctx: Pick<ConnectorContext, 'engine'>): Engine {

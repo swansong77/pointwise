@@ -329,7 +329,10 @@ function ExtensionSetup() {
   return (
     <Panel title="Browser extension" data-testid="extension-setup">
       <p className="mb-2 text-sm text-slate-600">
-        The extension reads the text of a loyalty page you are viewing, only when you click “Capture this page”, and sends it to this server. It never reads passwords or form fields and never signs in for you. Some programs’ terms restrict automated tools; you confirm that in the extension before the first capture. Install steps are in <code>docs/loyalty-extension.md</code>.
+        The extension reads the text of a loyalty page you are viewing when you click “Capture this page”, and sends it to this server. Its “Refresh balances” opens your chosen programs’ account pages in your own browser: if you are signed in it reads the balance; if not, the tab comes forward, your browser’s password manager can fill your sign-in and you finish any verification code. It never reads passwords or form fields, never types or clicks for you and never runs on a schedule. Some programs’ terms restrict automated tools; you confirm that in the extension before the first capture. Install steps are in <code>docs/loyalty-extension.md</code>.
+      </p>
+      <p className="mb-2 text-sm text-slate-600" data-testid="extension-refresh-methods">
+        Bank points: American Express and Citi can be refreshed this way. Chase and Capital One are by hand only (their terms forbid scripts): open the page yourself and click “Capture this page”. Why: <code>docs/balance-refresh-research.md</code>.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Token name" htmlFor="tk-name">

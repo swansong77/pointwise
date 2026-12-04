@@ -18,7 +18,7 @@ export interface SyncServiceStatus {
   /** programs in the service's catalog that have no recipe yet: the owner records one with teach mode */
   recordable?: Array<{ provider: string; name: string }>;
   /** enabled: the provider is turned on (its terms accepted); engine LOCAL = read in the member's own browser by PointWise Sync */
-  connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string } | null }>;
+  connectors: Array<{ provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; name: string; actions?: string[]; enabled?: boolean; engine?: 'LOCAL' | 'HEADLESS' | null; recipe?: { verified: boolean; source: string; method?: 'agent' | 'extension' | 'manual' } | null }>;
   links: Array<{ id: string; provider: string; tier: 'API' | 'EMAIL' | 'AGENT'; status: string; notice: string | null; actionUrl: string | null; loyaltyAccountId?: string | null; offerAccountId?: string | null; permissions?: string[]; lastEventAt: string | null; lastResultAt?: string | null; lastCheckedAt?: string | null; health?: LinkHealth | null; member?: string | null; username?: string | null }>;
 }
 /** The service's own view of a link (null when it could not be reached): a link stays ACTIVE while it backs off. */
@@ -130,7 +130,9 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
   const theirs = accts.filter((a) => a.profileId === memberId).sort((a, b) => Number(b.programCode === provider) - Number(a.programCode === provider) || a.programName.localeCompare(b.programName));
   const programName = s.connectors.find((c) => c.provider === provider)?.name ?? 'this program';
   const usable = s.connectors.filter((c) => c.enabled !== false);
-  const off = s.connectors.filter((c) => c.enabled === false);
+  // read only in the member's own browser (the PointWise extension) or by hand: never turned on for automated runs
+  const notAutomated = s.connectors.filter((c) => c.recipe?.method === 'extension' || c.recipe?.method === 'manual');
+  const off = s.connectors.filter((c) => c.enabled === false && !notAutomated.includes(c));
   const nameOf = (id: string | null) => accts.find((a) => a.id === id);
 
   return (
@@ -288,7 +290,7 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
         {!s.connectors.length ? <p className="mt-2 text-sm text-slate-600">No connectors are available on this {spec.name} yet.</p> : null}
         {s.connectors.find((c) => c.provider === form.connector.split(':')[0] && c.engine === 'LOCAL') ? (
           <p className="mt-2 text-sm text-slate-600" data-testid={`${service}-local-note`}>
-            This one is read by PointWise Sync in your own browser on your computer: you sign in there yourself, and no password is stored anywhere.
+            This one is read by PointWise Sync in your own browser on your computer. You sign in there yourself, or, if you allow it on the Connect page, PointWise Sync fills in your saved sign-in (kept encrypted by {spec.name} and handed only to your paired computer; untick it to delete it). Verification codes are always yours to enter.
           </p>
         ) : null}
         {off.length ? (
@@ -307,6 +309,21 @@ export function SyncServicePanel({ service }: { service: ServiceSpec['id'] }) {
               ))}
             </ul>
           </details>
+        ) : null}
+        {notAutomated.length ? (
+          <div className="mt-3 text-sm text-slate-600" data-testid={`${service}-not-automated`}>
+            <p>These are never read automatically:</p>
+            <ul className="mt-1 list-disc pl-5">
+              {notAutomated.map((c) => (
+                <li key={`${c.provider}:${c.tier}`}>
+                  {c.name}:{' '}
+                  {c.recipe?.method === 'extension'
+                    ? 'the site refuses automated browsers. Use Refresh in the PointWise browser extension, in your own browser.'
+                    : 'its terms forbid automated access. Open your account page and use Capture this page in the PointWise browser extension.'}
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         {s.recordable?.length ? (
           <details className="mt-3 text-sm text-slate-600" data-testid={`${service}-recordable`}>
