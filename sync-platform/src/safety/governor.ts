@@ -22,6 +22,8 @@ export interface GovernorInput {
   consented: boolean;
   /** API and AGENT connectors need the operator to have reviewed the provider's terms; EMAIL reads the member's own mailbox */
   termsReviewed: boolean;
+  /** recipe providers: how they may be read; 'extension' and 'manual' are never run automatically (recipe.ts) */
+  method?: 'agent' | 'extension' | 'manual';
   risk: Risk;
   backoffUntil: Date | null;
   /** what the site sent that started the back-off (the last failed run's signal); null when unknown */
@@ -54,6 +56,8 @@ export function decide(i: GovernorInput): Decision {
   if (i.status === 'PAUSED' && i.trigger !== 'RESUME') return { action: 'SKIP', reason: 'link paused until the member acts' };
   if (!i.consented || i.status === 'PENDING_CONSENT') return { action: 'SKIP', reason: 'no member consent' };
   if (i.tier !== 'EMAIL' && !i.termsReviewed) return { action: 'SKIP', reason: 'provider terms not reviewed: connector disabled' };
+  if (i.method === 'extension') return { action: 'SKIP', reason: 'this site refuses automated browsers: read it with the PointWise browser extension, in your own browser' };
+  if (i.method === 'manual') return { action: 'SKIP', reason: "this provider's terms forbid automated access: capture its page by hand" };
   if (i.openApproval) return { action: 'SKIP', reason: 'waiting for the member to complete an approval' };
   // a back-off after the site was not available (an outage, or a fault on our side) may be overridden by the member; one
   // after the site pushed back (a block, a rate limit, a CAPTCHA, a refused sign-in, a restriction) may not

@@ -5,7 +5,7 @@ Source: AwardWallet's own pages, retrieved 2026-11-25 (`/api`, `/api/account`, `
 ## How each gets its data
 | | AwardWallet | PointWise |
 |---|---|---|
-| Balance updates | Logs in to the program site "on your behalf" with stored (encrypted) credentials; also email parsing | The user's own mail, statements and browser session; manual entry. **No credentials, ever.** |
+| Balance updates | Logs in to the program site "on your behalf" with stored (encrypted) credentials; also email parsing | The user's own mail, statements and browser session; manual entry; the PointWise browser extension's **Refresh**, which opens your account pages in your own browser (your password manager signs you in, you do two-factor) and reads the balance ([balance-refresh research](balance-refresh-research.md)). PointWise itself never holds a bank password; the optional LoyaltySync/BenefitSync services keep one only if you allow saved sign-in for PointWise Sync. |
 | Auto-refresh | Yes, on a schedule (free: 2 updates per account per 24 h) | Only where the user's data arrives (email, statement, extension click); stale accounts get a clear "needs refresh" action |
 | Coverage | 600+ programs claimed | ~45 programs seeded (15 airlines, 8 hotels, 8 bank currencies and others); any custom program; email rules and extension extractors are data and **unverified** until real samples are supplied |
 | Cost | Free; Plus $49.99 per year; business API $4 per managed member per month | Free |

@@ -50,7 +50,7 @@ PointWise never signs in anywhere. It also has its own private forwarding addres
 | Email parser adapter | the mailbox connectors (`loyaltysync/src/connectors/email/email.connector.ts`) and `POST /v1/members/:id/email` for forwarded mail |
 | `SyncResult` | `sync-platform/src/events/contract.ts`: `linkId`, `accountId`, `providerCode`, `syncMethod` (`SCRAPE`, `OAUTH` or `EMAIL`), `balances`, `eliteStatus`, `benefits`, `rawSnapshotHash` |
 | Priority queue | `PRIORITY` in `sync/scheduler.service.ts` |
-| Local-only mode | PointWise Sync (`sync-runner/`): you sign in in your own browser, and no password is stored |
+| Local-only mode | PointWise Sync (`sync-runner/`): you sign in in your own browser; a password is stored only if you allow saved sign-in (encrypted, released to your paired computer per run). Sites that refuse automated browsers (Amex) are read by the browser extension's Refresh instead |
 
 ## SyncResult and rawSnapshotHash
 

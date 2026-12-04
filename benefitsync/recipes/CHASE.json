@@ -11,6 +11,7 @@
   "source": "starter",
   "termsNote": "Chase's terms of use list \"agents, including AI agents or agentic AI, robots, spiders, scripts\" as unauthorized use and require agent traffic to be labelled. Automating your Chase account would likely breach them, and Chase may restrict the account.",
   "prohibited": true,
+  "method": "manual",
   "login": {
     "url": "https://secure.chase.com/web/auth/dashboard",
     "username": "input[autocomplete=\"username\"], input[type=\"email\"], input[name*=\"user\" i], input[id*=\"user\" i]",

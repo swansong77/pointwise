@@ -186,7 +186,11 @@ export const PROGRAMS: ProgramInfo[] = [
     "domains": [
       "americanexpress.com",
       "aexp.com"
-    ]
+    ],
+    "refresh": {
+      "url": "https://global.americanexpress.com/rewards",
+      "auto": true
+    }
   },
   {
     "code": "CHASE_UR",
@@ -194,14 +198,24 @@ export const PROGRAMS: ProgramInfo[] = [
     "domains": [
       "chase.com",
       "jpmorgan.com"
-    ]
+    ],
+    "refresh": {
+      "url": "https://ultimaterewardspoints.chase.com/home",
+      "auto": false,
+      "note": "Chase's terms of use forbid agents, robots, spiders and scripts. Open the page yourself and use Capture this page."
+    }
   },
   {
     "code": "C1_MILES",
     "name": "Capital One Miles",
     "domains": [
       "capitalone.com"
-    ]
+    ],
+    "refresh": {
+      "url": "https://myaccounts.capitalone.com/rewards",
+      "auto": false,
+      "note": "Capital One's online banking terms are reported to forbid robots or automatic devices that monitor or copy the service (not yet checked word for word). Open the page yourself and use Capture this page."
+    }
   },
   {
     "code": "CITI_TYP",
@@ -210,7 +224,11 @@ export const PROGRAMS: ProgramInfo[] = [
       "citi.com",
       "citibank.com",
       "thankyou.com"
-    ]
+    ],
+    "refresh": {
+      "url": "https://online.citi.com/US/ag/rewards-summary",
+      "auto": true
+    }
   },
   {
     "code": "BILT_POINTS",

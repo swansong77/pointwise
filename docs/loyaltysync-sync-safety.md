@@ -133,7 +133,7 @@ The audit log records every sync attempt (including the governor's refusals and 
 Browser-agent recipes ([sync-recipes-and-runner.md](sync-recipes-and-runner.md)) run on one of two engines. Every rule above applies to both, because the governor decides before either one runs.
 
 - **LOCAL (PointWise Sync on the member's own computer).**
-  - The member signs in, answers MFA and completes any CAPTCHA themselves, in a visible Chrome window that comes forward and says what to do. No password is stored anywhere.
+  - The member signs in, answers MFA and completes any CAPTCHA themselves, in a visible Chrome window that comes forward and says what to do. No password is stored, unless you tick **Let PointWise Sync fill in my sign-in** on the Connect page: then the service keeps it encrypted (envelope encryption with the service's master key), releases it only to your paired computer for one run (audited), and deletes it when you untick the box.
   - The runner reports only plain record values or one signal, and the service refuses anything else.
   - If no runner has been seen for two minutes, the run fails fast and backs off.
   - A job the member did not finish in time (fifteen minutes by default) counts as a session expiry, so the member is asked again. It is never retried in a loop.

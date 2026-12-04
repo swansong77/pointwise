@@ -26,7 +26,7 @@ export interface ConnectorMeta {
   engines?: Engine[];
   defaultEngine?: Engine;
   /** recipe connectors: whether the selectors were confirmed on the real site, and where they came from */
-  recipe?: { name: string; verified: boolean; source: 'starter' | 'recorded'; prohibited: boolean; termsNote: string };
+  recipe?: { name: string; verified: boolean; source: 'starter' | 'recorded'; prohibited: boolean; termsNote: string; method?: 'agent' | 'extension' | 'manual' };
 }
 
 /** Where a browser-agent run happens: in the member's own browser (local runner) or headless in the service. */

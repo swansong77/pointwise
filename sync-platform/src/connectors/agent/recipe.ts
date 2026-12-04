@@ -55,6 +55,15 @@ export const RecipeSchema = z.object({
   termsNote: z.string().max(600),
   /** the provider's terms explicitly forbid automated access (shown as a stronger warning) */
   prohibited: z.boolean().default(false),
+  /**
+   * How this provider can be read (docs/balance-refresh-research.md):
+   *   agent      PointWise Sync or the headless engine may sign in and read it (when the owner turns it on)
+   *   extension  the site refuses automated browsers: only the PointWise browser extension, in the member's own
+   *              browser and on their click, reads it; no automated run is ever scheduled
+   *   manual     the terms forbid automated access: the member captures the page by hand (or e-mail); never automated
+   * Absent means agent.
+   */
+  method: z.enum(['agent', 'extension', 'manual']).optional(),
   login: z.object({
     url: z.string().url(),
     username: Css,

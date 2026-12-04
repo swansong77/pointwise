@@ -51,7 +51,7 @@ Neither engine works around a site:
 - **Nothing solves a CAPTCHA or skips a verification code.** You do it.
 - **The browser is honest:** a normal user agent, with no stealth or fingerprint tricks.
 - **A runner reports only plain values:** records of the recipe's kinds, or one signal. The service refuses anything else (`RunnerResultSchema`).
-- **The runner never sees or sends a password.** It never types into the page either: teach mode records which field you typed into, never what you typed.
+- **Passwords.** By default the runner never sees a password: you sign in yourself. If you allow saved sign-in on the Connect page, the job for one run carries it (unless you tick **Let PointWise Sync fill in my sign-in** on the Connect page: then the service keeps it encrypted (envelope encryption with the service's master key), releases it only to your paired computer for one run (audited), and deletes it when you untick the box); the runner types it in and never writes it to disk. Teach mode records which field you typed into, never what you typed.
 
 ## Turning a program on
 

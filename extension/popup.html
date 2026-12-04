@@ -18,6 +18,12 @@
   <label class="check"><input id="ack" type="checkbox" /> I understand some programs' terms restrict automated tools. This reads only the page I am viewing, on my click.</label>
   <button id="capture" type="button">Capture this page</button>
   <p id="status" role="status" aria-live="polite"></p>
+  <h2>Refresh balances</h2>
+  <p class="note">Opens each program's account page in a tab. If you are signed in, the balance is read and the tab closes. If not, the tab comes forward: your browser can fill in your saved sign-in, and you finish any verification code. Nothing is typed or clicked for you, and nothing runs on a schedule.</p>
+  <div id="refresh-list"></div>
+  <label class="check"><input id="refresh-ack" type="checkbox" /> I have read these programs' terms note. Opening and reading my own account pages, on my click, is my decision.</label>
+  <button id="refresh" type="button">Refresh selected</button>
+  <ul id="refresh-status" aria-live="polite"></ul>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

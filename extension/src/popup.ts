@@ -1,9 +1,11 @@
-import { buildPayload, checkCapture, normalizeServer, pageTextScript, programForHost, tokenLooksValid } from './capture.js';
+import { buildPayload, checkCapture, normalizeServer, pageTextScript, postSnapshot, programForHost, tokenLooksValid } from './capture.js';
 import { PROGRAMS } from './programs.generated.js';
+import { originsFor, refreshable, type RefreshStatus } from './refresh.js';
 
 // Minimal typing for the browser extension API (no external type package needed).
 declare const chrome: {
-  storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> } };
+  storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> }; onChanged: { addListener(f: (changes: Record<string, unknown>) => void): void } };
+  runtime: { sendMessage(m: unknown): Promise<{ started?: boolean; reason?: string } | undefined> };
   tabs: { query(q: { active: boolean; currentWindow: boolean }): Promise<Array<{ id?: number; url?: string }>> };
   scripting: { executeScript(o: { target: { tabId: number }; func: () => string }): Promise<Array<{ result?: string }>> };
   permissions: { request(p: { origins: string[] }): Promise<boolean> };
@@ -54,19 +56,50 @@ async function capture() {
   const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: pageTextScript });
   const payload = await buildPayload(check.program, res?.result ?? '', new Date());
   if ('error' in payload) return say(payload.error, 'error');
-  try {
-    const r = await fetch(`${server}/api/v1/loyalty/ingest/snapshot`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
-    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null };
-    if (r.status === 401) return say('PointWise did not accept the token. Create a new one in PointWise → Loyalty → Imports.', 'error');
-    if (!r.ok) return say(body.message ?? `PointWise answered ${r.status}.`, 'error');
-    if (body.accepted === false) return say(body.reason ?? 'Nothing recognisable on this page.', 'error');
-    if (body.unmatched) return say(body.unmatched, 'error');
-    say(`Sent. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept as they were${body.conflicts ? `, ${body.conflicts} need your decision in PointWise` : ''}.`, 'ok');
-  } catch {
-    say('Could not reach your PointWise server. Check the address.', 'error');
-  }
+  const sent = await postSnapshot(server, token, payload);
+  say(sent.message, sent.ok ? 'ok' : 'error');
+}
+
+// ── Refresh balances ────────────────────────────────────────────────────────────
+const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const REFRESH_PROGRAMS = PROGRAMS.filter((p) => p.refresh);
+
+async function renderRefresh() {
+  const saved = await chrome.storage.local.get(['refreshCodes', 'refreshStatus']);
+  const chosen = new Set((saved.refreshCodes as string[]) ?? []);
+  $('refresh-list').innerHTML = REFRESH_PROGRAMS.map((p) =>
+    p.refresh!.auto
+      ? `<label class="check"><input type="checkbox" data-code="${p.code}" ${chosen.has(p.code) ? 'checked' : ''}/> ${esc(p.name)}</label>`
+      : `<p class="note muted">${esc(p.name)}: by hand only. ${esc(p.refresh!.note ?? '')}</p>`).join('');
+  const list = (saved.refreshStatus as RefreshStatus[]) ?? [];
+  $('refresh-status').innerHTML = list.map((s) => `<li class="${s.state === 'read' ? 'ok' : ['blocked', 'failed', 'not-signed-in', 'no-balance'].includes(s.state) ? 'error' : 'info'}"><b>${esc(s.name)}</b>: ${esc(s.message)}</li>`).join('');
+}
+
+async function startRefresh() {
+  const server = normalizeServer($<HTMLInputElement>('server').value);
+  const token = $<HTMLInputElement>('token').value.trim();
+  if (!server) return say('Enter your PointWise address (https, or http://localhost).', 'error');
+  if (!tokenLooksValid(token)) return say('Paste the extension token from PointWise (it starts with pw_pat_).', 'error');
+  const codes = Array.from(document.querySelectorAll<HTMLInputElement>('#refresh-list input[data-code]')).filter((i) => i.checked).map((i) => i.dataset.code!);
+  const programs = refreshable(PROGRAMS, codes);
+  if (!programs.length) return say('Choose at least one program to refresh.', 'error');
+  if (!$<HTMLInputElement>('refresh-ack').checked) return say('Tick the box to confirm you have read the programs\' terms note.', 'error');
+  // the server, plus each chosen program's own domains (asked once; nothing else)
+  if (!(await chrome.permissions.request({ origins: [`${server}/*`, ...originsFor(programs)] }))) return say('The permission to open those sites was declined.', 'error');
+  const saved = await chrome.storage.local.get(['acked']);
+  const acked = new Set((saved.acked as string[]) ?? []);
+  for (const p of programs) acked.add(p.code);
+  await chrome.storage.local.set({ server, token, refreshCodes: codes, acked: [...acked] });
+  const r = await chrome.runtime.sendMessage({ type: 'refresh', codes });
+  if (r && r.started === false) return say(r.reason ?? 'A refresh is already running.', 'error');
+  say('Refreshing. You can close this; tabs that need you will come forward.', 'ok');
 }
 
 $('capture').addEventListener('click', () => void capture());
+$('refresh').addEventListener('click', () => void startRefresh());
 $('program').addEventListener('change', () => void load().catch(() => undefined));
+chrome.storage.onChanged.addListener((changes) => {
+  if ('refreshStatus' in changes) void renderRefresh();
+});
 void load();
+void renderRefresh();

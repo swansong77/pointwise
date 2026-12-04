@@ -61,6 +61,9 @@ export class AdminController {
     );
     const code = provider.toUpperCase().slice(0, 40);
     if (b.engine && t !== 'AGENT') throw new BadRequestException('engine applies to browser-agent providers only');
+    const method = this.registry.get(code, t)?.meta.recipe?.method;
+    if (b.termsReviewed && method && method !== 'agent')
+      throw new BadRequestException(method === 'extension' ? `${code} refuses automated browsers: it is read with the PointWise browser extension only, so it cannot be turned on for automated runs` : `${code}'s terms forbid automated access: it cannot be turned on for automated runs`);
     const accepted = b.termsReviewed && b.acceptedBy ? { acceptedBy: b.acceptedBy, acceptedAt: new Date() } : b.termsReviewed === false ? { acceptedBy: null, acceptedAt: null } : {};
     const policy = await this.prisma.providerPolicy.upsert({
       where: { provider_tier: { provider: code, tier: t } },
