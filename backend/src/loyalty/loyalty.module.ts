@@ -10,7 +10,7 @@ import { NotificationsModule, NotificationsService } from '../notifications/noti
 import { alertText, alertThreshold } from '../domain/loyalty-expiration';
 import { certState, isLive } from '../domain/loyalty-assets';
 import { expiryPriority } from '../domain/loyalty-expiry-dashboard';
-import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateStatusDto } from './loyalty.dto';
+import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, ProgramCreditDto, ProgramCreditQuery, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
 import { CreditInfo, LoyaltyService } from './loyalty.service';
 import { LoyaltyIngestModule } from './loyalty-ingest.service';
 
@@ -57,6 +57,20 @@ export class LoyaltyController {
   }
   @Get('expirations') expirations(@CurrentUser() u: AuthUser) {
     return this.svc.expirations(u.sub);
+  }
+
+  // program credits: each program's credits, apart from its points
+  @Get('program-credits') programCredits(@CurrentUser() u: AuthUser, @Query() q: ProgramCreditQuery) {
+    return this.svc.programCredits(u.sub, q.memberId);
+  }
+  @Post('program-credits') createProgramCredit(@CurrentUser() u: AuthUser, @Body() dto: ProgramCreditDto) {
+    return this.svc.createProgramCredit(u.sub, dto);
+  }
+  @Patch('program-credits/:id') updateProgramCredit(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateProgramCreditDto) {
+    return this.svc.updateProgramCredit(u.sub, id, dto);
+  }
+  @Delete('program-credits/:id') @HttpCode(204) deleteProgramCredit(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.deleteProgramCredit(u.sub, id);
   }
 
   // certificates

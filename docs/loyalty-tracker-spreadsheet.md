@@ -173,7 +173,8 @@ The requirements named four tables. They are existing PointWise models, extended
 
 | Feature | Where |
 |---|---|
-| Household Loyalty Summary: bank programs, airlines, hotels, others, certificates, cash back, by member | `GET /loyalty/summary`; Loyalty overview, Loyalty → Hotels and Bank Rewards |
+| Household Loyalty Summary: bank programs, airlines, hotels, others, certificates, program credits (their own line, never part of certificates), cash back, by member | `GET /loyalty/summary`; Loyalty overview, Loyalty → Hotels and Bank Rewards |
+| Program credits: each program's credits listed one by one (type, balance, yearly value and reset rule, expiry, member, source card), with the program's points value beside them, never added into it. Filter by member; add, edit, mark used or expired, delete | `GET/POST /loyalty/program-credits`, `PATCH/DELETE /loyalty/program-credits/:id`; Loyalty → Program credits |
 | Expiration dashboard with 30 / 60 / 90 / 180-day buckets, colours, priority score, value lost and a suggestion for each item | `GET /loyalty/expiration-dashboard`; Certificates → Expirations |
 | Certificates by kind, with reserve and mark-used | Certificates → Free Nights / Companion / Upgrades / Travel Credits |
 | Cash-back balances | `GET/PUT /loyalty/cashback`; Loyalty → Shopping Programs |

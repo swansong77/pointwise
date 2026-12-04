@@ -245,7 +245,8 @@ export class ChiefService {
         pointsCents: val.byCategory.points,
         benefitsCents: totals.realizedBenefitCents,
         certificatesCents: val.byCategory.certificates,
-        travelCreditsCents: val.byCategory.credits,
+        // card benefit credits and credits held with a loyalty program
+        travelCreditsCents: val.byCategory.credits + val.byCategory.programCredits,
         offersAvailableCents: scoreSig.offers.availableCents,
         expiringAssetsCents: items.reduce((s, i) => s + i.impact.atRiskCents, 0),
         recentSavingsCents: thisMonth,

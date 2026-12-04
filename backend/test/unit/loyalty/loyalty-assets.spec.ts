@@ -133,6 +133,12 @@ describe("TC-VAL: asset valuation", () => {
     expect(v.expiredCents).toBe(8_000);
     expect(v.recoveredCents).toBe(40_000);
   });
+  it("program credits (travel credits held with a program) are their own category, at their cash balance, not certificates", () => {
+    const v = valueAssets(vin({ certificates: [vcert(), vcert({ id: "tb", category: "TRAVEL_CREDIT", name: "TravelBank cash", valueCents: 5_000, potentialValueCents: 10_000 }), vcert({ id: "used", category: "TRAVEL_CREDIT", status: "USED", valueCents: 9_999, usedAt: d("2026-06-01") })] }));
+    expect(v.byCategory.certificates).toBe(30_000);
+    expect(v.byCategory.programCredits).toBe(5_000);
+    expect(v.currentCents).toBe(35_000);
+  });
   it("certificates: available counts (quantity applied), expiring is at risk, lapsed is expired, used this year is recovered", () => {
     const v = valueAssets(vin({ certificates: [vcert({ quantity: 2 }), vcert({ id: "x", expiresAt: d("2027-01-10") }), vcert({ id: "y", expiresAt: d("2026-09-01") }), vcert({ id: "z", status: "USED", usedAt: d("2026-06-01") }), vcert({ id: "old", status: "USED", usedAt: d("2024-06-01") })] }));
     expect(v.byCategory.certificates).toBe(90_000);

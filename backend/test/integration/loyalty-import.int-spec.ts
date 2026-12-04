@@ -179,12 +179,14 @@ describe('TC-LTI: Google Sheets', () => {
 });
 
 describe('TC-LTI: tracker views', () => {
-  it('household summary groups bank, hotel and other programs, certificates and cash back', async () => {
+  it('household summary groups bank, hotel and other programs, certificates, program credits and cash back', async () => {
     const s = (await get('/loyalty/summary').expect(200)).body;
     expect(s.bank.map((b: { code: string }) => b.code)).toEqual(['AMEX_MR']);
     expect(s.hotels[0]).toMatchObject({ code: 'HH_HONORS', points: 260_000 });
     expect(s.other[0]).toMatchObject({ program: 'Corner Bakery Club' });
-    expect(s.certificates).toMatchObject({ count: 2, valueCents: 72_500 });
+    // the TravelBank credit is a program credit, not a certificate
+    expect(s.certificates).toMatchObject({ count: 1, valueCents: 60_000 });
+    expect(s.credits).toMatchObject({ count: 1, valueCents: 12_500, byProgram: [{ program: 'United', count: 1, valueCents: 12_500 }] });
     expect(s.cashback).toMatchObject({ balanceCents: 6_020 });
     expect(s.byMember.map((m: { member: string }) => m.member).sort()).toEqual([me, 'Sam'].sort());
   });
@@ -359,5 +361,59 @@ describe('TC-LTI: v2 tracker (nine tabs, Me / Spouse, Credits)', () => {
     expect((job.rows as Array<{ kind: string; message: string }>).find((r) => r.kind === 'CREDIT' && r.message.startsWith('updates'))!.message).toBe('updates the balance ($50.00 → $25.00)');
     const res = await post(`/imports/loyalty/${job.id}/commit`, {}, t).expect(201);
     expect(res.body).toMatchObject({ creditsUpdated: 1, failed: [] });
+  });
+
+  it('the Loyalty page lists each program\'s credits separately from its points, per member', async () => {
+    const accts = (await get('/loyalty/accounts', t).expect(200)).body as Array<{ programName: string; valueCents: number; balance: number }>;
+    const frontierPoints = accts.filter((a) => a.programName === 'Frontier Miles').reduce((s, a) => s + a.valueCents, 0);
+    const v = (await get('/loyalty/program-credits', t).expect(200)).body;
+    const frontier = v.programs.find((p: { program: string }) => p.program === 'Frontier Miles');
+    // the program's points value is its accounts' value, untouched by its credits
+    expect(frontier).toMatchObject({ accounts: 2, pointsValueCents: frontierPoints, creditsCents: 2_500 });
+    // two Flight credits for the same member, from two cards: two lines
+    expect(frontier.credits.map((c: { member: string; type: string; source: string; balanceCents: number; annualCents: number | null; resets: string | null }) => [c.member, c.type, c.source, c.balanceCents, c.annualCents, c.resets])).toEqual([
+      [primary, 'Flight credit', 'Frontier card', 2_500, 10_000, 'Calendar year'],
+      [primary, 'Flight credit', 'Another card', 0, null, null],
+    ]);
+    const sw = v.programs.find((p: { program: string }) => p.program === 'Southwest Rapid Rewards');
+    expect(sw).toMatchObject({ accounts: 0, pointsValueCents: 0, creditsCents: 12_345, credits: [expect.objectContaining({ member: 'Sam', type: 'Travel Funds', notes: 'No expiration' })] });
+    expect(v.totals).toMatchObject({ creditsCents: 2_500 + 12_345 });
+    // Sam only
+    const sam = (await get('/household/members', t).expect(200)).body.find((m: { nickname: string }) => m.nickname === 'Sam').id;
+    const mine = (await get(`/loyalty/program-credits?memberId=${sam}`, t).expect(200)).body;
+    expect(mine.programs.flatMap((p: { credits: Array<{ member: string }> }) => p.credits.map((c) => c.member))).toEqual(['Sam']);
+    expect(mine.totals.creditsCents).toBe(12_345);
+    // the summary and the valuation keep credits apart from certificates
+    const summary = (await get('/loyalty/summary', t).expect(200)).body;
+    expect(summary.credits).toMatchObject({ count: 3, valueCents: 14_845 });
+    expect(summary.certificates.byCategory.map((c: { category: string }) => c.category)).not.toContain('TRAVEL_CREDIT');
+    expect((await get('/loyalty/valuation', t).expect(200)).body.byCategory.programCredits).toBe(14_845);
+  });
+
+  it('a credit can be added, edited, marked used and deleted from the Loyalty page; points never change', async () => {
+    const before = ((await get('/loyalty/accounts', t).expect(200)).body as Array<{ id: string; balance: number }>).map((a) => [a.id, a.balance]);
+    const sam = (await get('/household/members', t).expect(200)).body.find((m: { nickname: string }) => m.nickname === 'Sam').id;
+    const created = (await post('/loyalty/program-credits', { profileId: sam, programName: 'Frontier Miles', type: 'Flight credit', balanceCents: 4_000, annualCents: 5_000, resets: 'Card anniversary', source: 'Frontier card', expiresAt: inDays(20).toISOString() }, t).expect(201)).body;
+    let frontier = (await get('/loyalty/program-credits', t).expect(200)).body.programs.find((p: { program: string }) => p.program === 'Frontier Miles');
+    expect(frontier.credits.find((c: { id: string }) => c.id === created.id)).toMatchObject({ member: 'Sam', balanceCents: 4_000, annualCents: 5_000, resets: 'Card anniversary', expiringSoon: true, band: 'RED' });
+    expect(frontier).toMatchObject({ creditsCents: 6_500, expiringSoonCents: 4_000 });
+    // edit: balance and reset rule; the yearly value and notes are kept
+    await api(app).patch(`${V}/loyalty/program-credits/${created.id}`).set(bearer(t)).send({ balanceCents: 1_500, resets: 'Calendar year', expiresAt: null }).expect(200);
+    frontier = (await get('/loyalty/program-credits', t).expect(200)).body.programs.find((p: { program: string }) => p.program === 'Frontier Miles');
+    expect(frontier.credits.find((c: { id: string }) => c.id === created.id)).toMatchObject({ balanceCents: 1_500, annualCents: 5_000, resets: 'Calendar year', expiresAt: null, expiringSoon: false });
+    // used: still listed, no longer counted
+    await api(app).patch(`${V}/loyalty/program-credits/${created.id}`).set(bearer(t)).send({ status: 'USED' }).expect(200);
+    frontier = (await get('/loyalty/program-credits', t).expect(200)).body.programs.find((p: { program: string }) => p.program === 'Frontier Miles');
+    expect(frontier.credits.find((c: { id: string }) => c.id === created.id)).toMatchObject({ status: 'USED', live: false });
+    expect(frontier.creditsCents).toBe(2_500);
+    await api(app).delete(`${V}/loyalty/program-credits/${created.id}`).set(bearer(t)).expect(204);
+    await api(app).delete(`${V}/loyalty/program-credits/${created.id}`).set(bearer(t)).expect(404);
+    // someone else's credit, an unknown program, a missing program
+    const other = (await register(app)).token;
+    const theirs = (await get('/loyalty/program-credits', t).expect(200)).body.programs.find((p: { program: string }) => p.program === 'Southwest Rapid Rewards').credits[0].id;
+    await api(app).patch(`${V}/loyalty/program-credits/${theirs}`).set(bearer(other)).send({ balanceCents: 1 }).expect(404);
+    await post('/loyalty/program-credits', { profileId: sam, programCode: 'NOPE', type: 'Flight credit' }, t).expect(400);
+    await post('/loyalty/program-credits', { profileId: sam, type: 'Flight credit' }, t).expect(400);
+    expect(((await get('/loyalty/accounts', t).expect(200)).body as Array<{ id: string; balance: number }>).map((a) => [a.id, a.balance])).toEqual(before);
   });
 });

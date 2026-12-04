@@ -60,7 +60,11 @@ export interface Valuation {
   expiredCents: number;
   recoveredCents: number;
   annualNetCents: number;
-  byCategory: { points: number; certificates: number; status: number; memberships: number; credits: number };
+  /**
+   * certificates: free nights, companions, upgrades (not program credits); programCredits: travel credits held with a
+   * program (TravelBank cash, Travel Funds), at their cash balance; credits: unused card benefit credits
+   */
+  byCategory: { points: number; certificates: number; programCredits: number; status: number; memberships: number; credits: number };
   members: Array<{ memberId: string; member: string; currentCents: number; atRiskCents: number; annualNetCents: number; points: number }>;
   totalPoints: number;
 }
@@ -69,7 +73,7 @@ const val = (points: number, cpp: number) => Math.round(points * cpp);
 
 export function valueAssets(i: ValuationInput): Valuation {
   const { now } = i;
-  const cat = { points: 0, certificates: 0, status: 0, memberships: 0, credits: i.unusedCreditsCents };
+  const cat = { points: 0, certificates: 0, programCredits: 0, status: 0, memberships: 0, credits: i.unusedCreditsCents };
   let pending = 0;
   let atRisk = 0;
   let expired = 0;
@@ -107,7 +111,8 @@ export function valueAssets(i: ValuationInput): Valuation {
     const v = certValueCents(c);
     const x = mem(c.memberId, c.member);
     if (isLive(view)) {
-      cat.certificates += v;
+      if (c.category === 'TRAVEL_CREDIT') cat.programCredits += v;
+      else cat.certificates += v;
       x.currentCents += v;
       if (view.daysLeft != null && view.daysLeft <= 90) {
         atRisk += v;
@@ -150,7 +155,7 @@ export function valueAssets(i: ValuationInput): Valuation {
     }
   }
 
-  const current = cat.points + cat.certificates + cat.status + cat.memberships + cat.credits;
+  const current = cat.points + cat.certificates + cat.programCredits + cat.status + cat.memberships + cat.credits;
   return {
     currentCents: current,
     potentialCents: current + pending + upside,
