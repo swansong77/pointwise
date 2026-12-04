@@ -4,6 +4,7 @@ import { titleCase } from '@/lib/title-case';
 import { Suspense, useState } from 'react';
 import { useTabParam } from '@/lib/use-tab-param';
 import { LoyaltySummaryView } from '@/components/loyalty-tracker';
+import { ProgramCreditsTab } from '@/components/loyalty-credits';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { money, shortDate } from '@/lib/format';
 import { BrandLogo } from '@/components/brand-logo';
@@ -41,11 +42,12 @@ import {
   VERDICT_LABEL,
 } from '@/lib/loyalty';
 
-type Tab = 'overview' | 'miles' | 'points' | 'transfers' | 'refresh' | 'imports' | 'certificates' | 'status' | 'expirations' | 'valuation' | 'household' | 'award';
+type Tab = 'overview' | 'miles' | 'points' | 'credits' | 'transfers' | 'refresh' | 'imports' | 'certificates' | 'status' | 'expirations' | 'valuation' | 'household' | 'award';
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'overview', label: 'Loyalty dashboard' },
   { id: 'miles', label: 'Miles' },
   { id: 'points', label: 'Points' },
+  { id: 'credits', label: 'Program credits' },
   { id: 'transfers', label: 'Transfer bonuses' },
   { id: 'certificates', label: 'Certificates' },
   { id: 'status', label: 'Status & memberships' },
@@ -626,7 +628,8 @@ function ValuationTab() {
   if (q.isLoading) return <Spinner />;
   const v = q.data;
   if (!v) return <ErrorText error={q.error} />;
-  const cats: Array<[string, number]> = [['Points and miles', v.byCategory.points], ['Certificates', v.byCategory.certificates], ['Elite status', v.byCategory.status], ['Memberships', v.byCategory.memberships], ['Card credits', v.byCategory.credits]];
+  // program credits are cash held with a program, apart from points (an estimate) and from card benefit credits
+  const cats: Array<[string, number]> = [['Points and miles', v.byCategory.points], ['Program credits', v.byCategory.programCredits ?? 0], ['Certificates', v.byCategory.certificates], ['Elite status', v.byCategory.status], ['Memberships', v.byCategory.memberships], ['Card benefit credits', v.byCategory.credits]];
   return (
     <div className="space-y-5" data-testid="valuation">
       <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -806,7 +809,7 @@ function LoyaltyTabs() {
   const [tab, setTab] = useTabParam<Tab>(TABS.map((t) => t.id), 'overview');
   return (
     <div className="space-y-6" data-testid="loyalty">
-      <PageHeader title="Loyalty assets" subtitle="Points, miles, certificates, status and memberships for your whole household — with every expiration watched." />
+      <PageHeader title="Loyalty assets" subtitle="Points, miles, program credits, certificates, status and memberships for your whole household — with every expiration watched." />
       <div role="tablist" aria-label="Loyalty" className="flex flex-wrap gap-1 border-b border-slate-200">
         {TABS.map((t) => (
           <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`} className={`rounded-t-lg px-3 py-2 text-sm ${tab === t.id ? 'border-b-2 border-brand-600 font-semibold text-brand-800' : 'text-slate-700 hover:bg-slate-100'}`}>
@@ -822,6 +825,7 @@ function LoyaltyTabs() {
       )}
       {tab === 'miles' && <Points only="miles" />}
       {tab === 'points' && <Points only="points" />}
+      {tab === 'credits' && <ProgramCreditsTab />}
       {tab === 'transfers' && <TransferBonuses />}
       {tab === 'refresh' && <RefreshHealth />}
       {tab === 'imports' && <ImportsAndConflicts />}

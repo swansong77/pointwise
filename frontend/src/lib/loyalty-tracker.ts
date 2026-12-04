@@ -48,9 +48,11 @@ export interface LoyaltySummary {
   hotels: ProgramTotal[];
   other: ProgramTotal[];
   certificates: { count: number; valueCents: number; byCategory: Array<{ category: string; count: number; valueCents: number }> };
+  /** live program credits (cash held with a program), apart from certificates; older servers send none */
+  credits?: { count: number; valueCents: number; byProgram: Array<{ program: string; count: number; valueCents: number }> };
   cashback: { balanceCents: number; pendingCents: number; sites: Array<{ site: string; member: string; balanceCents: number; pendingCents: number }> };
-  byMember: Array<{ member: string; pointsValueCents: number; certificatesValueCents: number; cashbackCents: number; totalCents: number }>;
-  totals: { bankCents: number; airlinesCents: number; hotelsCents: number; otherCents: number; certificatesCents: number; cashbackCents: number; totalCents: number };
+  byMember: Array<{ member: string; pointsValueCents: number; certificatesValueCents: number; creditsCents?: number; cashbackCents: number; totalCents: number }>;
+  totals: { bankCents: number; airlinesCents: number; hotelsCents: number; otherCents: number; certificatesCents: number; creditsCents?: number; cashbackCents: number; totalCents: number };
 }
 
 export interface CashbackRow {

@@ -146,7 +146,8 @@ export interface Valuation {
   recoveredCents: number;
   annualNetCents: number;
   totalPoints: number;
-  byCategory: { points: number; certificates: number; status: number; memberships: number; credits: number };
+  /** programCredits: travel credits held with a program (cash); credits: unused card benefit credits (older servers send no programCredits) */
+  byCategory: { points: number; certificates: number; programCredits?: number; status: number; memberships: number; credits: number };
   members: Array<{ memberId: string; member: string; currentCents: number; atRiskCents: number; annualNetCents: number; points: number }>;
 }
 

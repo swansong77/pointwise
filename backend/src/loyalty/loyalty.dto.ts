@@ -88,6 +88,39 @@ export class UpdateCertificateDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) valueCents?: number;
 }
 
+const CREDIT_STATUSES = ['AVAILABLE', 'RESERVED', 'USED', 'EXPIRED'] as const;
+
+/** A program credit (TravelBank cash, Travel Funds, an F&B credit): kept as a travel credit of that program. */
+export class ProgramCreditDto {
+  @ApiProperty() @IsUUID() profileId: string;
+  @ApiPropertyOptional({ description: 'registry program or bank currency code, e.g. UA_MILEAGEPLUS or C1_MILES' }) @IsOptional() @IsString() @MaxLength(40) programCode?: string;
+  @ApiPropertyOptional({ description: 'the program name, when it is not in the registry' }) @IsOptional() @IsString() @MaxLength(80) programName?: string;
+  @ApiProperty({ example: 'TravelBank cash' }) @IsString() @MinLength(2) @MaxLength(120) type: string;
+  @ApiPropertyOptional({ description: 'available balance in cents' }) @IsOptional() @IsInt() @Min(0) @Max(100_000_000) balanceCents?: number;
+  @ApiPropertyOptional({ description: 'yearly value in cents' }) @IsOptional() @IsInt() @Min(0) @Max(100_000_000) annualCents?: number;
+  @ApiPropertyOptional({ example: 'Calendar year' }) @IsOptional() @IsString() @MaxLength(120) resets?: string;
+  @ApiPropertyOptional({ description: 'the card or benefit it comes from', example: 'United Explorer' }) @IsOptional() @IsString() @MaxLength(60) source?: string;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() expiresAt?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) notes?: string;
+  @ApiPropertyOptional({ enum: CREDIT_STATUSES }) @IsOptional() @IsIn(CREDIT_STATUSES) status?: (typeof CREDIT_STATUSES)[number];
+}
+
+/** What is not sent is kept; null clears the expiry date, the yearly value, the reset rule, the notes or the source. */
+export class UpdateProgramCreditDto {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(2) @MaxLength(120) type?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(100_000_000) balanceCents?: number;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(100_000_000) annualCents?: number | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(120) resets?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(60) source?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsDateString() expiresAt?: string | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @MaxLength(300) notes?: string | null;
+  @ApiPropertyOptional({ enum: CREDIT_STATUSES }) @IsOptional() @IsIn(CREDIT_STATUSES) status?: (typeof CREDIT_STATUSES)[number];
+}
+
+export class ProgramCreditQuery {
+  @ApiPropertyOptional({ description: 'one household member only' }) @IsOptional() @IsUUID() memberId?: string;
+}
+
 export class CertificateQuery {
   @ApiPropertyOptional({ enum: CertificateCategory }) @IsOptional() @IsEnum(CertificateCategory) category?: CertificateCategory;
 }

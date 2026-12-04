@@ -1,6 +1,9 @@
 /**
  * Household Loyalty Summary: bank points by currency, airline and hotel points by program, other programs by kind,
- * live certificates and cash back, each with the members who hold them. Pure.
+ * live certificates, program credits and cash back, each with the members who hold them. Pure.
+ *
+ * Program credits (travel credits held with a program: TravelBank cash, Travel Funds) are cash, so they are a line of
+ * their own, never part of certificates or of a program's points value; the total adds them after the other lines.
  */
 
 export interface SummaryAccount {
@@ -30,9 +33,11 @@ export interface LoyaltySummary {
   hotels: ProgramTotal[];
   other: ProgramTotal[];
   certificates: { count: number; valueCents: number; byCategory: Array<{ category: string; count: number; valueCents: number }> };
+  /** live program credits, by program */
+  credits: { count: number; valueCents: number; byProgram: Array<{ program: string; count: number; valueCents: number }> };
   cashback: { balanceCents: number; pendingCents: number; sites: Array<{ site: string; member: string; balanceCents: number; pendingCents: number }> };
-  byMember: Array<{ member: string; pointsValueCents: number; certificatesValueCents: number; cashbackCents: number; totalCents: number }>;
-  totals: { bankCents: number; airlinesCents: number; hotelsCents: number; otherCents: number; certificatesCents: number; cashbackCents: number; totalCents: number };
+  byMember: Array<{ member: string; pointsValueCents: number; certificatesValueCents: number; creditsCents: number; cashbackCents: number; totalCents: number }>;
+  totals: { bankCents: number; airlinesCents: number; hotelsCents: number; otherCents: number; certificatesCents: number; creditsCents: number; cashbackCents: number; totalCents: number };
 }
 
 function group(accts: SummaryAccount[]): ProgramTotal[] {
@@ -56,9 +61,20 @@ const sum = (xs: ProgramTotal[]) => xs.reduce((s, x) => s + x.valueCents, 0);
 
 export function buildLoyaltySummary(
   accounts: SummaryAccount[],
-  certificates: Array<{ category: string; member: string; quantity: number; valueCents: number }>,
+  allCertificates: Array<{ category: string; member: string; quantity: number; valueCents: number; program?: string | null }>,
   cashback: Array<{ site: string; member: string; balanceCents: number; pendingCents: number }>,
 ): LoyaltySummary {
+  const certificates = allCertificates.filter((c) => c.category !== 'TRAVEL_CREDIT');
+  const credits = allCertificates.filter((c) => c.category === 'TRAVEL_CREDIT');
+  const byProgram = new Map<string, { program: string; count: number; valueCents: number }>();
+  for (const c of credits) {
+    const name = c.program || 'Other credits';
+    const t = byProgram.get(name) ?? { program: name, count: 0, valueCents: 0 };
+    t.count += 1;
+    t.valueCents += c.valueCents;
+    byProgram.set(name, t);
+  }
+  const creditValue = credits.reduce((s, c) => s + c.valueCents, 0);
   const bank = group(accounts.filter((a) => a.isBank));
   const airlines = group(accounts.filter((a) => !a.isBank && a.kind === 'AIRLINE'));
   const hotels = group(accounts.filter((a) => !a.isBank && a.kind === 'HOTEL'));
@@ -77,23 +93,25 @@ export function buildLoyaltySummary(
 
   const members = new Map<string, LoyaltySummary['byMember'][number]>();
   const mem = (name: string) => {
-    const m = members.get(name) ?? { member: name, pointsValueCents: 0, certificatesValueCents: 0, cashbackCents: 0, totalCents: 0 };
+    const m = members.get(name) ?? { member: name, pointsValueCents: 0, certificatesValueCents: 0, creditsCents: 0, cashbackCents: 0, totalCents: 0 };
     members.set(name, m);
     return m;
   };
   for (const a of accounts) mem(a.member).pointsValueCents += a.valueCents;
   for (const c of certificates) mem(c.member).certificatesValueCents += c.valueCents;
+  for (const c of credits) mem(c.member).creditsCents += c.valueCents;
   for (const c of cashback) mem(c.member).cashbackCents += c.balanceCents + c.pendingCents;
-  for (const m of members.values()) m.totalCents = m.pointsValueCents + m.certificatesValueCents + m.cashbackCents;
+  for (const m of members.values()) m.totalCents = m.pointsValueCents + m.certificatesValueCents + m.creditsCents + m.cashbackCents;
 
-  const totals = { bankCents: sum(bank), airlinesCents: sum(airlines), hotelsCents: sum(hotels), otherCents: sum(other), certificatesCents: certValue, cashbackCents: cashBal + cashPend, totalCents: 0 };
-  totals.totalCents = totals.bankCents + totals.airlinesCents + totals.hotelsCents + totals.otherCents + totals.certificatesCents + totals.cashbackCents;
+  const totals = { bankCents: sum(bank), airlinesCents: sum(airlines), hotelsCents: sum(hotels), otherCents: sum(other), certificatesCents: certValue, creditsCents: creditValue, cashbackCents: cashBal + cashPend, totalCents: 0 };
+  totals.totalCents = totals.bankCents + totals.airlinesCents + totals.hotelsCents + totals.otherCents + totals.certificatesCents + totals.creditsCents + totals.cashbackCents;
   return {
     bank,
     airlines,
     hotels,
     other,
     certificates: { count: certCount, valueCents: certValue, byCategory: [...byCat.values()].sort((a, b) => b.valueCents - a.valueCents) },
+    credits: { count: credits.length, valueCents: creditValue, byProgram: [...byProgram.values()].sort((a, b) => b.valueCents - a.valueCents || a.program.localeCompare(b.program)) },
     cashback: { balanceCents: cashBal, pendingCents: cashPend, sites: [...cashback].sort((a, b) => b.balanceCents - a.balanceCents) },
     byMember: [...members.values()].sort((a, b) => b.totalCents - a.totalCents),
     totals,

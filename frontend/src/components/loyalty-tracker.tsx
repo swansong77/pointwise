@@ -156,7 +156,7 @@ function ProgramTable({ rows, empty }: { rows: ProgramTotal[]; empty: string }) 
   );
 }
 
-/** Bank points, airline and hotel points by program, certificates and cash back for the whole household. */
+/** Bank points, airline and hotel points by program, certificates, program credits and cash back for the whole household. */
 export function LoyaltySummaryView({ only }: { only?: 'bank' | 'hotels' | 'airlines' }) {
   const q = useAuthedQuery<LoyaltySummary>(['loyalty', 'summary'], '/loyalty/summary');
   if (q.isLoading) return <Spinner label="Loading the household summary" />;
@@ -171,14 +171,15 @@ export function LoyaltySummaryView({ only }: { only?: 'bank' | 'hotels' | 'airli
     ['Airlines', s.totals.airlinesCents],
     ['Hotels', s.totals.hotelsCents],
     ['Certificates', s.totals.certificatesCents],
+    ['Program credits', s.totals.creditsCents ?? 0],
     ['Cash back', s.totals.cashbackCents],
     ['Everything', s.totals.totalCents],
   ];
   return (
     <div className="space-y-4" data-testid="loyalty-summary">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
         {tiles.map(([label, cents]) => (
-          <div key={label} className="rounded-xl border border-slate-200 bg-white p-3">
+          <div key={label} className="rounded-xl border border-slate-200 bg-white p-3" data-testid={`summary-tile-${label.toLowerCase().replace(/ /g, '-')}`}>
             <p className="text-xs text-slate-600">{label}</p>
             <p className="mt-1 text-lg font-semibold tabular-nums">{money(cents)}</p>
           </div>
@@ -195,7 +196,7 @@ export function LoyaltySummaryView({ only }: { only?: 'bank' | 'hotels' | 'airli
             <li key={m.member} className="flex flex-wrap justify-between gap-2 py-2">
               <span className="font-medium">{m.member}</span>
               <span className="text-slate-700">
-                points {money(m.pointsValueCents)} · certificates {money(m.certificatesValueCents)} · cash back {money(m.cashbackCents)} · <strong>{money(m.totalCents)}</strong>
+                points {money(m.pointsValueCents)} · credits {money(m.creditsCents ?? 0)} · certificates {money(m.certificatesValueCents)} · cash back {money(m.cashbackCents)} · <strong>{money(m.totalCents)}</strong>
               </span>
             </li>
           ))}

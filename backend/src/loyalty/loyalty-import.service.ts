@@ -35,6 +35,7 @@ import { HouseholdsModule, HouseholdsService } from '../portfolio/households';
 import { LoyaltyCoreModule } from './loyalty.module';
 import { LoyaltyService } from './loyalty.service';
 import { buildTemplateWorkbook } from './loyalty-workbook';
+import { creditTerms } from '../domain/loyalty-credits';
 
 /** What a loyalty import row stores between preview and commit. */
 type Target =
@@ -78,9 +79,6 @@ const SHEET_HOSTS = /^(docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const FETCH_TIMEOUT_MS = 10_000;
 
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : undefined);
-/** What the Credits sheet says about a credit beyond its balance, kept as its terms. */
-const creditTerms = (c: ParsedCredit) =>
-  [c.resets && `Resets: ${c.resets}`, c.annualCents != null && `Annual value: ${money(c.annualCents)}`, c.notes].filter(Boolean).join('. ').slice(0, 500) || null;
 const revive = <T>(v: unknown): T =>
   JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(x) ? new Date(x) : x)) as T;
 
@@ -406,7 +404,7 @@ export class LoyaltyImportService {
           }
         } else if (r.kind === 'CREDIT') {
           const { parsed: c, programCode, existingId } = r.data as unknown as CreditRow;
-          const restrictions = creditTerms(c);
+          const restrictions = creditTerms({ resets: c.resets, annualCents: c.annualCents, notes: c.notes });
           if (existingId) {
             await this.loyalty.updateCertificate(userId, existingId, { valueCents: c.balanceCents ?? 0, status: c.status, ...(c.expiresAt && { expiresAt: iso(c.expiresAt) }), ...(restrictions && { restrictions }) });
             res.creditsUpdated++;

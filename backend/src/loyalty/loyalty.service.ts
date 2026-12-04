@@ -14,24 +14,14 @@ import { bonusAdvice, bonusStats, BonusStats } from '../domain/transfer-bonus';
 import { AwardOption, estimateAwardPoints, matchCertificates, rankAwardOptions, Region, TripInput } from '../domain/award-trip';
 import { Balance, bonusActive, Currency, Partner, planAward, Program, transferOptions } from '../domain/travel';
 import { CASH_PROGRAMS, RELATIONSHIP_LABELS } from '../domain/loyalty-import';
+import { buildProgramCredits, creditTerms, creditTermsOf } from '../domain/loyalty-credits';
 
-/** A credit's terms as the import wrote them ("Resets: Calendar year. Annual value: $100.00. note"), split back. */
-export function creditTermsOf(text: string | null): { resets: string | null; notes: string | null } {
-  let resets: string | null = null;
-  const rest: string[] = [];
-  for (const part of (text ?? '').split(/\.\s+(?=Resets: |Annual value: |[A-Z])/)) {
-    const t = part.trim().replace(/\.$/, '');
-    if (!t) continue;
-    if (t.startsWith('Resets: ')) resets = t.slice(8);
-    else if (!t.startsWith('Annual value: ')) rest.push(t);
-  }
-  return { resets, notes: rest.join('. ') || null };
-}
+export { creditTermsOf } from '../domain/loyalty-credits';
 import { programTypeLabel, TrackerData } from './loyalty-workbook';
 import { buildExpiryDashboard } from '../domain/loyalty-expiry-dashboard';
 import { buildLoyaltySummary } from '../domain/loyalty-summary';
 import { planRedemption } from '../domain/redemption-plan';
-import { AccountEventDto, AwardTripDto, CashbackBalanceDto, RedemptionPlanDto, BonusRecordDto, CertificateDto, CreateAccountDto, MembershipDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateStatusDto } from './loyalty.dto';
+import { AccountEventDto, AwardTripDto, CashbackBalanceDto, RedemptionPlanDto, BonusRecordDto, CertificateDto, CreateAccountDto, MembershipDto, ProgramCreditDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
 
 const DAY = 86_400_000;
 const UNIT = (kind: string | null | undefined, code?: string | null) => (kind === 'AIRLINE' ? 'miles' : code && CASH_PROGRAMS.has(code) ? 'cents' : 'points');
@@ -353,6 +343,86 @@ export class LoyaltyService {
     return rows.map((c) => ({ ...this.certDomain(c), subtype: c.subtype, number: c.number, fareClasses: c.fareClasses, usageNote: c.usageNote, accountId: c.accountId, view: certState(c, now) }));
   }
 
+  // ───────────── program credits ─────────────
+
+  /** Each program's credits, apart from its points value; optionally one household member's. */
+  async programCredits(userId: string, memberId?: string, now = new Date()) {
+    if (memberId) await this.profile(userId, memberId);
+    const [accounts, rows] = await Promise.all([
+      this.accounts(userId, now),
+      this.prisma.loyaltyCertificate.findMany({ where: { userId, category: 'TRAVEL_CREDIT' }, include: { profile: { select: { nickname: true } }, program: { select: { code: true, name: true } } } }),
+    ]);
+    return buildProgramCredits(
+      accounts.map((a) => ({ memberId: a.profileId, member: a.member, programCode: a.programCode, programName: a.programName, valueCents: a.valueCents, active: a.active })),
+      rows.map((c) => ({ id: c.id, memberId: c.profileId, member: c.profile.nickname, programCode: c.program?.code ?? null, program: c.program?.name ?? c.programName, type: c.name, source: c.subtype, status: c.status, valueCents: c.valueCents, potentialValueCents: c.potentialValueCents, restrictions: c.restrictions, expiresAt: c.expiresAt })),
+      now,
+      memberId ?? null,
+    );
+  }
+
+  /** A credit on a program: a registry program by code, a bank currency (kept by its name), or a program's name. */
+  async createProgramCredit(userId: string, dto: ProgramCreditDto) {
+    await this.profile(userId, dto.profileId);
+    let programId: string | null = null;
+    let programName: string | null = dto.programName?.trim() || null;
+    if (dto.programCode) {
+      const code = dto.programCode.toUpperCase();
+      const [program, currency] = await Promise.all([this.prisma.loyaltyProgram.findUnique({ where: { code } }), this.prisma.rewardCurrency.findUnique({ where: { code } })]);
+      if (program) [programId, programName] = [program.id, null];
+      else if (currency) programName = currency.name;
+      else throw new BadRequestException(`Unknown program "${dto.programCode}"`);
+    }
+    if (!programId && !programName) throw new BadRequestException('Say which program the credit is for (programCode or programName)');
+    return this.prisma.loyaltyCertificate.create({
+      data: {
+        userId,
+        profileId: dto.profileId,
+        programId,
+        programName,
+        category: 'TRAVEL_CREDIT',
+        name: dto.type.trim(),
+        subtype: dto.source?.trim() || null,
+        valueCents: dto.balanceCents ?? 0,
+        potentialValueCents: dto.annualCents ?? 0,
+        restrictions: creditTerms({ resets: dto.resets, annualCents: dto.annualCents, notes: dto.notes }),
+        expiresAt: date(dto.expiresAt),
+        status: dto.status ?? 'AVAILABLE',
+        quantity: 1,
+      },
+    });
+  }
+
+  private async ownedCredit(userId: string, id: string) {
+    const c = await this.prisma.loyaltyCertificate.findFirst({ where: { id, userId, category: 'TRAVEL_CREDIT' } });
+    if (!c) throw new NotFoundException('Credit not found');
+    return c;
+  }
+
+  /** Balance, expiry, status, yearly value, reset rule, notes or source; what is not sent is kept. */
+  async updateProgramCredit(userId: string, id: string, dto: UpdateProgramCreditDto) {
+    const c = await this.ownedCredit(userId, id);
+    const old = creditTermsOf(c.restrictions);
+    const annual = dto.annualCents !== undefined ? dto.annualCents : c.potentialValueCents > 0 ? c.potentialValueCents : null;
+    const data: Prisma.LoyaltyCertificateUpdateInput = {
+      restrictions: creditTerms({ resets: dto.resets !== undefined ? dto.resets : old.resets, annualCents: annual, notes: dto.notes !== undefined ? dto.notes : old.notes }),
+    };
+    if (dto.balanceCents !== undefined) data.valueCents = dto.balanceCents;
+    if (dto.annualCents !== undefined) data.potentialValueCents = dto.annualCents ?? 0;
+    if (dto.source !== undefined) data.subtype = dto.source?.trim() || null;
+    if (dto.type !== undefined) data.name = dto.type.trim();
+    if (dto.expiresAt !== undefined) data.expiresAt = dto.expiresAt ? date(dto.expiresAt) : null;
+    if (dto.status !== undefined) {
+      data.status = dto.status;
+      data.usedAt = dto.status === 'USED' ? new Date() : null;
+    }
+    return this.prisma.loyaltyCertificate.update({ where: { id }, data });
+  }
+
+  async deleteProgramCredit(userId: string, id: string) {
+    await this.ownedCredit(userId, id);
+    await this.prisma.loyaltyCertificate.delete({ where: { id } });
+  }
+
   async createCertificate(userId: string, dto: CertificateDto) {
     await this.profile(userId, dto.profileId);
     const program = await this.programByCode(dto.programCode);
@@ -574,7 +644,7 @@ export class LoyaltyService {
     const [accounts, certificates, cashback] = await Promise.all([this.accounts(userId, now), this.certificates(userId, undefined, now), this.cashbackAccounts(userId)]);
     return buildLoyaltySummary(
       accounts.filter((a) => a.active).map((a) => ({ program: a.programName, code: a.programCode, kind: a.kind, isBank: a.isBankCurrency, member: a.member, balance: a.balance, unit: a.unit, valueCents: a.valueCents })),
-      certificates.filter((c) => isLive(c.view)).map((c) => ({ category: c.category, member: c.member, quantity: c.quantity, valueCents: certValueCents(c) })),
+      certificates.filter((c) => isLive(c.view)).map((c) => ({ category: c.category, member: c.member, quantity: c.quantity, valueCents: certValueCents(c), program: c.program })),
       cashback.map((c) => ({ site: c.site, member: c.member, balanceCents: c.balanceCents, pendingCents: c.pendingCents })),
     );
   }
