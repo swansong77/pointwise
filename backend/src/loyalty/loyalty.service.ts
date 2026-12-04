@@ -670,12 +670,13 @@ export class LoyaltyService {
 
   /** Everything the tracker workbook holds, in its own column order. */
   async trackerData(userId: string, now = new Date()): Promise<TrackerData> {
-    const [accounts, certificates, statuses, cashback, members] = await Promise.all([
+    const [accounts, certificates, statuses, cashback, members, memberships] = await Promise.all([
       this.accounts(userId, now),
       this.certificates(userId, undefined, now),
       this.statuses(userId, now),
       this.cashbackAccounts(userId),
       this.prisma.profile.findMany({ where: { userId }, select: { nickname: true, relationship: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
+      this.prisma.membership.findMany({ where: { userId }, select: { name: true, expiresAt: true, memberLast4: true, notes: true, profile: { select: { nickname: true } } }, orderBy: [{ createdAt: 'asc' }] }),
     ]);
     // Owner on Certificates, Credits, Elite Status and Cashback: the role ("Me", "Spouse") when only one member has
     // it, else the name ("Jo" of three children). Household Member on Loyalty_Programs: always the role.
@@ -687,7 +688,11 @@ export class LoyaltyService {
     const isCredit = (c: { category: string }) => c.category === 'TRAVEL_CREDIT';
     return {
       owners: members.map((m) => ({ name: m.nickname, label: who(m.nickname), role: role.get(m.nickname) as string })),
-      programs: accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: role.get(a.member) ?? who(a.member), accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active, lastActivityAt: a.lastActivityAt, notes: a.notes })),
+      programs: [
+        ...accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: role.get(a.member) ?? who(a.member), accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active, lastActivityAt: a.lastActivityAt, notes: a.notes })),
+        // memberships (Global Entry, a passport…) are Loyalty_Programs rows of type Membership, with no points
+        ...memberships.map((m) => ({ type: 'Membership', program: m.name, owner: m.profile.nickname, member: role.get(m.profile.nickname) ?? who(m.profile.nickname), accountLast4: m.memberLast4, tier: null, balance: null, centsPerPoint: null, lastUpdated: null, expiresAt: m.expiresAt, statusExpiresAt: null, active: true, lastActivityAt: null, notes: m.notes })),
+      ],
       certificates: certificates.filter((c) => !isCredit(c)).map((c) => ({ owner: who(c.member), program: c.program ?? '', type: c.name, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, valueCents: certValueCents(c), restrictions: c.restrictions, status: cap(c.view.effectiveStatus === 'CANCELLED' ? 'USED' : c.view.effectiveStatus), notes: c.usageNote })),
       credits: certificates.filter(isCredit).map((c) => {
         const t = creditTermsOf(c.restrictions);

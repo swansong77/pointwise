@@ -551,3 +551,108 @@ describe('TC-LTI-V5: v5 tracker (children, e-mail in Account Number, Owner "Chil
     expect(back.summary).toMatchObject({ programs: { NEW: 0, ERROR: 0 }, certificates: { NEW: 0, ERROR: 0 }, credits: { NEW: 0, ERROR: 0 }, cashback: { NEW: 0, ERROR: 0 }, newMembers: [] });
   });
 });
+
+/**
+ * Program Type = Membership on Loyalty_Programs (Global Entry, Passport, TSA PreCheck…) is a membership on Status &
+ * Memberships, not a 0-point loyalty account; copies an earlier import left on Loyalty programs are moved. Synthetic.
+ */
+describe('TC-LTI-MEM: memberships from the tracker', () => {
+  let t: string;
+  let primary: string;
+  const mem = (program: string, owner: string, member: string, last4: string | null, expiresAt: Date | null, type = 'Membership') => ({
+    type, program, owner, member, accountLast4: last4, tier: null, balance: null, centsPerPoint: null, lastUpdated: null, expiresAt, statusExpiresAt: null, active: true, notes: 'Valid for 5 years',
+  });
+  const exp = inDays(900);
+  const book = (geExpiry = exp): TrackerData => ({
+    owners: [
+      { name: 'Alex', label: 'Me', role: 'Me' },
+      { name: 'Sam', label: 'Spouse', role: 'Spouse' },
+      { name: 'Jo', label: 'Jo', role: 'Child' },
+      { name: 'Max', label: 'Max', role: 'Child' },
+    ],
+    programs: [
+      { type: 'Hotel', program: 'Hilton Honors', owner: 'Alex', member: 'Me', accountLast4: null, tier: null, balance: 1_000, centsPerPoint: 0.5, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+      mem('Global Entry', 'Alex', 'Me', '1234', geExpiry),
+      mem('Passport', 'Alex', 'Me', null, inDays(2000)),
+      mem('Passport', 'Sam', 'Spouse', null, inDays(1500)),
+      mem('Global Entry', 'Jo', 'Child', '5678', inDays(700)),
+      mem('Passport', 'Max', 'Child', null, inDays(1200)),
+      // a known name under Other is still that membership; an unknown one under Membership is Other
+      mem('TSA PreCheck', 'Sam', 'Spouse', null, inDays(400), 'Other'),
+      mem('Costco Executive', 'Alex', 'Me', null, inDays(200)),
+    ],
+    certificates: [],
+    credits: [],
+    statuses: [],
+    cashback: [],
+  });
+  const upload = async (buf: Buffer) => (await api(app).post(`${V}/imports/loyalty`).set(bearer(t)).attach('file', buf, 'tracker.xlsx').expect(201)).body;
+  type Row = { kind: string; rowNumber: number; result: string; message: string };
+
+  beforeAll(async () => {
+    t = (await register(app)).token;
+    primary = (await get('/household/members', t).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary).nickname;
+    await post('/subscription/checkout', { interval: 'month' }, t).expect(201);
+    // what the earlier import did: Global Entry and Passport as 0-point custom programs
+    const me = (await get('/household/members', t).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary).id;
+    for (const customName of ['Global Entry', 'Passport']) await post('/loyalty/accounts', { profileId: me, customName, customKind: 'OTHER', balance: 0 }, t).expect(201);
+  });
+
+  it('previews membership rows as memberships, and says which copies move off Loyalty programs', async () => {
+    const job = await upload(await buildTrackerWorkbook(book()));
+    expect(job.errors).toEqual([]);
+    expect(job.summary).toMatchObject({ programs: { NEW: 1 }, memberships: { NEW: 7, UPDATE: 0, DUPLICATE: 0, ERROR: 0 } });
+    const rows = (job.rows as Row[]).filter((r) => r.kind === 'MEMBERSHIP');
+    expect(rows.map((r) => r.message)).toEqual([
+      'new membership · Global Entry · moves it from Loyalty programs to Memberships',
+      'new membership · Passport · moves it from Loyalty programs to Memberships',
+      'new membership · Passport',
+      'new membership · Global Entry',
+      'new membership · Passport',
+      'new membership · TSA PreCheck',
+      'new membership · Other',
+    ]);
+    const res = await post(`/imports/loyalty/${job.id}/commit`, {}, t).expect(201);
+    expect(res.body).toMatchObject({ accountsCreated: 1, membershipsCreated: 7, accountsMovedToMemberships: 2, failed: [] });
+  });
+
+  it('they show under Memberships, for the right people; Loyalty programs keeps only the points account', async () => {
+    const list = (await get('/loyalty/memberships', t).expect(200)).body as Array<{ kind: string; name: string; member: string; memberLast4: string | null; expiresAt: string | null }>;
+    expect(list.map((m) => [m.member, m.kind, m.name]).sort()).toEqual(
+      [
+        [primary, 'GLOBAL_ENTRY', 'Global Entry'],
+        [primary, 'PASSPORT', 'Passport'],
+        [primary, 'OTHER', 'Costco Executive'],
+        ['Sam', 'PASSPORT', 'Passport'],
+        ['Sam', 'TSA_PRECHECK', 'TSA PreCheck'],
+        ['Jo', 'GLOBAL_ENTRY', 'Global Entry'],
+        ['Max', 'PASSPORT', 'Passport'],
+      ].sort(),
+    );
+    expect(list.find((m) => m.member === 'Jo')).toMatchObject({ memberLast4: '5678' });
+    const accounts = (await get('/loyalty/accounts', t).expect(200)).body as Array<{ programName: string }>;
+    expect(accounts.map((a) => a.programName)).toEqual(['Hilton Honors']);
+  });
+
+  it('re-importing changes nothing; a new expiry is an update; the export imports back as duplicates', async () => {
+    expect((await upload(await buildTrackerWorkbook(book()))).summary).toMatchObject({ programs: { NEW: 0 }, memberships: { NEW: 0, UPDATE: 0, DUPLICATE: 7 } });
+    const later = await upload(await buildTrackerWorkbook(book(inDays(1800))));
+    expect(later.summary.memberships).toMatchObject({ NEW: 0, UPDATE: 1, DUPLICATE: 6 });
+    expect((later.rows as Row[]).find((r) => r.kind === 'MEMBERSHIP' && r.result === 'UPDATE')!.message).toMatch(/^updates the expiry \(.+ → .+\) · Global Entry$/);
+    await post(`/imports/loyalty/${later.id}/commit`, {}, t).expect(201);
+    expect((await get('/loyalty/memberships', t).expect(200)).body.filter((m: { kind: string }) => m.kind === 'GLOBAL_ENTRY')).toHaveLength(2);
+
+    const res = await api(app).get(`${V}/loyalty/export.xlsx`).set(bearer(t)).buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    }).expect(200);
+    const lp = (await readUpload(res.body as Buffer, 'export.xlsx')).find((s) => s.name === 'Loyalty_Programs')!.rows.filter((r, i) => i > 0 && r[1]);
+    expect(lp.filter((r) => r[0] === 'Membership').map((r) => `${r[2]} ${r[1]}`).sort()).toEqual([`${primary} Costco Executive`, `${primary} Global Entry`, `${primary} Passport`, 'Jo Global Entry', 'Max Passport', 'Sam Passport', 'Sam TSA PreCheck'].sort());
+    // Points Balance stays blank on a membership
+    expect(lp.find((r) => r[1] === 'Passport')![6] ?? null).toBeNull();
+    const back = await upload(res.body as Buffer);
+    expect(back.errors).toEqual([]);
+    expect(back.summary).toMatchObject({ programs: { NEW: 0, ERROR: 0 }, memberships: { NEW: 0, UPDATE: 0, DUPLICATE: 7, ERROR: 0 } });
+  });
+});

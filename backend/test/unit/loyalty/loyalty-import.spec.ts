@@ -13,6 +13,7 @@ import {
   googleSheetCsvUrl,
   HELPER_SHEETS,
   matchProgram,
+  membershipKindOf,
   ownerResolver,
   parseBool,
   parseCpp,
@@ -691,6 +692,26 @@ describe('loyalty import: the v2 tracker as a member fills it in', () => {
     const p = parseLoyaltyWorkbook([{ name: 'Certificates', rows: [['Owner', 'Program', 'Certificate Type', 'Quantity', 'Expiration Date'], ['Me', 'Hilton Honors', 'Free Night Reward', 0, null], ['Me', 'Hilton Honors', 'Free Night Reward', 100, null]] }], 'Me');
     expect(p.certificates.map((c) => [c.rowNumber, c.quantity])).toEqual([[2, 0]]);
     expect(p.issues).toEqual([expect.objectContaining({ row: 3, message: 'Quantity "100" must be a whole number from 0 to 99' })]);
+  });
+
+  it('Membership rows are memberships, typed from the name', () => {
+    expect(programTypeOf('Membership')).toBe('MEMBERSHIP');
+    expect(programTypeOf('Trusted traveler')).toBe('MEMBERSHIP');
+    expect(membershipKindOf('Global Entry', 'MEMBERSHIP')).toBe('GLOBAL_ENTRY');
+    expect(membershipKindOf('U.S. Passport', 'MEMBERSHIP')).toBe('PASSPORT');
+    expect(membershipKindOf('Korean Passport', null)).toBe('PASSPORT');
+    expect(membershipKindOf('TSA PreCheck', 'OTHER')).toBe('TSA_PRECHECK');
+    expect(membershipKindOf('NEXUS', 'MEMBERSHIP')).toBe('NEXUS');
+    expect(membershipKindOf('SENTRI', 'MEMBERSHIP')).toBe('SENTRI');
+    expect(membershipKindOf('CLEAR Plus', 'MEMBERSHIP')).toBe('CLEAR');
+    expect(membershipKindOf('Priority Pass Select', 'OTHER')).toBe('PRIORITY_PASS');
+    expect(membershipKindOf('DragonPass', 'MEMBERSHIP')).toBe('DRAGONPASS');
+    expect(membershipKindOf('United Club', 'MEMBERSHIP')).toBe('AIRLINE_CLUB');
+    expect(membershipKindOf('Costco Executive', 'MEMBERSHIP')).toBe('OTHER');
+    // a points program is not a membership, even under Other
+    expect(membershipKindOf('Hilton Honors', 'HOTEL')).toBeNull();
+    expect(membershipKindOf('Corner Bakery Club', 'OTHER')).toBeNull();
+    expect(membershipKindOf('Clear Rewards', 'DINING')).toBeNull();
   });
 
   it('a certificate is its person, program, type and expiry', () => {

@@ -26,6 +26,9 @@ import {
   ParsedCredit,
   ParsedProgram,
   ParsedStatus,
+  membershipKey,
+  membershipKindOf,
+  MembershipKind,
   programRowKey,
   RowResult,
   sheetsFromCsv,
@@ -65,18 +68,26 @@ interface CreditRow {
   existingId: string | null;
 }
 /** A cash-back site's balance, or (no site) a card's cash back kept as a cash balance account (1 unit = 1 cent). */
+interface MembershipRow {
+  parsed: ParsedProgram;
+  kind: MembershipKind;
+  existingId: string | null;
+  /** the same membership imported earlier as a points account (0 points, no registry program): removed on commit */
+  moveFromAccountId: string | null;
+}
 interface CashRow {
   parsed: ParsedCashback;
   siteCode: string | null;
   existingId?: string | null;
 }
 
-export const LOYALTY_KINDS = ['LOYALTY', 'CERTIFICATE', 'CREDIT', 'STATUS', 'CASHBACK'] as const;
+export const LOYALTY_KINDS = ['LOYALTY', 'MEMBERSHIP', 'CERTIFICATE', 'CREDIT', 'STATUS', 'CASHBACK'] as const;
 /** How a row is named in messages: its sheet and spreadsheet row. */
 const label = (sheet: string, row: number) => `${sheet} row ${row}`;
 const money = (cents: number | null | undefined) => `$${((cents ?? 0) / 100).toFixed(2)}`;
 /** said on a row whose Account Number was a sign-in e-mail */
 const EMAIL_NOTE = ' · the e-mail in Account Number is not kept';
+const MEMBERSHIP_LABEL: Record<MembershipKind, string> = { CLEAR: 'CLEAR', TSA_PRECHECK: 'TSA PreCheck', GLOBAL_ENTRY: 'Global Entry', NEXUS: 'NEXUS', SENTRI: 'SENTRI', PASSPORT: 'Passport', PRIORITY_PASS: 'Priority Pass', DRAGONPASS: 'DragonPass', AIRLINE_CLUB: 'Airline club', HOTEL: 'Hotel membership', OTHER: 'Other' };
 const day = (d: Date | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 const SHEET_HOSTS = /^(docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -159,13 +170,14 @@ export class LoyaltyImportService {
   }
 
   async preview(userId: string, sheets: Sheet[], fileName: string, source: 'CSV' | 'SPREADSHEET') {
-    const [members, catalog, accounts, certs, statuses, cashback] = await Promise.all([
+    const [members, catalog, accounts, certs, statuses, cashback, memberships] = await Promise.all([
       this.households.members(userId),
       this.catalog(),
       this.loyalty.accounts(userId),
       this.prisma.loyaltyCertificate.findMany({ where: { userId }, select: { id: true, name: true, category: true, subtype: true, status: true, valueCents: true, expiresAt: true, restrictions: true, programName: true, program: { select: { name: true } }, profile: { select: { nickname: true } } } }),
       this.prisma.eliteStatus.findMany({ where: { userId }, select: { id: true, programName: true, level: true, expiresAt: true, profile: { select: { nickname: true } } }, orderBy: { createdAt: 'desc' } }),
       this.prisma.userCashbackAccount.findMany({ where: { userId }, select: { balanceCents: true, pendingCents: true, site: { select: { code: true, name: true } }, profile: { select: { nickname: true } } } }),
+      this.prisma.membership.findMany({ where: { userId }, select: { id: true, kind: true, name: true, expiresAt: true, memberLast4: true, notes: true, profile: { select: { nickname: true } } } }),
     ]);
     const primary = members.find((m) => m.isPrimary) as Profile;
     const parsed = parseLoyaltyWorkbook(sheets, primary.nickname);
@@ -200,8 +212,38 @@ export class LoyaltyImportService {
     // programs; cash-back sites listed on the programs sheet become cash-back balances
     const extraCash: ParsedCashback[] = [];
     const firstOf = new Map<string, ParsedProgram>();
+    const firstMembership = new Map<string, ParsedProgram>();
+    const movedAccounts = new Set<string>();
     for (const p of parsed.programs.map(own)) {
       const errs = errText(p.sheet, p.rowNumber);
+      // Program Type = Membership (Global Entry, a passport, Priority Pass…): a membership, shown under Status &
+      // Memberships, not a points account
+      const kind = membershipKindOf(p.programName, p.type);
+      if (kind) {
+        const key = membershipKey({ owner: p.owner, kind, name: p.programName });
+        const dupe = firstMembership.get(key);
+        if (!dupe) firstMembership.set(key, p);
+        const mine = memberships.filter((m) => norm(m.profile.nickname) === norm(p.owner) && m.kind === kind);
+        // the same name, else the one of that kind ("U.S. Passport" for "Passport"), except for Other
+        const cur = mine.find((m) => norm(m.name) === norm(p.programName)) ?? (kind !== 'OTHER' && mine.length === 1 ? mine[0] : undefined);
+        // imported before as a points account (0 points, a custom program of this name): moved, not left behind
+        const stray = accounts.find((a) => !a.programCode && norm(a.programName) === norm(p.programName) && norm(a.member) === norm(p.owner) && a.balance === 0 && !movedAccounts.has(a.id));
+        if (stray && !dupe) movedAccounts.add(stray.id);
+        const last4 = p.accountLast4 && !cur?.memberLast4 ? p.accountLast4 : null;
+        const same = !!cur && (p.expiresAt == null || day(cur.expiresAt) === day(p.expiresAt)) && !last4;
+        const move = stray && !dupe ? ' · moves it from Loyalty programs to Memberships' : '';
+        const result: RowResult = errs ? 'ERROR' : dupe ? 'DUPLICATE' : same && !move ? 'DUPLICATE' : cur || (same && move) ? 'UPDATE' : 'NEW';
+        const label = MEMBERSHIP_LABEL[kind];
+        const message =
+          errs ||
+          (dupe
+            ? sameAs(dupe)
+            : cur
+              ? `${same ? 'already tracked' : p.expiresAt && day(cur.expiresAt) !== day(p.expiresAt) ? `updates the expiry (${day(cur.expiresAt) ?? 'none'} → ${day(p.expiresAt)})` : 'adds the member number'} · ${label}${move}`
+              : `new membership · ${label}${move}`) + (p.emailInAccount ? EMAIL_NOTE : '');
+        push('MEMBERSHIP', p.rowNumber, { parsed: p, kind, existingId: cur?.id ?? null, moveFromAccountId: stray && !dupe ? stray.id : null } satisfies MembershipRow, result, message, cur?.id ?? null);
+        continue;
+      }
       const hit = matchProgram(p.programName, p.type, catalog);
       if (hit?.entry.kind === 'CASHBACK_SITE') {
         extraCash.push({ sheet: p.sheet, rowNumber: p.rowNumber, owner: p.owner, relationship: p.relationship, merchant: hit.entry.name, balanceCents: p.cashCents ?? p.balance * 100, pendingCents: 0, lifetimeCents: null, expiresAt: p.expiresAt, ...(p.emailInAccount && { emailInAccount: true }) });
@@ -331,6 +373,7 @@ export class LoyaltyImportService {
       newMembers: owners.filter((o) => !members.some((m) => norm(m.nickname) === norm(o))),
       sheetsRead: parsed.sheetsRead,
       programs: count('LOYALTY'),
+      memberships: count('MEMBERSHIP'),
       certificates: count('CERTIFICATE'),
       credits: count('CREDIT'),
       statuses: count('STATUS'),
@@ -385,7 +428,7 @@ export class LoyaltyImportService {
     const claimed = await this.prisma.cardImportJob.updateMany({ where: { id, status: 'PREVIEW' }, data: { status: 'COMMITTED', committedAt: now } });
     if (claimed.count === 0) throw new ConflictException('Import was already committed');
     const todo = job.rows.filter((r) => r.result === 'NEW' || r.result === 'UPDATE').map((r) => ({ ...r, data: revive<{ parsed: { owner: string; relationship: string | null } }>(r.data) }));
-    const res = { accountsCreated: 0, accountsUpdated: 0, certificatesCreated: 0, creditsCreated: 0, creditsUpdated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 0, failed: [] as Array<{ kind: string; row: number; message: string }> };
+    const res = { accountsCreated: 0, accountsUpdated: 0, membershipsCreated: 0, membershipsUpdated: 0, accountsMovedToMemberships: 0, certificatesCreated: 0, creditsCreated: 0, creditsUpdated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 0, failed: [] as Array<{ kind: string; row: number; message: string }> };
     const before = (await this.households.members(userId)).length;
     let memberFor: Map<string, Profile>;
     try {
@@ -431,6 +474,24 @@ export class LoyaltyImportService {
               active: p.active,
             });
             res.accountsCreated++;
+          }
+        } else if (r.kind === 'MEMBERSHIP') {
+          const { parsed: p, kind, existingId, moveFromAccountId } = r.data as unknown as MembershipRow;
+          if (existingId) {
+            await this.prisma.membership.updateMany({
+              where: { id: existingId, userId },
+              data: { ...(p.expiresAt && { expiresAt: p.expiresAt }), ...(p.accountLast4 && { memberLast4: p.accountLast4 }), ...(p.notes && { notes: p.notes.slice(0, 1000) }) },
+            });
+            res.membershipsUpdated++;
+          } else {
+            await this.prisma.membership.create({
+              data: { userId, profileId: member.id, kind, name: p.programName.slice(0, 80), expiresAt: p.expiresAt, memberLast4: p.accountLast4, notes: p.notes?.slice(0, 1000) ?? null, source: 'MANUAL', observedAt: now },
+            });
+            res.membershipsCreated++;
+          }
+          if (moveFromAccountId) {
+            const gone = await this.prisma.loyaltyAccount.deleteMany({ where: { id: moveFromAccountId, userId, programId: null, currencyId: null } });
+            res.accountsMovedToMemberships += gone.count;
           }
         } else if (r.kind === 'CREDIT') {
           const { parsed: c, programCode, existingId } = r.data as unknown as CreditRow;

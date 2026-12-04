@@ -655,8 +655,9 @@ export function LoyaltyTrackerImport() {
   });
   const s = job?.summary;
   const rows = job?.rows.filter((r) => r.kind === tab) ?? [];
-  const count = (k: ImportKind) => (k === 'LOYALTY' ? s?.programs : k === 'CERTIFICATE' ? s?.certificates : k === 'CREDIT' ? s?.credits : k === 'STATUS' ? s?.statuses : s?.cashback);
+  const count = (k: ImportKind) => (k === 'LOYALTY' ? s?.programs : k === 'MEMBERSHIP' ? s?.memberships : k === 'CERTIFICATE' ? s?.certificates : k === 'CREDIT' ? s?.credits : k === 'STATUS' ? s?.statuses : s?.cashback);
   const result = commit.data;
+  const memberships = (result?.membershipsCreated ?? 0) + (result?.membershipsUpdated ?? 0);
 
   return (
     <Panel title="Loyalty Membership Tracker" data-testid="loyalty-import">
@@ -761,7 +762,7 @@ export function LoyaltyTrackerImport() {
             </div>
           ) : (
             <p className="rounded-lg bg-green-50 p-3 text-sm text-green-900" data-testid="loyalty-result" role="status">
-              Imported: {result.accountsCreated} new and {result.accountsUpdated} updated accounts, {result.certificatesCreated} certificates, {(result.creditsCreated ?? 0) + (result.creditsUpdated ?? 0)} credits, {result.statusesCreated + result.statusesUpdated} statuses, {result.cashbackUpdated} cash-back balances
+              Imported: {result.accountsCreated} new and {result.accountsUpdated} updated accounts,{memberships ? ` ${memberships} memberships${result.accountsMovedToMemberships ? ` (${result.accountsMovedToMemberships} moved from Loyalty programs)` : ''},` : ''} {result.certificatesCreated} certificates, {(result.creditsCreated ?? 0) + (result.creditsUpdated ?? 0)} credits, {result.statusesCreated + result.statusesUpdated} statuses, {result.cashbackUpdated} cash-back balances
               {result.membersCreated ? `, ${result.membersCreated} new member${result.membersCreated === 1 ? '' : 's'}` : ''}.{result.failed.length ? ` ${result.failed.length} row(s) could not be applied.` : ''}{' '}
               <Link href="/loyalty" className="underline">
                 See your loyalty assets

@@ -237,8 +237,8 @@ export const RISK_LABEL: Record<RiskLevel, string> = { NONE: 'No risk', LOW: 'Lo
 
 export const KIND_LABEL: Record<string, string> = { AIRLINE: 'Airline', HOTEL: 'Hotel', SHOPPING: 'Shopping', DINING: 'Dining', CRUISE: 'Cruise', RENTAL_CAR: 'Rental car', CASINO: 'Casino', RETAIL: 'Retail', GAS: 'Gas', ENTERTAINMENT: 'Entertainment', MERCHANT: 'Merchant', OTHER: 'Other' };
 export const CERT_LABEL: Record<string, string> = { FREE_NIGHT: 'Free night', COMPANION: 'Companion', UPGRADE: 'Upgrade', TRAVEL_CREDIT: 'Travel credit', OTHER: 'Other award' };
-export const MEMBERSHIP_KINDS = ['CLEAR', 'TSA_PRECHECK', 'GLOBAL_ENTRY', 'PRIORITY_PASS', 'DRAGONPASS', 'AIRLINE_CLUB', 'HOTEL', 'OTHER'] as const;
-export const MEMBERSHIP_LABEL: Record<string, string> = { CLEAR: 'CLEAR', TSA_PRECHECK: 'TSA PreCheck', GLOBAL_ENTRY: 'Global Entry', PRIORITY_PASS: 'Priority Pass', DRAGONPASS: 'DragonPass', AIRLINE_CLUB: 'Airline club', HOTEL: 'Hotel membership', OTHER: 'Other' };
+export const MEMBERSHIP_KINDS = ['CLEAR', 'TSA_PRECHECK', 'GLOBAL_ENTRY', 'NEXUS', 'SENTRI', 'PASSPORT', 'PRIORITY_PASS', 'DRAGONPASS', 'AIRLINE_CLUB', 'HOTEL', 'OTHER'] as const;
+export const MEMBERSHIP_LABEL: Record<string, string> = { CLEAR: 'CLEAR', TSA_PRECHECK: 'TSA PreCheck', GLOBAL_ENTRY: 'Global Entry', NEXUS: 'NEXUS', SENTRI: 'SENTRI', PASSPORT: 'Passport', PRIORITY_PASS: 'Priority Pass', DRAGONPASS: 'DragonPass', AIRLINE_CLUB: 'Airline club', HOTEL: 'Hotel membership', OTHER: 'Other' };
 export const EVENT_KINDS = [
   { id: 'EARN', label: 'Earned' },
   { id: 'BONUS', label: 'Bonus' },

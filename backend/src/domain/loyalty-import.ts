@@ -15,7 +15,7 @@ import { Cell, ImportIssue, norm, parseCsv, parseMoney, parseOpenDate, Sheet, to
 
 export type LoyaltySheetKind = 'PROGRAMS' | 'CERTIFICATES' | 'CREDITS' | 'STATUS' | 'CASHBACK';
 export type ProgramType =
-  | 'AIRLINE' | 'HOTEL' | 'CARD_REWARDS' | 'CASHBACK' | 'MERCHANT' | 'DINING' | 'CRUISE' | 'RENTAL_CAR' | 'SHOPPING' | 'GAS' | 'ENTERTAINMENT' | 'OTHER';
+  | 'AIRLINE' | 'HOTEL' | 'CARD_REWARDS' | 'CASHBACK' | 'MERCHANT' | 'DINING' | 'CRUISE' | 'RENTAL_CAR' | 'SHOPPING' | 'GAS' | 'ENTERTAINMENT' | 'MEMBERSHIP' | 'OTHER';
 export type CertCategory = 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER';
 export type CertStatus = 'AVAILABLE' | 'RESERVED' | 'USED' | 'EXPIRED';
 export type StatusKind = 'AIRLINE' | 'HOTEL' | 'RENTAL_CAR' | 'CRUISE' | 'CARD';
@@ -35,7 +35,8 @@ export const PROGRAM_TYPES: Array<{ label: string; type: ProgramType; kind: stri
   { label: 'Gas Rewards', type: 'GAS', kind: 'GAS' },
   { label: 'Entertainment Rewards', type: 'ENTERTAINMENT', kind: 'ENTERTAINMENT' },
   { label: 'Other', type: 'OTHER', kind: 'OTHER' },
-  { label: 'Membership', type: 'OTHER', kind: 'OTHER' },
+  // Global Entry, a passport, Priority Pass…: a membership (Status & Memberships), not a points account
+  { label: 'Membership', type: 'MEMBERSHIP', kind: 'OTHER' },
 ];
 /** Registry programs whose balance is money (kept in cents, one unit = 1¢), so "12.34" in a sheet means $12.34. */
 export const CASH_PROGRAMS = new Set(['WALMART_REWARDS', 'TARGET_CIRCLE', 'WALGREENS_CASH', 'CVS_EXTRACARE', 'SHELL_FUEL', 'BPME_REWARDS']);
@@ -318,8 +319,43 @@ export function programTypeOf(v: Cell): ProgramType | null {
   if (/shopping|portal/.test(n)) return 'SHOPPING';
   if (/gas|fuel/.test(n)) return 'GAS';
   if (/entertainment|movie|theat/.test(n)) return 'ENTERTAINMENT';
+  if (/membership|trusted traveler/.test(n)) return 'MEMBERSHIP';
   return 'OTHER';
 }
+
+export type MembershipKind = 'CLEAR' | 'TSA_PRECHECK' | 'GLOBAL_ENTRY' | 'NEXUS' | 'SENTRI' | 'PASSPORT' | 'PRIORITY_PASS' | 'DRAGONPASS' | 'AIRLINE_CLUB' | 'HOTEL' | 'OTHER';
+
+/** The memberships a name says outright, whatever its Program Type (Global Entry under "Other" is still Global Entry). */
+const NAMED_MEMBERSHIPS: Array<[RegExp, MembershipKind]> = [
+  [/\bglobal entry\b/, 'GLOBAL_ENTRY'],
+  [/\btsa ?pre ?check\b|\bprecheck\b/, 'TSA_PRECHECK'],
+  [/\bnexus\b/, 'NEXUS'],
+  [/\bsentri\b/, 'SENTRI'],
+  [/\bpassport\b/, 'PASSPORT'],
+  [/^clear\b|\bclear plus\b/, 'CLEAR'],
+  [/\bpriority pass\b/, 'PRIORITY_PASS'],
+  [/\bdragon ?pass\b/, 'DRAGONPASS'],
+];
+
+/**
+ * The membership kind of a Loyalty_Programs row, or null when the row is a points account. A row is a membership when
+ * its Program Type is Membership (an unknown name is Other: a club or lounge is an airline club, a hotel name is a hotel
+ * membership), or when its type is Other or blank and its name is one of the programs above.
+ */
+export function membershipKindOf(name: string, type: ProgramType | null): MembershipKind | null {
+  // a row typed as a points program (Airline, Dining…) stays one, whatever its name
+  if (type && type !== 'MEMBERSHIP' && type !== 'OTHER') return null;
+  const n = norm(name);
+  const named = NAMED_MEMBERSHIPS.find(([re]) => re.test(n))?.[1];
+  if (named) return named;
+  if (type !== 'MEMBERSHIP') return null;
+  if (/\b(club|lounge|admirals|centurion)\b/.test(n)) return 'AIRLINE_CLUB';
+  if (/\b(hotel|resort|inn)\b/.test(n)) return 'HOTEL';
+  return 'OTHER';
+}
+
+/** a membership in the file: its person, kind and name */
+export const membershipKey = (m: { owner: string; kind: string; name: string }) => `${norm(m.owner)}|${m.kind}|${norm(m.name)}`;
 
 export function certCategoryOf(name: string): CertCategory {
   const n = norm(name);
