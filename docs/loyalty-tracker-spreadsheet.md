@@ -53,6 +53,19 @@ A tab with any other name is reported as skipped. A file with none of the five d
 
 A row whose program is a cash-back site PointWise knows (Rakuten, TopCashback and so on) becomes a **cash-back balance**, not a loyalty account.
 
+A row with Program Type **Membership** becomes a **membership** (Loyalty → Status & Memberships), not a points account. So does a row of type Other or blank whose name says what it is. Its type comes from the name:
+
+| Name | Membership type |
+|---|---|
+| Global Entry, TSA PreCheck, NEXUS, SENTRI | that program |
+| Passport, U.S. Passport, Korean Passport… | Passport |
+| CLEAR, Priority Pass, DragonPass | that program |
+| A club or lounge (United Club, Admirals Club) | Airline club |
+| A hotel name | Hotel membership |
+| Anything else (Costco Executive) | Other, with the name as written |
+
+The membership keeps the name, the person, the last 4 of Account Number (its member number), Expiration Date and the notes. Points Balance and Point Value stay blank. A row matches a membership of the same person, type and name, or the person's only one of that type ("U.S. Passport" for "Passport"). A different expiry is an update. If an earlier import put the membership on Loyalty programs as a 0-point custom program of the same name and person, importing it again moves it: the membership is created and that account is removed. The export writes memberships back as Membership rows.
+
 ### Certificates
 
 | Column | Notes |

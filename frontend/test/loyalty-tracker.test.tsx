@@ -195,6 +195,35 @@ describe('tracker import', () => {
     expect((await screen.findByTestId('loyalty-result')).textContent).toContain('1 new and 0 updated accounts, 1 certificates, 1 credits, 0 statuses, 0 cash-back balances, 1 new member.');
   });
 
+  it('lists Membership rows under Memberships, and says how many moved off Loyalty programs', async () => {
+    const job = {
+      ...JOB,
+      summary: { ...JOB.summary, memberships: { NEW: 2, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 } },
+      errors: [],
+      rows: [
+        ...JOB.rows,
+        { id: 'm1', kind: 'MEMBERSHIP', rowNumber: 24, result: 'NEW', message: 'new membership · Global Entry · moves it from Loyalty programs to Memberships', data: { parsed: { programName: 'Global Entry', owner: 'Alex' } } },
+        { id: 'm2', kind: 'MEMBERSHIP', rowNumber: 25, result: 'NEW', message: 'new membership · Passport', data: { parsed: { programName: 'Passport', owner: 'Jo' } } },
+      ],
+    };
+    stub((u, init) => {
+      if (u.endsWith('/imports/loyalty') && init?.method === 'POST') return ok(job);
+      if (u.endsWith('/imports/loyalty/j1/commit')) return ok({ accountsCreated: 1, accountsUpdated: 0, membershipsCreated: 2, membershipsUpdated: 0, accountsMovedToMemberships: 1, certificatesCreated: 1, creditsCreated: 1, creditsUpdated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 1, failed: [] });
+      return null;
+    });
+    wrap(<LoyaltyTrackerImport />);
+    fireEvent.change(screen.getByLabelText('Excel or CSV file'), { target: { files: [new File(['x'], 'tracker.xlsx')] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview the file' }));
+    await screen.findByTestId('loyalty-preview');
+    expect(screen.getByTestId('loyalty-tab-MEMBERSHIP').textContent).toBe('Memberships (2 new, 0 updated, 0 duplicate)');
+    fireEvent.click(screen.getByTestId('loyalty-tab-MEMBERSHIP'));
+    const rows = screen.getAllByTestId('loyalty-row');
+    expect(rows.map((r) => r.querySelector('p')!.textContent)).toEqual(['Row 24 Global Entry · Alex', 'Row 25 Passport · Jo']);
+    expect(rows[0].querySelector('[title]')!.getAttribute('title')).toBe('Loyalty_Programs row 24');
+    fireEvent.click(screen.getByTestId('loyalty-commit'));
+    expect((await screen.findByTestId('loyalty-result')).textContent).toContain('1 new and 0 updated accounts, 2 memberships (1 moved from Loyalty programs), 1 certificates');
+  });
+
   it('only offers a Google Sheets preview for a Sheets link, and sends it as is', async () => {
     stub((u) => (u.endsWith('/imports/loyalty/sheet-url') ? ok(JOB) : null));
     wrap(<LoyaltyTrackerImport />);

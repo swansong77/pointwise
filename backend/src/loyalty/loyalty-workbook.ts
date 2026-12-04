@@ -28,8 +28,9 @@ export interface ProgramOut {
   member: string;
   accountLast4: string | null;
   tier: string | null;
-  balance: number;
-  centsPerPoint: number;
+  /** blank for a membership (Program Type = Membership) */
+  balance: number | null;
+  centsPerPoint: number | null;
   lastUpdated: Date | null;
   expiresAt: Date | null;
   statusExpiresAt: Date | null;
@@ -260,7 +261,7 @@ function fill(wb: Workbook, data: TrackerData) {
     const row = p.getRow(n);
     if (r) {
       row.values = [r.type, r.program, r.owner, r.member, r.accountLast4 ? `…${r.accountLast4}` : null, r.tier, r.balance, r.centsPerPoint, null, r.lastUpdated, r.expiresAt, r.statusExpiresAt, r.active ? 'Yes' : 'No', r.lastActivityAt ?? null, null, null, r.notes ?? null];
-      p.getCell(`I${n}`).value = { formula: value(n), result: dollars(r.balance * r.centsPerPoint) ?? 0 } as never;
+      p.getCell(`I${n}`).value = { formula: value(n), result: r.balance != null && r.centsPerPoint != null ? (dollars(r.balance * r.centsPerPoint) ?? 0) : '' } as never;
       if (!r.expiresAt) p.getCell(`K${n}`).value = { formula: expiry(n) } as never;
     } else {
       p.getCell(`I${n}`).value = { formula: value(n) } as never;
@@ -578,7 +579,7 @@ export type CsvSheet = 'programs' | 'certificates' | 'credits' | 'status' | 'cas
 export function trackerCsv(data: TrackerData, sheet: CsvSheet): string {
   const rows: unknown[][] =
     sheet === 'programs'
-      ? data.programs.map((r) => [r.type, r.program, r.owner, r.member, r.accountLast4 ? `…${r.accountLast4}` : '', r.tier, r.balance, r.centsPerPoint, fixed(r.balance * r.centsPerPoint), r.lastUpdated, r.expiresAt, r.statusExpiresAt, r.active ? 'Yes' : 'No', r.lastActivityAt ?? null, '', '', r.notes ?? '', '', ''])
+      ? data.programs.map((r) => [r.type, r.program, r.owner, r.member, r.accountLast4 ? `…${r.accountLast4}` : '', r.tier, r.balance, r.centsPerPoint, r.balance != null && r.centsPerPoint != null ? fixed(r.balance * r.centsPerPoint) : '', r.lastUpdated, r.expiresAt, r.statusExpiresAt, r.active ? 'Yes' : 'No', r.lastActivityAt ?? null, '', '', r.notes ?? '', '', ''])
       : sheet === 'certificates'
         ? data.certificates.map((r) => [r.owner, r.program, r.type, r.quantity, r.issuedAt, r.expiresAt, fixed(r.valueCents), r.restrictions, r.status, r.notes])
         : sheet === 'credits'

@@ -215,7 +215,7 @@ export function eliteView(e: Elite, now: Date): EliteView {
 
 // ───────────── memberships ─────────────
 
-export type MembershipKind = 'CLEAR' | 'TSA_PRECHECK' | 'GLOBAL_ENTRY' | 'PRIORITY_PASS' | 'DRAGONPASS' | 'AIRLINE_CLUB' | 'HOTEL' | 'OTHER';
+export type MembershipKind = 'CLEAR' | 'TSA_PRECHECK' | 'GLOBAL_ENTRY' | 'NEXUS' | 'SENTRI' | 'PASSPORT' | 'PRIORITY_PASS' | 'DRAGONPASS' | 'AIRLINE_CLUB' | 'HOTEL' | 'OTHER';
 
 export interface Member {
   id: string;
@@ -232,6 +232,10 @@ export interface Member {
 /** How early renewal opens, in days before expiry (government programs publish a window; the rest renew any time). */
 export const RENEWAL_WINDOW_DAYS: Record<MembershipKind, number> = {
   GLOBAL_ENTRY: 365,
+  NEXUS: 365,
+  SENTRI: 365,
+  // a passport can be renewed any time; start about 9 months ahead, since many countries want 6 months' validity
+  PASSPORT: 270,
   TSA_PRECHECK: 180,
   CLEAR: 365,
   PRIORITY_PASS: 365,
