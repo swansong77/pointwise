@@ -7,8 +7,11 @@ import {
   classifyAccount,
   duplicatesWithin,
   findLoyaltyHeader,
+  creditKey,
   googleSheetCsvUrl,
+  HELPER_SHEETS,
   matchProgram,
+  ownerResolver,
   parseBool,
   parseCpp,
   parseLoyaltyWorkbook,
@@ -24,7 +27,7 @@ import {
   statusKindOf,
 } from '../../../src/domain/loyalty-import';
 import { Sheet } from '../../../src/domain/import';
-import { buildTemplateWorkbook, buildTrackerWorkbook, trackerCsv, programTypeLabel } from '../../../src/loyalty/loyalty-workbook';
+import { buildTemplateWorkbook, buildTrackerWorkbook, COLUMNS, programTypeLabel, TrackerData, trackerCsv } from '../../../src/loyalty/loyalty-workbook';
 import { readUpload } from '../../../src/portfolio/imports';
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
@@ -159,7 +162,11 @@ describe('loyalty import: cells', () => {
     expect(parseProgress(null)).toBeNull();
     expect(accountLast4('HH000123456789')).toBe('6789');
     expect(accountLast4(12345678)).toBe('5678');
-    expect(accountLast4('…ab12')).toBe('AB12');
+    // kept as written: the UI shows exactly what the member typed
+    expect(accountLast4('…ab12')).toBe('ab12');
+    expect(accountLast4('XY012345')).toBe('2345');
+    expect(accountLast4('987654321z')).toBe('321z');
+    expect(accountLast4(' 123456789 ')).toBe('6789');
     expect(accountLast4(null)).toBeNull();
     expect(accountLast4('---')).toBeNull();
   });
@@ -169,6 +176,8 @@ describe('loyalty import: cells', () => {
     expect(sheetKindByName('Free night certs')).toBe('CERTIFICATES');
     expect(sheetKindByName('Elite Status')).toBe('STATUS');
     expect(sheetKindByName('Cash back')).toBe('CASHBACK');
+    expect(sheetKindByName('Credits')).toBe('CREDITS');
+    expect(sheetKindByName('Travel credits')).toBe('CREDITS');
     expect(sheetKindByName('Notes')).toBeNull();
     expect(findLoyaltyHeader(PROGRAMS.rows, 'PROGRAMS')?.row).toBe(2);
     expect(findLoyaltyHeader(PROGRAMS.rows, 'CASHBACK')).not.toBeNull();
@@ -179,7 +188,7 @@ describe('loyalty import: cells', () => {
 describe('loyalty import: workbook', () => {
   const parsed = parseLoyaltyWorkbook([PROGRAMS, CERTS, STATUS, CASH, { name: 'Expiration Dashboard', rows: [['x']] }, { name: 'Notes', rows: [['free text']] }], 'Alex');
 
-  it('reads the four sheets and lists owners in order', () => {
+  it('reads the sheets and lists owners in order', () => {
     expect(parsed.sheetsRead.map((s) => s.kind)).toEqual(['PROGRAMS', 'CERTIFICATES', 'STATUS', 'CASHBACK']);
     expect(parsed.owners).toEqual(['Alex', 'Sam', 'Jo']);
     // the dashboard is expected and quietly skipped; an unknown sheet is reported
@@ -198,7 +207,7 @@ describe('loyalty import: workbook', () => {
     expect(rakuten).toMatchObject({ type: 'CASHBACK', cashCents: 4250 });
     expect(bakery).toMatchObject({ owner: 'Jo', relationship: 'CHILD', expiresAt: null });
     const msgs = parsed.issues.filter((i) => i.sheet === 'Loyalty_Programs').map((i) => i.message);
-    expect(msgs).toEqual(expect.arrayContaining(['Program name is missing', 'Points balance cannot be negative', 'Points balance "lots" is not a number', expect.stringContaining('"not a date" is not a date')]));
+    expect(msgs).toEqual(expect.arrayContaining(['A balance without a program name was skipped', 'Points balance cannot be negative', 'Points balance "lots" is not a number', expect.stringContaining('"not a date" is not a date')]));
     expect(parsed.programs).toHaveLength(6);
   });
 
@@ -274,8 +283,17 @@ describe('loyalty import: matching and duplicates', () => {
       { sheet: 's', rowNumber: 3, owner: 'alex', programName: 'hilton', accountLast4: null },
       { sheet: 's', rowNumber: 4, owner: 'Sam', programName: 'Hilton', accountLast4: null },
     ];
-    const dupes = duplicatesWithin(rows, programRowKey);
+    const dupes = duplicatesWithin(rows, (r) => programRowKey(r.owner, `CUSTOM:${r.programName.toLowerCase()}`, r.accountLast4));
     expect([...dupes.entries()].map(([r, first]) => [r.rowNumber, first.rowNumber])).toEqual([[3, 2]]);
+  });
+
+  it("keys accounts on owner, the program's registry code and last 4: two programs on consecutive rows are never duplicates", () => {
+    expect(programRowKey('Alex', 'C1_MILES', null)).not.toBe(programRowKey('Alex', 'CITI_TYP', null));
+    expect(programRowKey('Alex', 'UA_MILEAGEPLUS', '2345')).not.toBe(programRowKey('Alex', 'UA_MILEAGEPLUS', '5678'));
+    expect(programRowKey('Alex', 'UA_MILEAGEPLUS', 'ab12')).toBe(programRowKey('alex', 'UA_MILEAGEPLUS', 'AB12'));
+    // two credits of one type from two cards are two credits
+    const c = { owner: 'Alex', program: 'United MileagePlus', creditType: 'TravelBank cash' };
+    expect(creditKey({ ...c, source: 'United Explorer' })).not.toBe(creditKey({ ...c, source: 'United Quest' }));
   });
 });
 
@@ -304,55 +322,246 @@ describe('Google Sheets links', () => {
   });
 });
 
-describe('Loyalty Membership Tracker workbook', () => {
-  const data = {
-    programs: [{ type: programTypeLabel('HOTEL', false), program: 'Hilton Honors', owner: 'Alex', member: 'Me', accountLast4: '6789', tier: 'Diamond', balance: 250_000, centsPerPoint: 0.5, lastUpdated: d('2026-11-01'), expiresAt: d('2027-12-01'), statusExpiresAt: d('2027-03-31'), active: true }],
-    certificates: [{ owner: 'Sam', program: 'Marriott Bonvoy', type: 'Marriott Free Night Award 35K', quantity: 1, issuedAt: d('2026-01-15'), expiresAt: d('2027-01-15'), valueCents: 25_000, restrictions: 'Up to 35,000 points', status: 'Available', notes: null }],
-    statuses: [{ owner: 'Alex', program: 'World of Hyatt', level: 'Globalist', earnedAt: d('2026-05-01'), expiresAt: d('2028-02-28'), lifetime: false, progress: '45/60 nights', valueCents: 150_000, benefits: ['Suite upgrades', 'Club access'] }],
-    cashback: [{ owner: 'Alex', merchant: 'Rakuten', balanceCents: 4250, pendingCents: 1000, lifetimeCents: 50_000, expiresAt: null }],
+describe('Loyalty Membership Tracker workbook (v2)', () => {
+  const data: TrackerData = {
+    owners: [
+      { name: 'Alex', label: 'Me' },
+      { name: 'Sam', label: 'Spouse' },
+    ],
+    programs: [
+      { type: programTypeLabel('HOTEL', false), program: 'Hilton Honors', owner: 'Alex', member: 'Me', accountLast4: '6789', tier: 'Diamond', balance: 250_000, centsPerPoint: 0.5, lastUpdated: d('2026-11-01'), expiresAt: d('2027-12-01'), statusExpiresAt: d('2027-03-31'), active: true, lastActivityAt: d('2026-10-01'), notes: 'Aspire card' },
+      { type: 'Airline', program: 'United MileagePlus', owner: 'Sam', member: 'Spouse', accountLast4: '321z', tier: null, balance: 700, centsPerPoint: 1.2, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+    ],
+    certificates: [{ owner: 'Spouse', program: 'Marriott Bonvoy', type: 'Marriott Free Night Award 35K', quantity: 1, issuedAt: d('2026-01-15'), expiresAt: d('2027-01-15'), valueCents: 25_000, restrictions: 'Up to 35,000 points', status: 'Available', notes: null }],
+    credits: [{ owner: 'Spouse', program: 'United MileagePlus', type: 'TravelBank cash', balanceCents: 5_000, expiresAt: d('2027-12-31'), status: 'Available', source: 'United Explorer', annualCents: 10_000, resets: 'Calendar year', lastUpdated: null, notes: 'After $10k spend' }],
+    statuses: [{ owner: 'Me', program: 'World of Hyatt', level: 'Globalist', earnedAt: d('2026-05-01'), expiresAt: d('2028-02-28'), lifetime: false, progress: '45/60 nights', valueCents: 150_000, benefits: ['Suite upgrades', 'Club access'] }],
+    cashback: [{ owner: 'Me', merchant: 'Rakuten', balanceCents: 4250, pendingCents: 1000, lifetimeCents: 50_000, expiresAt: null }],
   };
-
-  it('exports a workbook the import reads back unchanged', async () => {
-    const sheets = await readUpload(await buildTrackerWorkbook(data), 'tracker.xlsx');
-    expect(sheets.map((s) => s.name)).toEqual(['Loyalty_Programs', 'Certificates', 'Elite Status', 'Cashback', 'Expiration Dashboard', 'Dropdown options']);
-    const p = parseLoyaltyWorkbook(sheets, 'Alex');
-    expect(p.issues).toEqual([]);
-    expect(p.programs[0]).toMatchObject({ programName: 'Hilton Honors', owner: 'Alex', relationship: 'SELF', accountLast4: '6789', balance: 250_000, centsPerPoint: 0.5, estimatedValueCents: 125_000 });
-    expect(p.certificates[0]).toMatchObject({ name: 'Marriott Free Night Award 35K', valueCents: 25_000, pointCap: 35_000 });
-    expect(p.statuses[0]).toMatchObject({ level: 'Globalist', progress: 45, required: 60, benefits: ['Suite upgrades', 'Club access'] });
-    expect(p.cashback[0]).toMatchObject({ merchant: 'Rakuten', balanceCents: 4250, pendingCents: 1000, lifetimeCents: 50_000 });
-  });
-
-  it('the template has headers, drop-downs and the dashboard formulas, and no data', async () => {
+  const load = async (buf: Buffer) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const ExcelJS = require('exceljs') as typeof import('exceljs');
     const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load((await buildTemplateWorkbook()) as never);
-    const programs = wb.getWorksheet('Loyalty_Programs')!;
-    expect(programs.getRow(1).getCell(1).value).toBe('Program Type');
-    expect(programs.getCell('A2').dataValidation).toMatchObject({ type: 'list' });
-    expect(programs.getCell('B2').value).toBeNull();
+    await wb.xlsx.load(buf as never);
+    return wb;
+  };
+  const formulaOf = (v: unknown) => (typeof v === 'object' && v && 'formula' in v ? String((v as { formula: string }).formula) : null);
+  /** building and reading a nine-tab workbook takes a few seconds when the whole suite runs at once */
+  const SLOW = 30_000;
+  const NINE = ['Summary', 'Loyalty_Programs', 'Certificates', 'Credits', 'Elite Status', 'Cashback', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists'];
+
+  it('exports all nine tabs, and the import reads the five data tabs back unchanged, with nothing to report', async () => {
+    const sheets = await readUpload(await buildTrackerWorkbook(data), 'tracker.xlsx');
+    expect(sheets.map((s) => s.name)).toEqual(NINE);
+    const p = parseLoyaltyWorkbook(sheets, 'Alex');
+    expect(p.issues).toEqual([]);
+    expect(p.sheetsRead.map((s) => [s.name, s.rows])).toEqual([['Loyalty_Programs', 2], ['Certificates', 1], ['Credits', 1], ['Elite Status', 1], ['Cashback', 1]]);
+    expect(p.programs[0]).toMatchObject({ rowNumber: 2, programName: 'Hilton Honors', owner: 'Alex', relationship: 'SELF', accountLast4: '6789', balance: 250_000, centsPerPoint: 0.5, estimatedValueCents: 125_000, notes: 'Aspire card' });
+    expect(p.programs[0].lastActivityAt).toEqual(d('2026-10-01'));
+    expect(p.programs[1]).toMatchObject({ rowNumber: 3, owner: 'Sam', relationship: 'SPOUSE', accountLast4: '321z' });
+    expect(p.certificates[0]).toMatchObject({ owner: 'Spouse', relationship: 'SPOUSE', name: 'Marriott Free Night Award 35K', valueCents: 25_000, pointCap: 35_000 });
+    expect(p.credits[0]).toMatchObject({ rowNumber: 2, owner: 'Spouse', program: 'United MileagePlus', creditType: 'TravelBank cash', source: 'United Explorer', balanceCents: 5_000, annualCents: 10_000, resets: 'Calendar year', status: 'AVAILABLE', notes: 'After $10k spend' });
+    expect(p.statuses[0]).toMatchObject({ owner: 'Me', relationship: 'SELF', level: 'Globalist', progress: 45, required: 60, benefits: ['Suite upgrades', 'Club access'] });
+    expect(p.cashback[0]).toMatchObject({ merchant: 'Rakuten', balanceCents: 4250, pendingCents: 1000, lifetimeCents: 50_000 });
+    // and the three people in the file are two: Alex is Me, Sam is the Spouse on the other tabs
+    const who = ownerResolver([...p.programs, ...p.certificates, ...p.credits, ...p.statuses, ...p.cashback], [{ nickname: 'Alex', relationship: 'SELF', isPrimary: true }]);
+    const owners = new Set([...p.programs, ...p.certificates, ...p.credits, ...p.statuses, ...p.cashback].map((r) => who(r.owner, r.relationship).owner));
+    expect([...owners].sort()).toEqual(['Alex', 'Sam']);
+  }, SLOW);
+
+  it('the export fills the household into the Summary and the owner drop-downs', async () => {
+    const wb = await load(await buildTrackerWorkbook(data));
+    const sum = wb.getWorksheet('Summary')!;
+    expect([sum.getCell('B4').value, sum.getCell('C4').value, sum.getCell('D4').value]).toEqual(['Alex (Me)', 'Sam (Spouse)', 'Household']);
+    const dd = wb.getWorksheet('Dropdown options')!;
+    expect([dd.getCell('F2').value, dd.getCell('F3').value]).toEqual(['Alex', 'Sam']);
+    const dep = wb.getWorksheet('Dependent lists')!;
+    expect([dep.getCell('J2').value, dep.getCell('K2').value, dep.getCell('J3').value, dep.getCell('K3').value]).toEqual(['Alex', 'Me', 'Sam', 'Spouse']);
+    // a program row with no expiry date keeps the EDATE(last activity, months) formula
+    const lp = wb.getWorksheet('Loyalty_Programs')!;
+    expect(formulaOf(lp.getCell('K3').value)).toBe('IF(AND(ISNUMBER(N3),ISNUMBER(O3)),EDATE(N3,O3),"")');
+    expect(lp.getCell('E3').value).toBe('…321z');
+  }, SLOW);
+
+  it('the empty template: nine tabs, the v2 headers, Summary and dashboard formulas, drop-downs, yellow input cells, no data and no names', async () => {
+    const wb = await load(await buildTemplateWorkbook());
+    expect(wb.worksheets.map((w) => w.name)).toEqual(NINE);
+    const header = (name: string) => (wb.getWorksheet(name)!.getRow(1).values as unknown[]).slice(1);
+    expect(header('Loyalty_Programs')).toEqual([...COLUMNS.programs]);
+    expect(header('Loyalty_Programs')).toHaveLength(19);
+    expect(header('Certificates')).toEqual([...COLUMNS.certificates]);
+    expect(header('Credits')).toEqual([...COLUMNS.credits]);
+    expect(header('Elite Status')).toEqual([...COLUMNS.status]);
+    expect(header('Cashback')).toEqual([...COLUMNS.cashback]);
+
+    // no data rows: the identifying cells of every data tab are empty
+    const lp = wb.getWorksheet('Loyalty_Programs')!;
+    for (let r = 2; r <= 503; r++) expect(lp.getCell(`B${r}`).value).toBeNull();
+    // formulas on every row, as in the tracker
+    expect(formulaOf(lp.getCell('I2').value)).toBe('IF(AND(ISNUMBER(G2),ISNUMBER(H2)),G2*H2/100,"")');
+    expect(formulaOf(lp.getCell('R503').value)).toContain('SUMIFS(Credits!$D$2:$D$501,Credits!$A$2:$A$501,$D503,Credits!$B$2:$B$501,$B503,Credits!$F$2:$F$501,"Available")');
+    expect(formulaOf(wb.getWorksheet('Credits')!.getCell('K2').value)).toBe('IF(ISNUMBER(E2),E2-TODAY(),"")');
+    // drop-downs, including the dependent ones (program → tiers; account owner → household member)
+    expect(lp.getCell('A2').dataValidation).toMatchObject({ type: 'list', formulae: ["'Dropdown options'!$A$2:$A$14"] });
+    // one validation for the whole column, relative to its first row (Excel moves $B2 down with each row)
+    expect(lp.getCell('F300').dataValidation?.formulae?.[0]).toContain("OFFSET('Dependent lists'!$E$1,MATCH($B2,'Dependent lists'!$D$2:$D$2000,0)");
+    expect(lp.getCell('D2').dataValidation?.formulae?.[0]).toContain("'Dependent lists'!$J$2:$J$2000");
+    expect(wb.getWorksheet('Credits')!.getCell('C2').dataValidation?.formulae?.[0]).toContain("'Dependent lists'!$M$2:$M$2000");
+    // the cells that are the member's to fill are yellow
+    expect((lp.getCell('G2').fill as { fgColor?: { argb?: string } }).fgColor?.argb).toBe('FFFFF2CC');
+    expect((wb.getWorksheet('Credits')!.getCell('D501').fill as { fgColor?: { argb?: string } }).fgColor?.argb).toBe('FFFFF2CC');
+
+    // Summary: Me / Spouse / Household, by the Household Member and Owner columns
+    const sum = wb.getWorksheet('Summary')!;
+    expect([sum.getCell('B4').value, sum.getCell('C4').value, sum.getCell('D4').value]).toEqual(['Me', 'Spouse', 'Household']);
+    expect(formulaOf(sum.getCell('B5').value)).toBe('COUNTIFS(Loyalty_Programs!$D$2:$D$503,"Me",Loyalty_Programs!$M$2:$M$503,"Yes")');
+    expect(formulaOf(sum.getCell('C10').value)).toBe('SUMIFS(Credits!$D$2:$D$501,Credits!$A$2:$A$501,"Spouse",Credits!$F$2:$F$501,"Available")');
+    expect(formulaOf(sum.getCell('D11').value)).toBe('SUM(D7:D10)');
+    expect(sum.getCell('A26').value).toBe('Membership');
+
     const dash = wb.getWorksheet('Expiration Dashboard')!;
     const formulas: string[] = [];
-    dash.eachRow((row) => row.eachCell((cell) => typeof cell.value === 'object' && cell.value && 'formula' in cell.value && formulas.push(String((cell.value as { formula: string }).formula))));
+    dash.eachRow((row) => row.eachCell((cell) => formulaOf(cell.value) && formulas.push(formulaOf(cell.value) as string)));
     expect(formulas.some((f) => f.startsWith('COUNTIFS(') && f.includes('TODAY()+30'))).toBe(true);
-    expect(formulas.some((f) => f.includes('TODAY()+180'))).toBe(true);
-    expect(formulas.some((f) => f.includes("'Loyalty_Programs'!K2-TODAY()"))).toBe(true);
+    expect(formulas.some((f) => f.includes('Loyalty_Programs!K2-TODAY()'))).toBe(true);
+
+    // reference lists are there; household names are not
     const lists = wb.getWorksheet('Dropdown options')!;
     expect(lists.getCell('A2').value).toBe('Airline');
     expect(lists.getCell('C7').value).toBe('Business Partner');
-  });
+    expect(lists.getCell('H1').value).toBe('ProgramName');
+    expect(lists.getCell('F2').value).toBeNull();
+    const dep = wb.getWorksheet('Dependent lists')!;
+    expect(dep.getCell('J1').value).toBe('Account Owner');
+    expect(dep.getCell('J2').value).toBeNull();
+    expect(dep.getCell('E2').value).not.toBeNull();
+    expect(wb.creator).toBe('PointWise');
+    expect(wb.lastModifiedBy).toBe('PointWise');
 
-  it('writes each sheet as CSV, keeping text that looks like a formula as text', () => {
+    // and importing it finds nothing to import and nothing to complain about
+    const p = parseLoyaltyWorkbook(await readUpload(await buildTemplateWorkbook(), 'template.xlsx'), 'Me');
+    expect(p.issues).toEqual([]);
+    expect(p.sheetsRead.map((s) => [s.name, s.rows])).toEqual([['Loyalty_Programs', 0], ['Certificates', 0], ['Credits', 0], ['Elite Status', 0], ['Cashback', 0]]);
+  }, SLOW);
+
+  it('writes each data tab as CSV, keeping text that looks like a formula as text', () => {
     const programs = trackerCsv({ ...data, programs: [{ ...data.programs[0], program: '=HYPERLINK("x")' }] }, 'programs').split('\r\n');
-    expect(programs[0]).toBe('Program Type,Program Name,Account Owner,Household Member,Account Number,Status Tier,Points Balance,Point Value (CPP),Estimated Value,Last Updated,Expiration Date,Status Expiration,Active');
+    expect(programs[0]).toBe(COLUMNS.programs.join(','));
     expect(programs[1]).toContain(`"'=HYPERLINK(""x"")"`);
     expect(programs[1]).toContain('1250.00');
-    expect(trackerCsv(data, 'certificates').split('\r\n')[1]).toBe('Sam,Marriott Bonvoy,Marriott Free Night Award 35K,1,2026-01-15,2027-01-15,250.00,"Up to 35,000 points",Available,');
+    expect(trackerCsv(data, 'certificates').split('\r\n')[1]).toBe('Spouse,Marriott Bonvoy,Marriott Free Night Award 35K,1,2026-01-15,2027-01-15,250.00,"Up to 35,000 points",Available,');
+    expect(trackerCsv(data, 'credits').split('\r\n')[1]).toBe('Spouse,United MileagePlus,TravelBank cash,50.00,2027-12-31,Available,United Explorer,100.00,Calendar year,,,After $10k spend');
     expect(trackerCsv(data, 'status').split('\r\n')[1]).toContain('45/60 nights');
-    expect(trackerCsv(data, 'cashback').split('\r\n')[1]).toBe('Alex,Rakuten,42.50,10.00,500.00,');
+    expect(trackerCsv(data, 'cashback').split('\r\n')[1]).toBe('Me,Rakuten,42.50,10.00,500.00,');
     expect(programTypeLabel('OTHER', true)).toBe('Credit Card Rewards');
     expect(programTypeLabel('NOPE', false)).toBe('Other');
+  });
+});
+
+describe('loyalty import: the v2 tracker as a member fills it in', () => {
+  // synthetic: the shape of a real v2 workbook (names on Loyalty_Programs, roles elsewhere, blank formatted rows)
+  const blank = (n: number, width: number) => Array.from({ length: n }, () => Array.from({ length: width }, () => null));
+  const v2: Sheet[] = [
+    { name: 'Summary', rows: [['Household Loyalty Summary'], [], [null, 'Alex (Me)', 'Sam (Spouse)', 'Household'], ['Programs tracked', 3, 2, 5]] },
+    {
+      name: 'Loyalty_Programs',
+      rows: [
+        [...COLUMNS.programs],
+        ['Credit Card Rewards', 'Capital One Miles', 'Alex', 'Me', null, null, 120_000, 1.8, 2160, null, '', null, 'Yes', null, null, 'No expiry while open', 'Venture X', '', 2160],
+        ['Credit Card Rewards', 'Citi ThankYou Rewards', 'Alex', 'Me', null, null, 20_000, 1.6, 320, null, '', null, 'Yes', null, null, null, null, '', 320],
+        ['Airline', 'United MileagePlus', 'Alex', 'Me', 'XY012345', 'Member', 1_000, 1.2, 12, null, '', null, 'Yes', null, null, null, null, 50, 62],
+        ['Airline', 'United MileagePlus', 'Sam', 'Spouse', 'XY015678', 'Member', 700, 1.2, 8.4, null, '', null, null, null, null, null, null, 50, 58.4],
+        ['Hotel', 'World of Hyatt', 'Sam', 'Spouse', '987654321z', 'Discoverist', 5_000, 1.5, 75, null, '', null, 'Yes', null, 24, '24 months without activity', null, '', 75],
+        // the template's formatted rows: formulas that show "", no program
+        ...Array.from({ length: 40 }, () => [null, null, null, null, null, null, null, null, '', null, '', null, null, null, null, null, null, '', '']),
+      ],
+    },
+    { name: 'Certificates', rows: [[...COLUMNS.certificates], ['Me', 'Hilton Honors', 'Free Night Reward', null, null, null, null, 'Aspire', null, null], ['Spouse', 'IHG One Rewards', 'Anniversary free night', null, null, null, null, null, null, null], ...blank(30, 10)] },
+    {
+      name: 'Credits',
+      rows: [
+        [...COLUMNS.credits],
+        ['Me', 'United MileagePlus', 'TravelBank cash', 50, null, 'Available', 'United Quest', 50, 'Calendar year', null, '', null],
+        ['Me', 'United MileagePlus', 'TravelBank cash', null, null, 'Available', 'United Explorer', 100, 'Calendar year', null, '', null],
+        ['Spouse', 'Southwest Rapid Rewards', 'Travel Funds', 123.45, null, 'Available', null, null, null, null, '', 'No expiration'],
+        ...Array.from({ length: 30 }, () => [null, null, null, null, null, null, null, null, null, null, '', null]),
+      ],
+    },
+    { name: 'Elite Status', rows: [[...COLUMNS.status], ['Me', 'Hilton Honors', 'Diamond', null, null, null, null, null, 'Card benefit'], ['Spouse', 'Marriott Bonvoy', 'Silver', null, null, null, null, null, null]] },
+    { name: 'Cashback', rows: [[...COLUMNS.cashback], ['Me', 'Discover it', 12.34], ['Me', 'BofA Unlimited Cash Rewards'], ['Spouse', 'Amex Blue Cash Everyday'], ...blank(20, 6)] },
+    { name: 'Expiration Dashboard', rows: [['Expiration Dashboard'], ['2026-12-04']] },
+    { name: 'Dropdown options', rows: [['Program Type', 'Certificate Status', 'Household Member', 'Yes/No', null, 'AccountOwner', 'Owner', 'ProgramName'], ['Airline', 'Available', 'Me', 'Yes', null, 'Alex', 'Me', 'Delta SkyMiles']] },
+    // has a Program and a Credit Type column, and must not be read as Credits
+    { name: 'Dependent lists', rows: [['Program Type', 'Program Name', null, 'Program', 'Status Tier', null, 'Program', 'Certificate Type', null, 'Account Owner', 'Household Member', null, 'Program', 'Credit Type'], ['Airline', 'Delta SkyMiles', null, 'Delta SkyMiles', 'Member', null, 'Hilton Honors', 'Free Night Reward', null, 'Alex', 'Me', null, 'Southwest Rapid Rewards', 'Travel Funds']] },
+  ];
+  const p = parseLoyaltyWorkbook(v2, 'Alex');
+
+  it('reads the five data tabs, skips the four helper tabs without a word, and ignores the blank formatted rows', () => {
+    expect(HELPER_SHEETS).toEqual(['Summary', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists']);
+    expect(p.issues).toEqual([]);
+    expect(p.sheetsRead.map((s) => [s.name, s.kind, s.rows])).toEqual([
+      ['Loyalty_Programs', 'PROGRAMS', 5],
+      ['Certificates', 'CERTIFICATES', 2],
+      ['Credits', 'CREDITS', 3],
+      ['Elite Status', 'STATUS', 2],
+      ['Cashback', 'CASHBACK', 3],
+    ]);
+    // spreadsheet row numbers, 1-based, as Excel shows them
+    expect(p.programs.map((r) => r.rowNumber)).toEqual([2, 3, 4, 5, 6]);
+    expect(p.credits.map((r) => r.rowNumber)).toEqual([2, 3, 4]);
+  });
+
+  it('an unknown tab is reported; a file with none of the five tabs is an error', () => {
+    const q = parseLoyaltyWorkbook([...v2, { name: 'My notes', rows: [['anything']] }], 'Alex');
+    expect(q.issues).toEqual([expect.objectContaining({ sheet: 'My notes', severity: 'WARNING' })]);
+    const none = parseLoyaltyWorkbook([{ name: 'Summary', rows: [['x']] }, { name: 'Sheet1', rows: [['hello']] }], 'Alex');
+    expect(none.issues.map((i) => i.severity)).toEqual(['WARNING', 'ERROR']);
+  });
+
+  it('reads Credits: program, type, the card it comes from, balance (blank is unknown), annual value and resets', () => {
+    expect(p.credits.map((c) => [c.owner, c.program, c.creditType, c.source, c.balanceCents, c.annualCents, c.resets])).toEqual([
+      ['Me', 'United MileagePlus', 'TravelBank cash', 'United Quest', 5_000, 5_000, 'Calendar year'],
+      ['Me', 'United MileagePlus', 'TravelBank cash', 'United Explorer', null, 10_000, 'Calendar year'],
+      ['Spouse', 'Southwest Rapid Rewards', 'Travel Funds', null, 12_345, null, null],
+    ]);
+    expect(duplicatesWithin(p.credits, creditKey).size).toBe(0);
+  });
+
+  it('reads Cashback by its Merchant column, a blank balance being $0', () => {
+    expect(p.cashback.map((c) => [c.owner, c.merchant, c.balanceCents])).toEqual([
+      ['Me', 'Discover it', 1_234],
+      ['Me', 'BofA Unlimited Cash Rewards', 0],
+      ['Spouse', 'Amex Blue Cash Everyday', 0],
+    ]);
+  });
+
+  it('keeps the last 4 characters of each account number, as written', () => {
+    expect(p.programs.map((r) => r.accountLast4)).toEqual([null, null, '2345', '5678', '321z']);
+    expect(p.programs[4].notes).toBe('24 months without activity');
+  });
+
+  it('Me and the Account Owner name are one person; Spouse and the name paired with it are one person', () => {
+    const all = [...p.programs, ...p.certificates, ...p.credits, ...p.statuses, ...p.cashback];
+    // the primary member is called something else in PointWise; no spouse yet
+    const who = ownerResolver(all, [{ nickname: 'Alex Kim', relationship: 'SELF', isPrimary: true }]);
+    const people = new Map<string, number>();
+    for (const r of all) people.set(who(r.owner, r.relationship).owner, (people.get(who(r.owner, r.relationship).owner) ?? 0) + 1);
+    // Alex: 3 programs, 1 certificate, 2 credits, 1 status, 2 cash back; Sam: 2, 1, 1, 1, 1
+    expect([...people.entries()].sort()).toEqual([['Alex Kim', 9], ['Sam', 6]]);
+    expect(who('Spouse', 'SPOUSE')).toEqual({ owner: 'Sam', relationship: 'SPOUSE' });
+    expect(who('Alex', 'SELF')).toEqual({ owner: 'Alex Kim', relationship: 'SELF' });
+  });
+
+  it('an existing spouse in the household is the Spouse of the file, whatever the file calls them', () => {
+    const members = [
+      { nickname: 'Alex', relationship: 'SELF', isPrimary: true },
+      { nickname: 'Samantha', relationship: 'SPOUSE', isPrimary: false },
+    ];
+    const who = ownerResolver([{ owner: 'Sam', relationship: 'SPOUSE' }, { owner: 'Spouse', relationship: 'SPOUSE' }], members);
+    expect(who('Sam', 'SPOUSE').owner).toBe('Samantha');
+    expect(who('Spouse', 'SPOUSE').owner).toBe('Samantha');
+    // children are not merged by role: two children are two people
+    const kids = ownerResolver([{ owner: 'Jo', relationship: 'CHILD' }, { owner: 'Max', relationship: 'CHILD' }], members);
+    expect([kids('Jo', 'CHILD').owner, kids('Max', 'CHILD').owner, kids('Child', 'CHILD').owner]).toEqual(['Jo', 'Max', 'Child']);
   });
 });
 
@@ -367,7 +576,9 @@ describe('loyalty import: rows it refuses', () => {
       'Me',
     );
     const msgs = p.issues.map((i) => i.message);
-    expect(msgs).toEqual(expect.arrayContaining(['Points balance is too large', 'Certificate type is missing', 'Estimated value cannot be negative', 'Site or merchant is missing', expect.stringContaining('over 100¢')]));
+    expect(msgs).toEqual(expect.arrayContaining(['Points balance is too large', 'Estimated value cannot be negative', 'A balance without a merchant was skipped', expect.stringContaining('over 100¢')]));
+    // a row with no certificate type and no program is a blank template row, not a problem
+    expect(msgs).not.toContain('Certificate type is missing');
     expect(p.programs.map((x) => [x.programName, x.balance, x.centsPerPoint])).toEqual([['Odd value', 10, null], ['Blank balance', 0, null]]);
   });
 });
