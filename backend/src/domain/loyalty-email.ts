@@ -80,7 +80,9 @@ export const PROGRAM_RULES: ProgramRule[] = [
     refresh: { url: 'https://myaccounts.capitalone.com/rewards', auto: false, note: "Capital One's online banking terms are reported to forbid robots or automatic devices that monitor or copy the service (not yet checked word for word). Open the page yourself and use Capture this page." },
     balanceLabels: ['available miles', 'miles available', 'total miles', 'rewards balance'] },
   { programCode: 'CITI_TYP', name: 'Citi ThankYou Rewards', unit: 'points', domains: ['citi.com', 'citibank.com', 'thankyou.com'], tiers: T(), verified: false,
-    refresh: { url: 'https://online.citi.com/US/ag/rewards-summary', auto: true },
+    // the rewards page address is not known yet: start at Citi's sign-in, which lands on the account dashboard; the
+    // extension then uses the page the member captured once (refresh.ts pageUrlFor)
+    refresh: { url: 'https://online.citi.com/', auto: true },
     balanceLabels: ['ThankYou® points', 'ThankYou points', 'available points', 'points available'] },
   { programCode: 'BILT_POINTS', name: 'Bilt Rewards', unit: 'points', domains: ['biltrewards.com', 'bilt.com'], tiers: T('Platinum', 'Gold', 'Silver', 'Blue'), verified: false },
   { programCode: 'WF_REWARDS', name: 'Wells Fargo Rewards', unit: 'points', domains: ['wellsfargo.com'], tiers: T(), verified: false },

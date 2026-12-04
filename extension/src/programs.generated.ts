@@ -226,7 +226,7 @@ export const PROGRAMS: ProgramInfo[] = [
       "thankyou.com"
     ],
     "refresh": {
-      "url": "https://online.citi.com/US/ag/rewards-summary",
+      "url": "https://online.citi.com/",
       "auto": true
     }
   },

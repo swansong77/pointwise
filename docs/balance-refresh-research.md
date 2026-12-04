@@ -64,3 +64,4 @@ These are enforced in code:
 - Check Capital One's section 17.4 word for word.
 - Calibrate the balance labels (`balanceLabels` in `backend/src/domain/loyalty-email.ts`) against one real capture of each account page. Personal values are replaced before any sample is kept.
 - Test Citi once with PointWise Sync, with you present. Record the result here and in the recipe.
+- Citi's points page address is not known. The first guess (`/US/ag/rewards-summary`) showed "page … does not exist" on 2026-12-04; the same guess is still in `loyaltysync/recipes/CITI_TYP.json`. Refresh now starts at `https://online.citi.com/` and, after one **Capture this page** on the right page, uses that page (the extension keeps it, without the query).

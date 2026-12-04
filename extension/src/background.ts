@@ -4,10 +4,11 @@
  */
 import { buildPayload, hostMatches, pageTextScript, postSnapshot, type ProgramInfo } from './capture.js';
 import { PROGRAMS } from './programs.generated.js';
-import { classifyPage, nextStep, POLL_MS, refreshable, type RefreshStatus } from './refresh.js';
+import { classifyPage, nextStep, pageUrlFor, POLL_MS, refreshable, type RefreshStatus } from './refresh.js';
 
 interface Tab { id?: number; url?: string; status?: string; windowId?: number }
 declare const chrome: {
+  permissions: { contains(p: { origins: string[] }): Promise<boolean>; onAdded: { addListener(f: () => void): void } };
   runtime: { onMessage: { addListener(f: (msg: unknown, sender: unknown, reply: (r: unknown) => void) => boolean | void): void } };
   storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> } };
   tabs: { create(o: { url: string; active: boolean }): Promise<Tab>; get(id: number): Promise<Tab>; update(id: number, o: { active?: boolean; url?: string }): Promise<Tab>; remove(id: number): Promise<void> };
@@ -42,8 +43,9 @@ async function readText(tab: Tab, p: ProgramInfo): Promise<string | null> {
   }
 }
 
-async function refreshOne(p: ProgramInfo, server: string, token: string) {
-  const url = p.refresh!.url;
+async function refreshOne(p: ProgramInfo, server: string, token: string, learned: Record<string, string> | undefined) {
+  const url = pageUrlFor(p, learned);
+  const home = new URL(url).pathname === '/';
   await status(p, 'opening', 'Opening the account page…');
   let tab = await chrome.tabs.create({ url, active: false });
   const tabId = tab.id!;
@@ -64,7 +66,7 @@ async function refreshOne(p: ProgramInfo, server: string, token: string) {
       const text = await readText(tab, p);
       const state = classifyPage(tab.url ?? '', text, p);
       // after signing in, sites usually land on a dashboard: go back to the account page once
-      if (askedAt !== null && state === 'loading' && !wentBack && tab.url && new URL(tab.url).pathname !== new URL(url).pathname) {
+      if (askedAt !== null && state === 'loading' && !wentBack && !home && tab.url && new URL(tab.url).pathname !== new URL(url).pathname) {
         wentBack = true;
         await chrome.tabs.update(tabId, { url });
         continue;
@@ -105,18 +107,22 @@ async function refreshAll(codes: string[]) {
   if (running) return;
   running = true;
   try {
-    const saved = await chrome.storage.local.get(['server', 'token', 'acked']);
+    await chrome.storage.local.set({ pendingRefresh: null });
+    const saved = await chrome.storage.local.get(['server', 'token', 'acked', 'refreshUrls']);
     const server = saved.server as string | undefined;
     const token = saved.token as string | undefined;
     const acked = new Set((saved.acked as string[]) ?? []);
-    if (!server || !token) return;
+    if (!server || !token) {
+      await chrome.storage.local.set({ refreshStatus: [{ code: '-', name: 'Refresh', state: 'failed', message: 'Enter your PointWise address and token in the popup first.', at: new Date().toISOString() }] });
+      return;
+    }
     const list = refreshable(PROGRAMS, codes).filter((p) => acked.has(p.code));
     await chrome.storage.local.set({ refreshStatus: list.map((p) => ({ code: p.code, name: p.name, state: 'waiting', message: 'Waiting…', at: new Date().toISOString() })) });
     await chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
     for (const p of list) {
       await chrome.action.setBadgeText({ text: '…' });
       try {
-        await refreshOne(p, server, token);
+        await refreshOne(p, server, token, saved.refreshUrls as Record<string, string> | undefined);
       } catch (e) {
         await status(p, 'failed', `Something went wrong: ${(e as Error).message}`);
       }
@@ -126,6 +132,28 @@ async function refreshAll(codes: string[]) {
     await chrome.action.setBadgeText({ text: '' });
   }
 }
+
+/** How long a refresh the member asked for stays pending while Chrome's permission prompt is open. */
+const PENDING_MS = 5 * 60_000;
+
+/**
+ * Chrome closes the popup when it shows the permission prompt, so the popup leaves the refresh it was asked for in
+ * storage; it starts here once the member allows the sites (and only then: nothing starts without that click).
+ */
+async function startPending() {
+  const saved = await chrome.storage.local.get(['pendingRefresh']);
+  const p = saved.pendingRefresh as { codes?: unknown; origins?: unknown; at?: unknown } | null | undefined;
+  if (!p || !Array.isArray(p.codes) || !Array.isArray(p.origins) || typeof p.at !== 'number') return;
+  if (Date.now() - p.at > PENDING_MS) {
+    await chrome.storage.local.set({ pendingRefresh: null });
+    return;
+  }
+  if (!(await chrome.permissions.contains({ origins: p.origins as string[] }))) return;
+  if (running) return;
+  await refreshAll((p.codes as unknown[]).filter((c): c is string => typeof c === 'string'));
+}
+
+chrome.permissions.onAdded.addListener(() => void startPending().catch(() => undefined));
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   const m = msg as { type?: string; codes?: unknown };

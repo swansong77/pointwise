@@ -9,7 +9,7 @@ const present = existsSync(join(dir, "refresh.ts"));
 const ref: any = present ? require(join(dir, "refresh")) : {};
 const PROGRAMS: any[] = present ? require(join(dir, "programs.generated")).PROGRAMS : [];
 const maybe = present ? describe : describe.skip;
-const { classifyPage, nextStep, refreshable, originsFor, SIGN_IN_WAIT_MS, LOAD_WAIT_MS } = ref;
+const { classifyPage, nextStep, refreshable, originsFor, learnableUrl, pageUrlFor, SIGN_IN_WAIT_MS, LOAD_WAIT_MS } = ref;
 
 const AMEX = { code: "AMEX_MR", name: "American Express Membership Rewards", domains: ["americanexpress.com", "aexp.com"], refresh: { url: "https://global.americanexpress.com/rewards", auto: true } };
 
@@ -31,6 +31,15 @@ maybe("extension refresh: what the open tab shows", () => {
     expect(classifyPage("https://login.example-sso.com/authorize", "Sign in", AMEX)).toBe("elsewhere");
     expect(classifyPage("http://global.americanexpress.com/rewards", "123,456 points", AMEX)).toBe("elsewhere");
     expect(classifyPage("https://americanexpress.com.evil.test/rewards", "123,456 points", AMEX)).toBe("elsewhere");
+  });
+  it("a page the site says does not exist stops at once, and says how to fix it", () => {
+    const citi = { code: "CITI_TYP", name: "Citi ThankYou Rewards", domains: ["citi.com"], refresh: { url: "https://online.citi.com/", auto: true } };
+    const text = "Hmm... looks like that information isn't here\nThe page you're looking for has either moved or does not exist, but we can still help.";
+    expect(classifyPage("https://online.citi.com/US/ag/rewards-summary", text, citi)).toBe("missing");
+    expect(classifyPage("https://global.americanexpress.com/x", "Page not found", AMEX)).toBe("missing");
+    expect(nextStep("missing", 2000, null, citi)).toMatchObject({ do: "stop", outcome: "no-page", message: expect.stringMatching(/Capture this page/) });
+    // a balance page with a help link further down is still a balance page
+    expect(classifyPage("https://global.americanexpress.com/rewards", "Membership Rewards® Points\n123,456\nPage not found? Get help", AMEX)).toBe("balance");
   });
   it("the program's page without a balance is still loading", () => {
     expect(classifyPage("https://global.americanexpress.com/dashboard", "Welcome back. Statement balance $1,234.56", AMEX)).toBe("loading");
@@ -58,6 +67,15 @@ maybe("extension refresh: which programs and which sites", () => {
     const codes = refreshable(PROGRAMS, ["AMEX_MR", "CHASE_UR", "C1_MILES", "CITI_TYP", "NOPE"]).map((p: any) => p.code);
     expect(codes).toEqual(["AMEX_MR", "CITI_TYP"]);
     for (const c of ["CHASE_UR", "C1_MILES"]) expect(programByCode(c)?.refresh).toMatchObject({ auto: false, note: expect.stringMatching(/by hand|Capture this page/) });
+  });
+  it("the page a capture was taken on becomes the program's Refresh page (own site, not sign-in, no query)", () => {
+    expect(learnableUrl("https://global.americanexpress.com/rewards/summary?session=abc#top", AMEX)).toBe("https://global.americanexpress.com/rewards/summary");
+    expect(learnableUrl("https://www.americanexpress.com/en-us/account/login", AMEX)).toBeNull();
+    expect(learnableUrl("https://americanexpress.com.evil.test/rewards", AMEX)).toBeNull();
+    expect(learnableUrl("http://global.americanexpress.com/rewards", AMEX)).toBeNull();
+    expect(pageUrlFor(AMEX, { AMEX_MR: "https://global.americanexpress.com/rewards/summary" })).toBe("https://global.americanexpress.com/rewards/summary");
+    expect(pageUrlFor(AMEX, { AMEX_MR: "https://evil.test/rewards" })).toBe(AMEX.refresh.url);
+    expect(pageUrlFor(AMEX, undefined)).toBe(AMEX.refresh.url);
   });
   it("asks only for the chosen programs' own domains", () => {
     expect(originsFor([AMEX])).toEqual(["https://americanexpress.com/*", "https://*.americanexpress.com/*", "https://aexp.com/*", "https://*.aexp.com/*"]);
