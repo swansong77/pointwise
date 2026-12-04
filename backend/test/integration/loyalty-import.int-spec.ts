@@ -238,3 +238,126 @@ describe('TC-LTI: tracker views', () => {
     await get('/loyalty/summary', 'bad-token').expect(401);
   });
 });
+
+/**
+ * The v2 tracker as a household fills it in: names on Loyalty_Programs ("Alex" / Me, "Sam" / Spouse), roles on the other
+ * tabs, a Credits tab, cards' cash back, and the template's blank formatted rows. Synthetic data only.
+ */
+describe('TC-LTI: v2 tracker (nine tabs, Me / Spouse, Credits)', () => {
+  let t: string;
+  let primary: string;
+  const v2 = (): TrackerData => ({
+    owners: [
+      { name: 'Alex', label: 'Me' },
+      { name: 'Sam', label: 'Spouse' },
+    ],
+    programs: [
+      { type: 'Credit Card Rewards', program: 'Capital One Miles', owner: 'Alex', member: 'Me', accountLast4: null, tier: null, balance: 120_000, centsPerPoint: 1.8, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true, notes: 'Venture X' },
+      { type: 'Credit Card Rewards', program: 'Citi ThankYou Rewards', owner: 'Alex', member: 'Me', accountLast4: null, tier: null, balance: 20_000, centsPerPoint: 1.6, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+      { type: 'Airline', program: 'Frontier Miles', owner: 'Alex', member: 'Me', accountLast4: '2345', tier: 'Member', balance: 1_000, centsPerPoint: 1, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+      { type: 'Airline', program: 'Frontier Miles', owner: 'Sam', member: 'Spouse', accountLast4: '5678', tier: 'Member', balance: 700, centsPerPoint: 1, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+      { type: 'Hotel', program: 'Hilton Honors', owner: 'Sam', member: 'Spouse', accountLast4: '321z', tier: 'Diamond', balance: 150_000, centsPerPoint: 0.5, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+    ],
+    certificates: [{ owner: 'Spouse', program: 'Hilton Honors', type: 'Free Night Reward', quantity: 1, issuedAt: null, expiresAt: inDays(200), valueCents: 0, restrictions: null, status: 'Available', notes: null }],
+    credits: [
+      { owner: 'Me', program: 'Frontier Miles', type: 'Flight credit', balanceCents: 5_000, expiresAt: inDays(300), status: 'Available', source: 'Frontier card', annualCents: 10_000, resets: 'Calendar year', lastUpdated: null, notes: null },
+      { owner: 'Me', program: 'Frontier Miles', type: 'Flight credit', balanceCents: null, expiresAt: null, status: 'Available', source: 'Another card', annualCents: null, resets: null, lastUpdated: null, notes: null },
+      { owner: 'Spouse', program: 'Southwest Rapid Rewards', type: 'Travel Funds', balanceCents: 12_345, expiresAt: null, status: 'Available', source: null, annualCents: null, resets: null, lastUpdated: null, notes: 'No expiration' },
+    ],
+    statuses: [{ owner: 'Spouse', program: 'Hilton Honors', level: 'Diamond', earnedAt: null, expiresAt: null, lifetime: false, progress: null, valueCents: 0, benefits: [] }],
+    cashback: [
+      { owner: 'Me', merchant: 'Discover it', balanceCents: 1_234, pendingCents: 0, lifetimeCents: 0, expiresAt: null },
+      { owner: 'Spouse', merchant: 'Amex Blue Cash Everyday', balanceCents: 0, pendingCents: 0, lifetimeCents: 0, expiresAt: null },
+    ],
+  });
+  const upload = async (file: Buffer, tok = t) => (await api(app).post(`${V}/imports/loyalty`).set(bearer(tok)).attach('file', file, 'Loyalty_Membership_Tracker_v2.xlsx').expect(201)).body;
+
+  beforeAll(async () => {
+    t = (await register(app)).token;
+    primary = (await get('/household/members', t).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary).nickname;
+    await post('/subscription/checkout', { interval: 'month' }, t).expect(201);
+  });
+
+  it('the empty template has the nine v2 tabs and imports as nothing, with no problems', async () => {
+    const res = await api(app).get(`${V}/imports/loyalty/template.xlsx`).buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    }).expect(200);
+    const sheets = await readUpload(res.body as Buffer, 'template.xlsx');
+    expect(sheets.map((s) => s.name)).toEqual(['Summary', 'Loyalty_Programs', 'Certificates', 'Credits', 'Elite Status', 'Cashback', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists']);
+    const job = await upload(res.body as Buffer);
+    expect(job.errors).toEqual([]);
+    expect(job.rows).toEqual([]);
+  });
+
+  it('previews every tab: right counts, spreadsheet row numbers, two people, credits and cards’ cash back', async () => {
+    const job = await upload(await buildTrackerWorkbook(v2()));
+    expect(job.errors).toEqual([]);
+    expect(job.summary).toMatchObject({
+      sheetsRead: [
+        { name: 'Loyalty_Programs', rows: 5 },
+        { name: 'Certificates', rows: 1 },
+        { name: 'Credits', rows: 3 },
+        { name: 'Elite Status', rows: 1 },
+        { name: 'Cashback', rows: 2 },
+      ],
+      programs: { NEW: 5, UPDATE: 0, DUPLICATE: 0, ERROR: 0 },
+      certificates: { NEW: 1, DUPLICATE: 0 },
+      credits: { NEW: 3, UPDATE: 0, DUPLICATE: 0 },
+      statuses: { NEW: 1 },
+      cashback: { NEW: 2, SKIPPED: 0 },
+      newMembers: ['Sam'],
+    });
+    expect([...job.summary.owners].sort()).toEqual([primary, 'Sam'].sort());
+    const rows = job.rows as Array<{ kind: string; rowNumber: number; result: string; message: string; data: { parsed: { owner: string; accountLast4?: string } } }>;
+    expect(rows.filter((r) => r.kind === 'LOYALTY').map((r) => r.rowNumber)).toEqual([2, 3, 4, 5, 6]);
+    expect(rows.filter((r) => r.kind === 'CREDIT').map((r) => r.rowNumber)).toEqual([2, 3, 4]);
+    // consecutive different programs are never duplicates
+    expect(rows.filter((r) => r.result === 'DUPLICATE')).toEqual([]);
+    expect(rows.find((r) => r.kind === 'LOYALTY' && r.rowNumber === 6)!.data.parsed).toMatchObject({ owner: 'Sam', accountLast4: '321z' });
+    expect(rows.filter((r) => r.kind === 'CASHBACK').map((r) => r.message)).toEqual(['new cash balance, $12.34', 'new cash balance, $0.00']);
+    jobId = job.id;
+  });
+
+  let jobId: string;
+  it('commits: one spouse member, credits as travel credits, cards’ cash back as cash balances', async () => {
+    const res = await post(`/imports/loyalty/${jobId}/commit`, {}, t).expect(201);
+    expect(res.body).toMatchObject({ accountsCreated: 5, certificatesCreated: 1, creditsCreated: 3, statusesCreated: 1, cashbackUpdated: 2, membersCreated: 1, failed: [] });
+    const members = (await get('/household/members', t).expect(200)).body as Array<{ nickname: string; relationship: string }>;
+    expect(members.map((m) => [m.nickname, m.relationship]).sort()).toEqual([[primary, 'SELF'], ['Sam', 'SPOUSE']].sort());
+    const certs = (await get('/loyalty/certificates', t).expect(200)).body as Array<{ category: string; name: string; member: string; valueCents: number | null; subtype: string | null; restrictions: string | null }>;
+    const credits = certs.filter((c) => c.category === 'TRAVEL_CREDIT');
+    expect(credits.map((c) => [c.member, c.name, c.subtype, c.valueCents]).sort()).toEqual([[primary, 'Flight credit', 'Another card', 0], [primary, 'Flight credit', 'Frontier card', 5_000], ['Sam', 'Travel Funds', null, 12_345]].sort());
+    expect(credits.find((c) => c.subtype === 'Frontier card')!.restrictions).toBe('Resets: Calendar year. Annual value: $100.00');
+    const accts = (await get('/loyalty/accounts', t).expect(200)).body as Array<{ programName: string; member: string; balance: number; accountLast4: string | null; centsPerPoint: number }>;
+    expect(accts.find((a) => a.programName === 'Discover it')).toMatchObject({ member: primary, balance: 1_234, centsPerPoint: 1 });
+    expect(accts.find((a) => a.programName === 'Hilton Honors')).toMatchObject({ member: 'Sam', accountLast4: '321z' });
+  });
+
+  it('the same file again is all duplicates; the export imports back as duplicates too', async () => {
+    const again = await upload(await buildTrackerWorkbook(v2()));
+    expect(again.summary).toMatchObject({ newMembers: [], programs: { NEW: 0, UPDATE: 0, DUPLICATE: 5 }, certificates: { NEW: 0, DUPLICATE: 1 }, credits: { NEW: 0, UPDATE: 0, DUPLICATE: 3 }, statuses: { DUPLICATE: 1 }, cashback: { NEW: 0, UPDATE: 0, DUPLICATE: 2 } });
+    const exported = await api(app).get(`${V}/loyalty/export.xlsx`).set(bearer(t)).buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    }).expect(200);
+    const sheets = await readUpload(exported.body as Buffer, 'export.xlsx');
+    expect(sheets.map((s) => s.name)).toHaveLength(9);
+    const back = await upload(exported.body as Buffer);
+    expect(back.errors).toEqual([]);
+    expect(back.summary.newMembers).toEqual([]);
+    for (const k of ['programs', 'certificates', 'credits', 'statuses'] as const) expect(back.summary[k]).toMatchObject({ NEW: 0, UPDATE: 0, ERROR: 0 });
+  });
+
+  it('a changed credit balance is an update', async () => {
+    const d = v2();
+    d.credits![0].balanceCents = 2_500;
+    const job = await upload(await buildTrackerWorkbook(d));
+    expect(job.summary.credits).toMatchObject({ NEW: 0, UPDATE: 1, DUPLICATE: 2 });
+    expect((job.rows as Array<{ kind: string; message: string }>).find((r) => r.kind === 'CREDIT' && r.message.startsWith('updates'))!.message).toBe('updates the balance ($50.00 → $25.00)');
+    const res = await post(`/imports/loyalty/${job.id}/commit`, {}, t).expect(201);
+    expect(res.body).toMatchObject({ creditsUpdated: 1, failed: [] });
+  });
+});

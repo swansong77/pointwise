@@ -14,6 +14,19 @@ import { bonusAdvice, bonusStats, BonusStats } from '../domain/transfer-bonus';
 import { AwardOption, estimateAwardPoints, matchCertificates, rankAwardOptions, Region, TripInput } from '../domain/award-trip';
 import { Balance, bonusActive, Currency, Partner, planAward, Program, transferOptions } from '../domain/travel';
 import { CASH_PROGRAMS, RELATIONSHIP_LABELS } from '../domain/loyalty-import';
+
+/** A credit's terms as the import wrote them ("Resets: Calendar year. Annual value: $100.00. note"), split back. */
+export function creditTermsOf(text: string | null): { resets: string | null; notes: string | null } {
+  let resets: string | null = null;
+  const rest: string[] = [];
+  for (const part of (text ?? '').split(/\.\s+(?=Resets: |Annual value: |[A-Z])/)) {
+    const t = part.trim().replace(/\.$/, '');
+    if (!t) continue;
+    if (t.startsWith('Resets: ')) resets = t.slice(8);
+    else if (!t.startsWith('Annual value: ')) rest.push(t);
+  }
+  return { resets, notes: rest.join('. ') || null };
+}
 import { programTypeLabel, TrackerData } from './loyalty-workbook';
 import { buildExpiryDashboard } from '../domain/loyalty-expiry-dashboard';
 import { buildLoyaltySummary } from '../domain/loyalty-summary';
@@ -328,7 +341,7 @@ export class LoyaltyService {
   // ───────────── certificates ─────────────
 
   private certDomain(c: Prisma.LoyaltyCertificateGetPayload<{ include: { profile: { select: { nickname: true } }; program: { select: { name: true } } } }>): Cert & { memberId: string; usedAt: Date | null } {
-    return { id: c.id, category: c.category, name: c.name, program: c.program?.name ?? null, member: c.profile.nickname, memberId: c.profileId, status: c.status, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, pointCap: c.pointCap, eligible: c.eligible, blackout: c.blackout, restrictions: c.restrictions, transferable: c.transferable, potentialValueCents: c.potentialValueCents, valueCents: c.valueCents, usedAt: c.usedAt };
+    return { id: c.id, category: c.category, name: c.name, program: c.program?.name ?? c.programName ?? null, member: c.profile.nickname, memberId: c.profileId, status: c.status, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, pointCap: c.pointCap, eligible: c.eligible, blackout: c.blackout, restrictions: c.restrictions, transferable: c.transferable, potentialValueCents: c.potentialValueCents, valueCents: c.valueCents, usedAt: c.usedAt };
   }
 
   private async certRows(userId: string) {
@@ -349,7 +362,7 @@ export class LoyaltyService {
     if (issued && expires && expires < issued) throw new BadRequestException('expiresAt must be after issuedAt');
     const row = await this.prisma.loyaltyCertificate.create({
       data: {
-        userId, profileId: dto.profileId, programId: program?.id ?? null, accountId: dto.accountId ?? null, category: dto.category, subtype: dto.subtype ?? null, name: dto.name,
+        userId, profileId: dto.profileId, programId: program?.id ?? null, programName: program ? null : dto.programName ?? null, accountId: dto.accountId ?? null, category: dto.category, subtype: dto.subtype ?? null, name: dto.name,
         number: dto.number ?? null, issuedAt: issued, expiresAt: expires, quantity: dto.quantity ?? 1, pointCap: dto.pointCap ?? null, restrictions: dto.restrictions ?? null,
         eligible: dto.eligible ?? [], blackout: dto.blackout ?? null, fareClasses: dto.fareClasses ?? null, transferable: dto.transferable ?? false, potentialValueCents: dto.potentialValueCents ?? 0,
         valueCents: dto.valueCents ?? null, status: dto.status ?? 'AVAILABLE',
@@ -592,15 +605,24 @@ export class LoyaltyService {
       this.certificates(userId, undefined, now),
       this.statuses(userId, now),
       this.cashbackAccounts(userId),
-      this.prisma.profile.findMany({ where: { userId }, select: { nickname: true, relationship: true } }),
+      this.prisma.profile.findMany({ where: { userId }, select: { nickname: true, relationship: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
     ]);
-    const rel = new Map(members.map((m) => [m.nickname, RELATIONSHIP_LABELS.find(([k]) => k === m.relationship)?.[1] ?? 'Other']));
+    // Household Member / Owner on the tabs: the role ("Me", "Spouse") when only one member has it, else the name
+    const roleOf = (r: string) => RELATIONSHIP_LABELS.find(([k]) => k === r)?.[1] ?? 'Other';
+    const label = new Map(members.map((m) => [m.nickname, m.isPrimary ? 'Me' : members.filter((x) => !x.isPrimary && x.relationship === m.relationship).length === 1 && m.relationship !== 'OTHER' ? roleOf(m.relationship) : m.nickname]));
+    const who = (nickname: string) => label.get(nickname) ?? nickname;
     const cap = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+    const isCredit = (c: { category: string }) => c.category === 'TRAVEL_CREDIT';
     return {
-      programs: accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: rel.get(a.member) ?? 'Other', accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active })),
-      certificates: certificates.map((c) => ({ owner: c.member, program: c.program ?? '', type: c.name, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, valueCents: certValueCents(c), restrictions: c.restrictions, status: cap(c.view.effectiveStatus === 'CANCELLED' ? 'USED' : c.view.effectiveStatus), notes: c.usageNote })),
-      statuses: statuses.filter((s) => s.current).map((s) => ({ owner: s.member, program: s.program, level: s.level, earnedAt: s.earnedAt, expiresAt: s.expiresAt, lifetime: s.lifetime, progress: s.required > 0 ? `${s.progress}/${s.required}${s.metric ? ` ${s.metric}` : ''}` : null, valueCents: s.valueCents, benefits: s.benefits })),
-      cashback: cashback.map((c) => ({ owner: c.member, merchant: c.site, balanceCents: c.balanceCents, pendingCents: c.pendingCents, lifetimeCents: c.lifetimeCents, expiresAt: c.expiresAt })),
+      owners: members.map((m) => ({ name: m.nickname, label: who(m.nickname) })),
+      programs: accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: who(a.member), accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active, lastActivityAt: a.lastActivityAt, notes: a.notes })),
+      certificates: certificates.filter((c) => !isCredit(c)).map((c) => ({ owner: who(c.member), program: c.program ?? '', type: c.name, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, valueCents: certValueCents(c), restrictions: c.restrictions, status: cap(c.view.effectiveStatus === 'CANCELLED' ? 'USED' : c.view.effectiveStatus), notes: c.usageNote })),
+      credits: certificates.filter(isCredit).map((c) => {
+        const t = creditTermsOf(c.restrictions);
+        return { owner: who(c.member), program: c.program ?? '', type: c.name, balanceCents: c.valueCents ?? null, expiresAt: c.expiresAt, status: cap(c.view.effectiveStatus === 'CANCELLED' ? 'USED' : c.view.effectiveStatus), source: c.subtype, annualCents: c.potentialValueCents || null, resets: t.resets, lastUpdated: null, notes: t.notes };
+      }),
+      statuses: statuses.filter((s) => s.current).map((s) => ({ owner: who(s.member), program: s.program, level: s.level, earnedAt: s.earnedAt, expiresAt: s.expiresAt, lifetime: s.lifetime, progress: s.required > 0 ? `${s.progress}/${s.required}${s.metric ? ` ${s.metric}` : ''}` : null, valueCents: s.valueCents, benefits: s.benefits })),
+      cashback: cashback.map((c) => ({ owner: who(c.member), merchant: c.site, balanceCents: c.balanceCents, pendingCents: c.pendingCents, lifetimeCents: c.lifetimeCents, expiresAt: c.expiresAt })),
     };
   }
 

@@ -107,7 +107,7 @@ export interface ValueCreated {
   notes: string[];
 }
 
-export type ImportKind = 'LOYALTY' | 'CERTIFICATE' | 'STATUS' | 'CASHBACK';
+export type ImportKind = 'LOYALTY' | 'CERTIFICATE' | 'CREDIT' | 'STATUS' | 'CASHBACK';
 type Counts = { NEW: number; UPDATE: number; DUPLICATE: number; ERROR: number; SKIPPED: number };
 
 export interface LoyaltyImportJob {
@@ -123,6 +123,8 @@ export interface LoyaltyImportJob {
     sheetsRead: Array<{ name: string; kind: string; rows: number }>;
     programs: Counts;
     certificates: Counts;
+    /** older previews (before the Credits tab) have none */
+    credits?: Counts;
     statuses: Counts;
     cashback: Counts;
     result?: LoyaltyImportResult;
@@ -135,6 +137,8 @@ export interface LoyaltyImportResult {
   accountsCreated: number;
   accountsUpdated: number;
   certificatesCreated: number;
+  creditsCreated?: number;
+  creditsUpdated?: number;
   statusesCreated: number;
   statusesUpdated: number;
   cashbackUpdated: number;
@@ -142,7 +146,16 @@ export interface LoyaltyImportResult {
   failed: Array<{ kind: string; row: number; message: string }>;
 }
 
-export const IMPORT_KIND_LABEL: Record<ImportKind, string> = { LOYALTY: 'Programs', CERTIFICATE: 'Certificates', STATUS: 'Elite status', CASHBACK: 'Cash back' };
+export const IMPORT_KIND_LABEL: Record<ImportKind, string> = { LOYALTY: 'Programs', CERTIFICATE: 'Certificates', CREDIT: 'Credits', STATUS: 'Elite status', CASHBACK: 'Cash back' };
+/** The workbook tab each kind of row comes from (row numbers are that tab's rows). */
+export const IMPORT_KIND_SHEET: Record<ImportKind, string> = { LOYALTY: 'Loyalty_Programs', CERTIFICATE: 'Certificates', CREDIT: 'Credits', STATUS: 'Elite Status', CASHBACK: 'Cashback' };
+
+/** What a preview row is about: the program or certificate, and for credits the credit's type. */
+export function importRowTitle(kind: ImportKind, parsed: Record<string, unknown>): string {
+  const s = (k: string) => (typeof parsed[k] === 'string' ? (parsed[k] as string) : '');
+  if (kind === 'CREDIT') return [s('program'), s('creditType')].filter(Boolean).join(' · ');
+  return s('programName') || s('name') || s('program') || s('merchant');
+}
 
 /** Colour classes for each band; the text colours meet contrast on their backgrounds. */
 export const BAND_CLASS: Record<Band, string> = {

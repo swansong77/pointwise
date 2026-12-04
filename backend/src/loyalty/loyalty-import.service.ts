@@ -13,13 +13,16 @@ import {
   cashbackKey,
   certKey,
   classifyAccount,
+  creditKey,
   duplicatesWithin,
   ExistingAccount,
   googleSheetCsvUrl,
   matchProgram,
+  ownerResolver,
   parseLoyaltyWorkbook,
   ParsedCashback,
   ParsedCertificate,
+  ParsedCredit,
   ParsedProgram,
   ParsedStatus,
   programRowKey,
@@ -54,16 +57,30 @@ interface StatusRow {
   programCode: string | null;
   existingId: string | null;
 }
+interface CreditRow {
+  parsed: ParsedCredit;
+  programCode: string | null;
+  existingId: string | null;
+}
+/** A cash-back site's balance, or (no site) a card's cash back kept as a cash balance account (1 unit = 1 cent). */
 interface CashRow {
   parsed: ParsedCashback;
   siteCode: string | null;
+  existingId?: string | null;
 }
 
-export const LOYALTY_KINDS = ['LOYALTY', 'CERTIFICATE', 'STATUS', 'CASHBACK'] as const;
+export const LOYALTY_KINDS = ['LOYALTY', 'CERTIFICATE', 'CREDIT', 'STATUS', 'CASHBACK'] as const;
+/** How a row is named in messages: its sheet and spreadsheet row. */
+const label = (sheet: string, row: number) => `${sheet} row ${row}`;
+const money = (cents: number | null | undefined) => `$${((cents ?? 0) / 100).toFixed(2)}`;
+const day = (d: Date | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 const SHEET_HOSTS = /^(docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const FETCH_TIMEOUT_MS = 10_000;
 
 const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : undefined);
+/** What the Credits sheet says about a credit beyond its balance, kept as its terms. */
+const creditTerms = (c: ParsedCredit) =>
+  [c.resets && `Resets: ${c.resets}`, c.annualCents != null && `Annual value: ${money(c.annualCents)}`, c.notes].filter(Boolean).join('. ').slice(0, 500) || null;
 const revive = <T>(v: unknown): T =>
   JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(x) ? new Date(x) : x)) as T;
 
@@ -145,29 +162,34 @@ export class LoyaltyImportService {
       this.households.members(userId),
       this.catalog(),
       this.loyalty.accounts(userId),
-      this.prisma.loyaltyCertificate.findMany({ where: { userId }, select: { name: true, expiresAt: true, profile: { select: { nickname: true } } } }),
+      this.prisma.loyaltyCertificate.findMany({ where: { userId }, select: { id: true, name: true, category: true, subtype: true, status: true, valueCents: true, expiresAt: true, programName: true, program: { select: { name: true } }, profile: { select: { nickname: true } } } }),
       this.prisma.eliteStatus.findMany({ where: { userId }, select: { id: true, programName: true, level: true, expiresAt: true, profile: { select: { nickname: true } } }, orderBy: { createdAt: 'desc' } }),
       this.prisma.userCashbackAccount.findMany({ where: { userId }, select: { balanceCents: true, pendingCents: true, site: { select: { code: true, name: true } }, profile: { select: { nickname: true } } } }),
     ]);
     const primary = members.find((m) => m.isPrimary) as Profile;
     const parsed = parseLoyaltyWorkbook(sheets, primary.nickname);
-    // "Me", "Self" or the first owner of the file is the account owner
-    const ownerName = (o: string, rel: string | null) => (rel === 'SELF' || /^(me|myself|self|mine)$/i.test(o) || norm(o) === norm(primary.nickname) ? primary.nickname : o);
+    // "Me", the primary member's name, a role word ("Spouse") and the name it stands for all resolve to one person
+    const resolve = ownerResolver(
+      [...parsed.programs, ...parsed.certificates, ...parsed.credits, ...parsed.statuses, ...parsed.cashback],
+      members.map((m) => ({ nickname: m.nickname, relationship: m.relationship, isPrimary: m.isPrimary })),
+    );
+    const own = <T extends { owner: string; relationship: ParsedProgram['relationship'] }>(r: T): T => ({ ...r, ...resolve(r.owner, r.relationship) });
     const errors = new Map<string, ImportIssue[]>();
     for (const i of parsed.issues) errors.set(`${i.sheet}:${i.row}`, [...(errors.get(`${i.sheet}:${i.row}`) ?? []), i]);
     const errorOf = (sheet: string, row: number) => (errors.get(`${sheet}:${row}`) ?? []).filter((e) => e.severity === 'ERROR');
+    const errText = (sheet: string, row: number) => errorOf(sheet, row).map((e) => e.message).join('; ');
 
     const existingAccounts: ExistingAccount[] = accounts.map((a) => ({ id: a.id, owner: a.member, programKey: a.programCode ?? `CUSTOM:${norm(a.programName)}`, accountLast4: a.accountLast4, balance: a.balance, statusLevel: a.statusLevel, expiresAt: a.expiresAt }));
     const rows: Prisma.ImportRowCreateManyJobInput[] = [];
     const push = (kind: (typeof LOYALTY_KINDS)[number], rowNumber: number, data: unknown, result: RowResult | 'SKIPPED', message: string, matchedId: string | null = null) =>
       rows.push({ kind, rowNumber, data: JSON.parse(JSON.stringify(data)) as Prisma.InputJsonValue, result, message: message.slice(0, 500), matchedId });
+    const sameAs = (r: { sheet: string; rowNumber: number }) => `same as ${label(r.sheet, r.rowNumber)}`;
 
     // programs; cash-back sites listed on the programs sheet become cash-back balances
-    const programDupes = duplicatesWithin(parsed.programs, programRowKey);
     const extraCash: ParsedCashback[] = [];
-    for (const p0 of parsed.programs) {
-      const p = { ...p0, owner: ownerName(p0.owner, p0.relationship) };
-      const errs = errorOf(p.sheet, p.rowNumber);
+    const firstOf = new Map<string, ParsedProgram>();
+    for (const p of parsed.programs.map(own)) {
+      const errs = errText(p.sheet, p.rowNumber);
       const hit = matchProgram(p.programName, p.type, catalog);
       if (hit?.entry.kind === 'CASHBACK_SITE') {
         extraCash.push({ sheet: p.sheet, rowNumber: p.rowNumber, owner: p.owner, relationship: p.relationship, merchant: hit.entry.name, balanceCents: p.cashCents ?? p.balance * 100, pendingCents: 0, lifetimeCents: null, expiresAt: p.expiresAt });
@@ -182,63 +204,92 @@ export class LoyaltyImportService {
       const row = { ...p, balance };
       const programKey = target.to === 'CUSTOM' ? `CUSTOM:${norm(target.name)}` : target.code;
       const cls = classifyAccount(row, programKey, existingAccounts);
-      const dupe = programDupes.get(p0);
-      const result: RowResult = errs.length ? 'ERROR' : dupe ? 'DUPLICATE' : cls.result;
+      // within the file: one account per person, program (its registry code) and last 4
+      const key = programRowKey(p.owner, programKey, p.accountLast4);
+      const dupe = firstOf.get(key);
+      if (!dupe) firstOf.set(key, p);
+      const result: RowResult = errs ? 'ERROR' : dupe ? 'DUPLICATE' : cls.result;
       const where = target.to === 'CUSTOM' ? 'custom program' : target.name;
-      const message = errs.length ? errs.map((e) => e.message).join('; ') : dupe ? `same as row ${dupe.rowNumber}` : `${cls.reason} · ${where}`;
+      const message = errs || (dupe ? sameAs(dupe) : `${cls.reason} · ${where}`);
       push('LOYALTY', p.rowNumber, { parsed: row, target, existingId: cls.match?.id ?? null } satisfies ProgramRow, result, message, cls.match?.id ?? null);
     }
 
-    const certDupes = duplicatesWithin(parsed.certificates, certKey);
+    const certRows = parsed.certificates.map(own);
+    const certDupes = duplicatesWithin(certRows, certKey);
     const certHave = new Set(certs.map((c) => certKey({ owner: c.profile.nickname, name: c.name, expiresAt: c.expiresAt })));
-    for (const c0 of parsed.certificates) {
-      const c = { ...c0, owner: ownerName(c0.owner, c0.relationship) };
-      const errs = errorOf(c.sheet, c.rowNumber);
+    for (const c of certRows) {
+      const errs = errText(c.sheet, c.rowNumber);
       const hit = matchProgram(c.program, null, catalog);
       const programCode = hit && hit.entry.kind !== 'CURRENCY' && hit.entry.kind !== 'CASHBACK_SITE' ? hit.entry.code : null;
-      const dupe = certDupes.get(c0);
-      const result: RowResult = errs.length ? 'ERROR' : dupe ? 'DUPLICATE' : certHave.has(certKey(c)) ? 'DUPLICATE' : 'NEW';
-      const message = errs.length ? errs.map((e) => e.message).join('; ') : dupe ? `same as row ${dupe.rowNumber}` : result === 'DUPLICATE' ? 'already tracked' : `new ${c.category.toLowerCase().replace('_', ' ')}`;
+      const dupe = certDupes.get(c);
+      const have = certHave.has(certKey(c));
+      const result: RowResult = errs ? 'ERROR' : dupe || have ? 'DUPLICATE' : 'NEW';
+      const message = errs || (dupe ? sameAs(dupe) : have ? 'already tracked' : `new ${c.category.toLowerCase().replace('_', ' ')}`);
       push('CERTIFICATE', c.rowNumber, { parsed: c, programCode } satisfies CertRow, result, message);
     }
 
-    const statusDupes = duplicatesWithin(parsed.statuses, statusKey);
-    for (const s0 of parsed.statuses) {
-      const s = { ...s0, owner: ownerName(s0.owner, s0.relationship) };
-      const errs = errorOf(s.sheet, s.rowNumber);
+    // credits: travel credits with a cash value (the same record as a travel credit added by hand); the card it comes
+    // from is kept as the subtype, so TravelBank cash from two cards is two credits
+    const creditRows = parsed.credits.map(own);
+    const creditDupes = duplicatesWithin(creditRows, creditKey);
+    const creditsHave = certs.filter((c) => c.category === 'TRAVEL_CREDIT');
+    for (const c of creditRows) {
+      const errs = errText(c.sheet, c.rowNumber);
+      const hit = matchProgram(c.program, null, catalog);
+      const programCode = hit && hit.entry.kind !== 'CURRENCY' && hit.entry.kind !== 'CASHBACK_SITE' ? hit.entry.code : null;
+      const progs = [norm(c.program), norm(hit?.entry.name ?? c.program)];
+      const cur = creditsHave.find((x) => norm(x.profile.nickname) === norm(c.owner) && norm(x.name) === norm(c.creditType) && norm(x.subtype ?? '') === norm(c.source ?? '') && progs.includes(norm(x.program?.name ?? x.programName ?? c.program)));
+      const same = !!cur && (cur.valueCents ?? 0) === (c.balanceCents ?? 0) && cur.status === c.status && (c.expiresAt == null || day(cur.expiresAt) === day(c.expiresAt));
+      const dupe = creditDupes.get(c);
+      const result: RowResult = errs ? 'ERROR' : dupe || same ? 'DUPLICATE' : cur ? 'UPDATE' : 'NEW';
+      const message = errs || (dupe ? sameAs(dupe) : same ? 'already tracked' : cur ? `updates the balance (${money(cur.valueCents)} → ${money(c.balanceCents)})` : `new credit${c.source ? ` from ${c.source}` : ''}${c.balanceCents != null ? `, ${money(c.balanceCents)}` : ''}`);
+      push('CREDIT', c.rowNumber, { parsed: c, programCode, existingId: cur && !same ? cur.id : null } satisfies CreditRow, result, message, cur?.id ?? null);
+    }
+
+    const statusRows = parsed.statuses.map(own);
+    const statusDupes = duplicatesWithin(statusRows, statusKey);
+    for (const s of statusRows) {
+      const errs = errText(s.sheet, s.rowNumber);
       const hit = matchProgram(s.program, null, catalog);
       const programCode = hit && hit.entry.kind !== 'CURRENCY' && hit.entry.kind !== 'CASHBACK_SITE' ? hit.entry.code : null;
       const prog = hit?.entry.name ?? s.program;
       // the newest row per member and program is the current status
       const cur = statuses.find((x) => norm(x.profile.nickname) === norm(s.owner) && (norm(x.programName) === norm(prog) || norm(x.programName) === norm(s.program)));
-      const same = cur && norm(cur.level) === norm(s.level) && (s.expiresAt == null || (cur.expiresAt != null && cur.expiresAt.toISOString().slice(0, 10) === s.expiresAt.toISOString().slice(0, 10)));
-      const dupe = statusDupes.get(s0);
-      const result: RowResult = errs.length ? 'ERROR' : dupe || same ? 'DUPLICATE' : cur ? 'UPDATE' : 'NEW';
-      const message = errs.length ? errs.map((e) => e.message).join('; ') : dupe ? `same as row ${dupe.rowNumber}` : same ? 'already tracked' : cur ? `updates ${cur.level} → ${s.level}` : 'new status';
+      const same = cur && norm(cur.level) === norm(s.level) && (s.expiresAt == null || day(cur.expiresAt) === day(s.expiresAt));
+      const dupe = statusDupes.get(s);
+      const result: RowResult = errs ? 'ERROR' : dupe || same ? 'DUPLICATE' : cur ? 'UPDATE' : 'NEW';
+      const message = errs || (dupe ? sameAs(dupe) : same ? 'already tracked' : cur ? `updates ${cur.level} → ${s.level}` : 'new status');
       push('STATUS', s.rowNumber, { parsed: { ...s, program: prog }, programCode, existingId: cur && !same ? cur.id : null } satisfies StatusRow, result, message, cur?.id ?? null);
     }
 
-    const allCash = [...parsed.cashback, ...extraCash];
+    const allCash = [...parsed.cashback.map(own), ...extraCash];
     const cashDupes = duplicatesWithin(allCash, cashbackKey);
-    for (const c0 of allCash) {
-      const c = { ...c0, owner: ownerName(c0.owner, c0.relationship) };
-      const errs = errorOf(c.sheet, c.rowNumber);
+    for (const c of allCash) {
+      const errs = errText(c.sheet, c.rowNumber);
       const hit = matchProgram(c.merchant, 'CASHBACK', catalog);
       const siteCode = hit?.entry.kind === 'CASHBACK_SITE' ? hit.entry.code : null;
-      const cur = siteCode ? cashback.find((x) => x.site.code === siteCode && norm(x.profile.nickname) === norm(c.owner)) : null;
-      const dupe = cashDupes.get(c0);
-      const same = cur && cur.balanceCents === c.balanceCents && cur.pendingCents === c.pendingCents;
-      const result: RowResult | 'SKIPPED' = errs.length ? 'ERROR' : !siteCode ? 'SKIPPED' : dupe || same ? 'DUPLICATE' : cur ? 'UPDATE' : 'NEW';
-      const message = errs.length
-        ? errs.map((e) => e.message).join('; ')
-        : !siteCode
-          ? `"${c.merchant}" is not a cash-back site PointWise knows; add it on the Loyalty_Programs sheet as a Merchant Rewards program instead`
-          : dupe
-            ? `same as row ${dupe.rowNumber}`
-            : same
+      const dupe = cashDupes.get(c);
+      if (siteCode) {
+        const cur = cashback.find((x) => x.site.code === siteCode && norm(x.profile.nickname) === norm(c.owner));
+        const same = cur && cur.balanceCents === c.balanceCents && cur.pendingCents === c.pendingCents;
+        const result: RowResult = errs ? 'ERROR' : dupe || same ? 'DUPLICATE' : cur ? 'UPDATE' : 'NEW';
+        const message = errs || (dupe ? sameAs(dupe) : same ? 'already tracked' : `${hit?.entry.name} balance`);
+        push('CASHBACK', c.rowNumber, { parsed: c, siteCode } satisfies CashRow, result, message);
+        continue;
+      }
+      // a card's cash back (Discover it, Blue Cash Everyday): a cash balance account of that name, in cents
+      const cls = classifyAccount({ owner: c.owner, accountLast4: null, balance: c.balanceCents, statusLevel: null, expiresAt: c.expiresAt }, `CUSTOM:${norm(c.merchant)}`, existingAccounts);
+      const result: RowResult = errs ? 'ERROR' : dupe ? 'DUPLICATE' : cls.result;
+      const message =
+        errs ||
+        (dupe
+          ? sameAs(dupe)
+          : cls.result === 'NEW'
+            ? `new cash balance, ${money(c.balanceCents)}`
+            : cls.result === 'DUPLICATE'
               ? 'already tracked'
-              : `${hit?.entry.name} balance`;
-      push('CASHBACK', c.rowNumber, { parsed: c, siteCode } satisfies CashRow, result, message);
+              : `updates the cash balance (${money(cls.match?.balance)} → ${money(c.balanceCents)})`);
+      push('CASHBACK', c.rowNumber, { parsed: c, siteCode: null, existingId: cls.match?.id ?? null } satisfies CashRow, result, message, cls.match?.id ?? null);
     }
 
     const count = (kind: string) => {
@@ -253,6 +304,7 @@ export class LoyaltyImportService {
       sheetsRead: parsed.sheetsRead,
       programs: count('LOYALTY'),
       certificates: count('CERTIFICATE'),
+      credits: count('CREDIT'),
       statuses: count('STATUS'),
       cashback: count('CASHBACK'),
     };
@@ -305,7 +357,7 @@ export class LoyaltyImportService {
     const claimed = await this.prisma.cardImportJob.updateMany({ where: { id, status: 'PREVIEW' }, data: { status: 'COMMITTED', committedAt: now } });
     if (claimed.count === 0) throw new ConflictException('Import was already committed');
     const todo = job.rows.filter((r) => r.result === 'NEW' || r.result === 'UPDATE').map((r) => ({ ...r, data: revive<{ parsed: { owner: string; relationship: string | null } }>(r.data) }));
-    const res = { accountsCreated: 0, accountsUpdated: 0, certificatesCreated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 0, failed: [] as Array<{ kind: string; row: number; message: string }> };
+    const res = { accountsCreated: 0, accountsUpdated: 0, certificatesCreated: 0, creditsCreated: 0, creditsUpdated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 0, failed: [] as Array<{ kind: string; row: number; message: string }> };
     const before = (await this.households.members(userId)).length;
     let memberFor: Map<string, Profile>;
     try {
@@ -328,6 +380,8 @@ export class LoyaltyImportService {
               ...(p.statusExpiresAt && { statusDeadline: iso(p.statusExpiresAt) }),
               ...(p.expiresAt && { expiresAt: iso(p.expiresAt) }),
               ...(p.centsPerPoint != null && { customCentsPerPoint: p.centsPerPoint }),
+              ...(p.lastActivityAt && { lastActivityAt: iso(p.lastActivityAt) }),
+              ...(p.notes && { notes: p.notes }),
               active: p.active,
             });
             res.accountsUpdated++;
@@ -343,10 +397,34 @@ export class LoyaltyImportService {
               statusLevel: p.statusLevel ?? undefined,
               statusDeadline: iso(p.statusExpiresAt),
               expiresAt: iso(p.expiresAt),
+              ...(p.lastActivityAt && { lastActivityAt: iso(p.lastActivityAt) }),
+              ...(p.notes && { notes: p.notes }),
               source: 'IMPORT',
               active: p.active,
             });
             res.accountsCreated++;
+          }
+        } else if (r.kind === 'CREDIT') {
+          const { parsed: c, programCode, existingId } = r.data as unknown as CreditRow;
+          const restrictions = creditTerms(c);
+          if (existingId) {
+            await this.loyalty.updateCertificate(userId, existingId, { valueCents: c.balanceCents ?? 0, status: c.status, ...(c.expiresAt && { expiresAt: iso(c.expiresAt) }), ...(restrictions && { restrictions }) });
+            res.creditsUpdated++;
+          } else {
+            await this.loyalty.createCertificate(userId, {
+              profileId: member.id,
+              category: 'TRAVEL_CREDIT',
+              name: c.creditType,
+              ...(programCode ? { programCode } : { programName: c.program }),
+              ...(c.source && { subtype: c.source }),
+              expiresAt: iso(c.expiresAt),
+              quantity: 1,
+              valueCents: c.balanceCents ?? 0,
+              ...(c.annualCents != null && { potentialValueCents: c.annualCents }),
+              ...(restrictions && { restrictions }),
+              status: c.status,
+            });
+            res.creditsCreated++;
           }
         } else if (r.kind === 'CERTIFICATE') {
           const { parsed: c, programCode } = r.data as unknown as CertRow;
@@ -355,7 +433,7 @@ export class LoyaltyImportService {
             profileId: member.id,
             category: c.category,
             name: c.name,
-            ...(programCode && { programCode }),
+            ...(programCode ? { programCode } : { programName: c.program }),
             ...(c.subtype && { subtype: c.subtype }),
             issuedAt: iso(c.issuedAt),
             expiresAt: iso(c.expiresAt),
@@ -390,8 +468,14 @@ export class LoyaltyImportService {
             res.statusesCreated++;
           }
         } else if (r.kind === 'CASHBACK') {
-          const { parsed: c, siteCode } = r.data as unknown as CashRow;
-          if (!siteCode) continue;
+          const { parsed: c, siteCode, existingId } = r.data as unknown as CashRow;
+          if (!siteCode) {
+            // a card's cash back: a cash balance account (1 unit = 1 cent), so it counts in the household's value
+            if (existingId) await this.loyalty.updateAccount(userId, existingId, { balance: c.balanceCents, ...(c.expiresAt && { expiresAt: iso(c.expiresAt) }) });
+            else await this.loyalty.createAccount(userId, { profileId: member.id, customName: c.merchant, customKind: 'OTHER' as never, customCentsPerPoint: 1, balance: c.balanceCents, expiresAt: iso(c.expiresAt), source: 'IMPORT', active: true });
+            res.cashbackUpdated++;
+            continue;
+          }
           await this.loyalty.setCashbackBalance(userId, { profileId: member.id, siteCode, balanceCents: c.balanceCents, pendingCents: c.pendingCents, ...(c.lifetimeCents != null && { lifetimeCents: c.lifetimeCents }), ...(c.expiresAt && { expiresAt: iso(c.expiresAt) }) }, 'IMPORT', now);
           res.cashbackUpdated++;
         }
@@ -400,7 +484,7 @@ export class LoyaltyImportService {
       }
     }
     await this.prisma.cardImportJob.update({ where: { id }, data: { summary: { ...(job.summary as object), result: res } as Prisma.InputJsonValue } });
-    this.logger.log(`loyalty import ${id} committed: ${res.accountsCreated + res.accountsUpdated} accounts, ${res.certificatesCreated} certificates, ${res.statusesCreated + res.statusesUpdated} statuses, ${res.cashbackUpdated} cash-back, ${res.failed.length} failed`);
+    this.logger.log(`loyalty import ${id} committed: ${res.accountsCreated + res.accountsUpdated} accounts, ${res.certificatesCreated} certificates, ${res.creditsCreated + res.creditsUpdated} credits, ${res.statusesCreated + res.statusesUpdated} statuses, ${res.cashbackUpdated} cash-back, ${res.failed.length} failed`);
     return res;
   }
 }

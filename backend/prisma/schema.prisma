@@ -2321,6 +2321,8 @@ model LoyaltyCertificate {
   /// e.g. GLOBAL, REGIONAL, SYSTEMWIDE for upgrades
   subtype             String?
   name                String
+  /// the program as the member wrote it, when it is not in the registry (an imported credit's "Program")
+  programName         String?
   number              String?
   issuedAt            DateTime?
   expiresAt           DateTime?

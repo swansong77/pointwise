@@ -154,8 +154,8 @@ export class LoyaltyController {
     res.end(buf);
   }
   @Get('export.csv') async exportCsv(@CurrentUser() u: AuthUser, @Query('sheet') sheet: string, @Res() res: Response) {
-    const which = (['programs', 'certificates', 'status', 'cashback'] as const).find((s) => s === (sheet ?? 'programs'));
-    if (!which) throw new BadRequestException('sheet must be programs, certificates, status or cashback');
+    const which = (['programs', 'certificates', 'credits', 'status', 'cashback'] as const).find((s) => s === (sheet ?? 'programs'));
+    if (!which) throw new BadRequestException('sheet must be programs, certificates, credits, status or cashback');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="pointwise-loyalty-${which}.csv"`);
     res.setHeader('Cache-Control', 'no-store');

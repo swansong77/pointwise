@@ -60,6 +60,7 @@ export class CertificateDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) subtype?: string;
   @ApiProperty() @IsString() @MinLength(2) @MaxLength(120) name: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) programCode?: string;
+  @ApiPropertyOptional({ description: 'the program name, when it is not in the registry' }) @IsOptional() @IsString() @MaxLength(80) programName?: string;
   @ApiPropertyOptional() @IsOptional() @IsUUID() accountId?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) number?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() issuedAt?: string;

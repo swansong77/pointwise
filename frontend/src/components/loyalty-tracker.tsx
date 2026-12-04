@@ -18,6 +18,8 @@ import {
   ExpiryDashboard,
   ExpiryItem,
   IMPORT_KIND_LABEL,
+  IMPORT_KIND_SHEET,
+  importRowTitle,
   ImportKind,
   LoyaltyImportJob,
   LoyaltyImportResult,
@@ -652,13 +654,13 @@ export function LoyaltyTrackerImport() {
   });
   const s = job?.summary;
   const rows = job?.rows.filter((r) => r.kind === tab) ?? [];
-  const count = (k: ImportKind) => (k === 'LOYALTY' ? s?.programs : k === 'CERTIFICATE' ? s?.certificates : k === 'STATUS' ? s?.statuses : s?.cashback);
+  const count = (k: ImportKind) => (k === 'LOYALTY' ? s?.programs : k === 'CERTIFICATE' ? s?.certificates : k === 'CREDIT' ? s?.credits : k === 'STATUS' ? s?.statuses : s?.cashback);
   const result = commit.data;
 
   return (
     <Panel title="Loyalty Membership Tracker" data-testid="loyalty-import">
       <p className="mb-3 text-sm text-slate-600">
-        Programs and points, certificates, elite status and cash back for the whole household, from the tracker workbook, a CSV or a Google Sheet. You see every row before anything changes; rows already tracked are marked as duplicates. Only the last 4 characters of an account number are kept.
+        Programs and points, certificates, credits, elite status and cash back for the whole household, from the tracker workbook, a CSV or a Google Sheet. You see every row before anything changes; rows already tracked are marked as duplicates. Only the last 4 characters of an account number are kept.
       </p>
       <div className="mb-4 flex flex-wrap gap-2">
         <Button variant="secondary" type="button" onClick={() => void download('/imports/loyalty/template.xlsx', 'PointWise Loyalty Membership Tracker.xlsx').catch((e) => setMsg((e as Error).message))}>
@@ -712,7 +714,7 @@ export function LoyaltyTrackerImport() {
               const c = count(k);
               return (
                 <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} data-testid={`loyalty-tab-${k}`} className={clsx('rounded-lg px-3 py-1.5 text-sm', tab === k ? 'bg-brand-600 font-semibold text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200')}>
-                  {IMPORT_KIND_LABEL[k]} {c ? `(${c.NEW} new, ${c.UPDATE} updated, ${c.DUPLICATE} duplicate${c.ERROR ? `, ${c.ERROR} error` : ''})` : ''}
+                  {IMPORT_KIND_LABEL[k]} {c ? `(${c.NEW} new, ${c.UPDATE} updated, ${c.DUPLICATE} duplicate${c.ERROR ? `, ${c.ERROR} error` : ''}${c.SKIPPED ? `, ${c.SKIPPED} skipped` : ''})` : ''}
                 </button>
               );
             })}
@@ -721,10 +723,16 @@ export function LoyaltyTrackerImport() {
             {rows.length === 0 && <li className="p-3 text-slate-600">No rows of this kind.</li>}
             {rows.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 p-2" data-testid="loyalty-row">
-                <span className="min-w-0">
-                  <span className="text-xs text-slate-500">row {r.rowNumber}</span> {String(r.data.parsed.programName ?? r.data.parsed.name ?? r.data.parsed.program ?? r.data.parsed.merchant ?? '')} · {String(r.data.parsed.owner ?? '')}
-                  {r.message ? <span className="block text-xs text-slate-600">{r.message}</span> : null}
-                </span>
+                <div className="min-w-0">
+                  <p>
+                    <span className="mr-1 text-xs text-slate-500" title={`${IMPORT_KIND_SHEET[r.kind]} row ${r.rowNumber}`}>
+                      Row {r.rowNumber}
+                    </span>{' '}
+                    <span>{importRowTitle(r.kind, r.data.parsed)}</span>
+                    {r.data.parsed.owner ? <span className="text-slate-600"> · {String(r.data.parsed.owner)}</span> : null}
+                  </p>
+                  {r.message ? <p className="text-xs text-slate-600">{r.message}</p> : null}
+                </div>
                 <Badge tone={RESULT_TONE[r.result]}>{r.result.toLowerCase()}</Badge>
               </li>
             ))}
@@ -752,7 +760,7 @@ export function LoyaltyTrackerImport() {
             </div>
           ) : (
             <p className="rounded-lg bg-green-50 p-3 text-sm text-green-900" data-testid="loyalty-result" role="status">
-              Imported: {result.accountsCreated} new and {result.accountsUpdated} updated accounts, {result.certificatesCreated} certificates, {result.statusesCreated + result.statusesUpdated} statuses, {result.cashbackUpdated} cash-back balances
+              Imported: {result.accountsCreated} new and {result.accountsUpdated} updated accounts, {result.certificatesCreated} certificates, {(result.creditsCreated ?? 0) + (result.creditsUpdated ?? 0)} credits, {result.statusesCreated + result.statusesUpdated} statuses, {result.cashbackUpdated} cash-back balances
               {result.membersCreated ? `, ${result.membersCreated} new member${result.membersCreated === 1 ? '' : 's'}` : ''}.{result.failed.length ? ` ${result.failed.length} row(s) could not be applied.` : ''}{' '}
               <Link href="/loyalty" className="underline">
                 See your loyalty assets

@@ -157,19 +157,20 @@ describe('tracker import', () => {
     status: 'PREVIEW',
     fileName: 'tracker.xlsx',
     createdAt: '',
-    summary: { kind: 'LOYALTY', owners: ['Alex', 'Sam'], newMembers: ['Sam'], sheetsRead: [{ name: 'Loyalty_Programs', kind: 'PROGRAMS', rows: 2 }], programs: { NEW: 1, UPDATE: 0, DUPLICATE: 1, ERROR: 0, SKIPPED: 0 }, certificates: { NEW: 1, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 }, statuses: { NEW: 0, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 }, cashback: { NEW: 0, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 } },
+    summary: { kind: 'LOYALTY', owners: ['Alex', 'Sam'], newMembers: ['Sam'], sheetsRead: [{ name: 'Loyalty_Programs', kind: 'PROGRAMS', rows: 2 }], programs: { NEW: 1, UPDATE: 0, DUPLICATE: 1, ERROR: 0, SKIPPED: 0 }, certificates: { NEW: 1, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 }, credits: { NEW: 1, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 }, statuses: { NEW: 0, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 }, cashback: { NEW: 0, UPDATE: 0, DUPLICATE: 0, ERROR: 0, SKIPPED: 0 } },
     errors: [{ sheet: 'Loyalty_Programs', row: 9, message: 'Program name is missing', severity: 'ERROR' }],
     rows: [
       { id: 'r1', kind: 'LOYALTY', rowNumber: 2, result: 'NEW', message: 'new account · Hilton Honors', data: { parsed: { programName: 'Hilton Honors', owner: 'Alex' } } },
       { id: 'r2', kind: 'LOYALTY', rowNumber: 3, result: 'DUPLICATE', message: 'already tracked with the same balance', data: { parsed: { programName: 'AAdvantage', owner: 'Sam' } } },
       { id: 'r3', kind: 'CERTIFICATE', rowNumber: 2, result: 'NEW', message: 'new free night', data: { parsed: { name: 'Hilton Free Night', owner: 'Alex' } } },
+      { id: 'r4', kind: 'CREDIT', rowNumber: 2, result: 'NEW', message: 'new credit from Venture X, $300.00', data: { parsed: { program: 'Capital One Miles', creditType: 'Capital One Travel credit', owner: 'Sam' } } },
     ],
   };
 
   it('previews a file by kind, then imports it', async () => {
     stub((u, init) => {
       if (u.endsWith('/imports/loyalty') && init?.method === 'POST') return ok(JOB);
-      if (u.endsWith('/imports/loyalty/j1/commit')) return ok({ accountsCreated: 1, accountsUpdated: 0, certificatesCreated: 1, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 1, failed: [] });
+      if (u.endsWith('/imports/loyalty/j1/commit')) return ok({ accountsCreated: 1, accountsUpdated: 0, certificatesCreated: 1, creditsCreated: 1, creditsUpdated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 1, failed: [] });
       return null;
     });
     wrap(<LoyaltyTrackerImport />);
@@ -179,11 +180,19 @@ describe('tracker import', () => {
     const preview = await screen.findByTestId('loyalty-preview');
     expect(preview.textContent).toContain('New household members: Sam.');
     expect(screen.getAllByTestId('loyalty-row')).toHaveLength(2);
+    // each row: its spreadsheet row, what it is and whose, then the message on its own line (never run together)
+    const first = screen.getAllByTestId('loyalty-row')[0];
+    expect(first.querySelector('p')!.textContent).toBe('Row 2 Hilton Honors · Alex');
+    expect(first.querySelectorAll('p')[1].textContent).toBe('new account · Hilton Honors');
+    expect(first.querySelector('[title]')!.getAttribute('title')).toBe('Loyalty_Programs row 2');
     expect(screen.getByText('1 problem in the file')).toBeTruthy();
+    expect(screen.getByTestId('loyalty-tab-CREDIT').textContent).toBe('Credits (1 new, 0 updated, 0 duplicate)');
+    fireEvent.click(screen.getByTestId('loyalty-tab-CREDIT'));
+    expect(screen.getAllByTestId('loyalty-row')[0].querySelector('p')!.textContent).toBe('Row 2 Capital One Miles · Capital One Travel credit · Sam');
     fireEvent.click(screen.getByTestId('loyalty-tab-CERTIFICATE'));
     expect(screen.getAllByTestId('loyalty-row')).toHaveLength(1);
     fireEvent.click(screen.getByTestId('loyalty-commit'));
-    expect((await screen.findByTestId('loyalty-result')).textContent).toContain('1 new and 0 updated accounts, 1 certificates, 0 statuses, 0 cash-back balances, 1 new member.');
+    expect((await screen.findByTestId('loyalty-result')).textContent).toContain('1 new and 0 updated accounts, 1 certificates, 1 credits, 0 statuses, 0 cash-back balances, 1 new member.');
   });
 
   it('only offers a Google Sheets preview for a Sheets link, and sends it as is', async () => {
