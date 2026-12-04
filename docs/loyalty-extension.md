@@ -12,6 +12,8 @@ Under **Refresh balances** in the popup, tick the programs to refresh, confirm t
 3. **If you are not signed in,** the tab comes forward, with a notification and a badge. Your browser's own password manager (Chrome, 1Password and the like) can fill in your saved sign-in. You finish any verification code or "are you human" check. Once the account page shows a balance, it is read. If you land on a dashboard, the extension goes back to the account page once.
 4. **If the site refuses** (access denied, too many requests), that program stops, the tab stays open so you can see why, and nothing is retried. If you don't sign in within 10 minutes, the program is skipped.
 
+If a program's site says the page does not exist, open your points page there yourself and click **Capture this page**: from then on Refresh opens that page (kept in the extension, without the part after `?`).
+
 You can close the popup; the refresh carries on in the background, and the popup lists each program's result. The first time, Chrome asks permission for the chosen programs' own sites, plus your PointWise address.
 
 Which programs refresh automatically is set per program (`refresh.auto` in `backend/src/domain/loyalty-email.ts`), from [the research](balance-refresh-research.md):

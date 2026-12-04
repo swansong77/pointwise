@@ -75,7 +75,7 @@ export class LoyaltyIngestService {
   private async accountFor(userId: string, programCode: string, digits?: string | null, profileId?: string | null) {
     const code = programCode.toUpperCase();
     const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, ...(profileId && { profileId }), OR: [{ program: { code } }, { currency: { code } }] }, include: { program: { select: { name: true, kind: true } }, currency: { select: { name: true } } } });
-    if (!accounts.length) return { account: null, why: `No ${code} account to update. Add the account first.` };
+    if (!accounts.length) return { account: null, why: `No ${code} account to update. Add it in PointWise (Loyalty → Add account), then try again.` };
     if (digits) {
       const hit = accounts.filter((a) => a.accountLast4 && (a.accountLast4.toUpperCase().endsWith(digits.toUpperCase()) || digits.toUpperCase().endsWith(a.accountLast4.toUpperCase())));
       if (hit.length === 1) return { account: hit[0], why: null };
