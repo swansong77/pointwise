@@ -11,6 +11,7 @@ import {
   CASH_PROGRAMS,
   CatalogProgram,
   cashbackKey,
+  alreadyTracked,
   certKey,
   classifyAccount,
   creditKey,
@@ -74,6 +75,8 @@ export const LOYALTY_KINDS = ['LOYALTY', 'CERTIFICATE', 'CREDIT', 'STATUS', 'CAS
 /** How a row is named in messages: its sheet and spreadsheet row. */
 const label = (sheet: string, row: number) => `${sheet} row ${row}`;
 const money = (cents: number | null | undefined) => `$${((cents ?? 0) / 100).toFixed(2)}`;
+/** said on a row whose Account Number was a sign-in e-mail */
+const EMAIL_NOTE = ' · the e-mail in Account Number is not kept';
 const day = (d: Date | null | undefined) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 const SHEET_HOSTS = /^(docs\.google\.com|[a-z0-9-]+\.googleusercontent\.com)$/;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -160,7 +163,7 @@ export class LoyaltyImportService {
       this.households.members(userId),
       this.catalog(),
       this.loyalty.accounts(userId),
-      this.prisma.loyaltyCertificate.findMany({ where: { userId }, select: { id: true, name: true, category: true, subtype: true, status: true, valueCents: true, expiresAt: true, programName: true, program: { select: { name: true } }, profile: { select: { nickname: true } } } }),
+      this.prisma.loyaltyCertificate.findMany({ where: { userId }, select: { id: true, name: true, category: true, subtype: true, status: true, valueCents: true, expiresAt: true, restrictions: true, programName: true, program: { select: { name: true } }, profile: { select: { nickname: true } } } }),
       this.prisma.eliteStatus.findMany({ where: { userId }, select: { id: true, programName: true, level: true, expiresAt: true, profile: { select: { nickname: true } } }, orderBy: { createdAt: 'desc' } }),
       this.prisma.userCashbackAccount.findMany({ where: { userId }, select: { balanceCents: true, pendingCents: true, site: { select: { code: true, name: true } }, profile: { select: { nickname: true } } } }),
     ]);
@@ -171,9 +174,20 @@ export class LoyaltyImportService {
       [...parsed.programs, ...parsed.certificates, ...parsed.credits, ...parsed.statuses, ...parsed.cashback],
       members.map((m) => ({ nickname: m.nickname, relationship: m.relationship, isPrimary: m.isPrimary })),
     );
-    const own = <T extends { owner: string; relationship: ParsedProgram['relationship'] }>(r: T): T => ({ ...r, ...resolve(r.owner, r.relationship) });
+    const own = <T extends { owner: string; relationship: ParsedProgram['relationship'] }>(r: T): T => {
+      const { owner, relationship } = resolve(r.owner, r.relationship);
+      return { ...r, owner, relationship };
+    };
     const errors = new Map<string, ImportIssue[]>();
     for (const i of parsed.issues) errors.set(`${i.sheet}:${i.row}`, [...(errors.get(`${i.sheet}:${i.row}`) ?? []), i]);
+    // "Child" in a family with several children: refused, so it never becomes a new member called "Child"
+    for (const r of [...parsed.programs, ...parsed.certificates, ...parsed.credits, ...parsed.statuses, ...parsed.cashback]) {
+      const who = resolve(r.owner, r.relationship);
+      if (!who.ambiguous) continue;
+      const names = who.ambiguous.length > 1 ? `${who.ambiguous.slice(0, -1).join(', ')} or ${who.ambiguous[who.ambiguous.length - 1]}` : who.ambiguous[0];
+      const i: ImportIssue = { sheet: r.sheet, row: r.rowNumber, severity: 'ERROR', message: `"${r.owner}" could be ${names}: write the person's name as the owner` };
+      errors.set(`${r.sheet}:${r.rowNumber}`, [...(errors.get(`${r.sheet}:${r.rowNumber}`) ?? []), i]);
+    }
     const errorOf = (sheet: string, row: number) => (errors.get(`${sheet}:${row}`) ?? []).filter((e) => e.severity === 'ERROR');
     const errText = (sheet: string, row: number) => errorOf(sheet, row).map((e) => e.message).join('; ');
 
@@ -190,7 +204,7 @@ export class LoyaltyImportService {
       const errs = errText(p.sheet, p.rowNumber);
       const hit = matchProgram(p.programName, p.type, catalog);
       if (hit?.entry.kind === 'CASHBACK_SITE') {
-        extraCash.push({ sheet: p.sheet, rowNumber: p.rowNumber, owner: p.owner, relationship: p.relationship, merchant: hit.entry.name, balanceCents: p.cashCents ?? p.balance * 100, pendingCents: 0, lifetimeCents: null, expiresAt: p.expiresAt });
+        extraCash.push({ sheet: p.sheet, rowNumber: p.rowNumber, owner: p.owner, relationship: p.relationship, merchant: hit.entry.name, balanceCents: p.cashCents ?? p.balance * 100, pendingCents: 0, lifetimeCents: null, expiresAt: p.expiresAt, ...(p.emailInAccount && { emailInAccount: true }) });
         continue;
       }
       const target: Target = !hit
@@ -208,19 +222,34 @@ export class LoyaltyImportService {
       if (!dupe) firstOf.set(key, p);
       const result: RowResult = errs ? 'ERROR' : dupe ? 'DUPLICATE' : cls.result;
       const where = target.to === 'CUSTOM' ? 'custom program' : target.name;
-      const message = errs || (dupe ? sameAs(dupe) : `${cls.reason} · ${where}`);
+      const message = errs || (dupe ? sameAs(dupe) : `${cls.reason} · ${where}${p.emailInAccount ? EMAIL_NOTE : ''}`);
       push('LOYALTY', p.rowNumber, { parsed: row, target, existingId: cls.match?.id ?? null } satisfies ProgramRow, result, message, cls.match?.id ?? null);
     }
 
+    // a certificate is its person, program (as the registry names it), type and expiry; two that differ only in their
+    // restrictions (an anniversary night from each of two cards) are two
     const certRows = parsed.certificates.map(own);
-    const certDupes = duplicatesWithin(certRows, certKey);
-    const certHave = new Set(certs.map((c) => certKey({ owner: c.profile.nickname, name: c.name, expiresAt: c.expiresAt })));
+    const certProgram = new Map(certRows.map((c) => [c, matchProgram(c.program, null, catalog)?.entry.name ?? c.program]));
+    const certDupes = duplicatesWithin(certRows.filter((c) => c.quantity > 0), (c) => `${certKey({ ...c, program: certProgram.get(c) as string })}|${norm(c.restrictions ?? '')}`);
+    const certHave = alreadyTracked(
+      certRows.filter((c) => c.quantity > 0 && !certDupes.has(c)),
+      certs,
+      // one added by hand without a program matches on the rest
+      (c) => [certKey({ ...c, program: certProgram.get(c) as string }), certKey(c), certKey({ ...c, program: '' })],
+      (c) => certKey({ owner: c.profile.nickname, program: c.program?.name ?? c.programName ?? '', name: c.name, expiresAt: c.expiresAt }),
+      (c) => norm(c.restrictions ?? ''),
+      (c) => norm(c.restrictions ?? ''),
+    );
     for (const c of certRows) {
       const errs = errText(c.sheet, c.rowNumber);
       const hit = matchProgram(c.program, null, catalog);
       const programCode = hit && hit.entry.kind !== 'CURRENCY' && hit.entry.kind !== 'CASHBACK_SITE' ? hit.entry.code : null;
       const dupe = certDupes.get(c);
-      const have = certHave.has(certKey(c));
+      const have = certHave.has(c);
+      if (!errs && c.quantity === 0) {
+        push('CERTIFICATE', c.rowNumber, { parsed: c, programCode } satisfies CertRow, 'SKIPPED', 'quantity 0: none held yet, so nothing to track');
+        continue;
+      }
       const result: RowResult = errs ? 'ERROR' : dupe || have ? 'DUPLICATE' : 'NEW';
       const message = errs || (dupe ? sameAs(dupe) : have ? 'already tracked' : `new ${c.category.toLowerCase().replace('_', ' ')}`);
       push('CERTIFICATE', c.rowNumber, { parsed: c, programCode } satisfies CertRow, result, message);
@@ -271,7 +300,7 @@ export class LoyaltyImportService {
         const cur = cashback.find((x) => x.site.code === siteCode && norm(x.profile.nickname) === norm(c.owner));
         const same = cur && cur.balanceCents === c.balanceCents && cur.pendingCents === c.pendingCents;
         const result: RowResult = errs ? 'ERROR' : dupe || same ? 'DUPLICATE' : cur ? 'UPDATE' : 'NEW';
-        const message = errs || (dupe ? sameAs(dupe) : same ? 'already tracked' : `${hit?.entry.name} balance`);
+        const message = errs || `${dupe ? sameAs(dupe) : same ? 'already tracked' : `${hit?.entry.name} balance`}${c.emailInAccount ? EMAIL_NOTE : ''}`;
         push('CASHBACK', c.rowNumber, { parsed: c, siteCode } satisfies CashRow, result, message);
         continue;
       }
@@ -294,7 +323,8 @@ export class LoyaltyImportService {
       const of = rows.filter((r) => r.kind === kind);
       return { NEW: of.filter((r) => r.result === 'NEW').length, UPDATE: of.filter((r) => r.result === 'UPDATE').length, DUPLICATE: of.filter((r) => r.result === 'DUPLICATE').length, ERROR: of.filter((r) => r.result === 'ERROR').length, SKIPPED: of.filter((r) => r.result === 'SKIPPED').length };
     };
-    const owners = [...new Set(rows.map((r) => (r.data as unknown as { parsed: { owner: string } }).parsed.owner))];
+    // the people the import would add rows for (a refused row adds no one)
+    const owners = [...new Set(rows.filter((r) => r.result !== 'ERROR').map((r) => (r.data as unknown as { parsed: { owner: string } }).parsed.owner))];
     const summary = {
       kind: 'LOYALTY',
       owners,

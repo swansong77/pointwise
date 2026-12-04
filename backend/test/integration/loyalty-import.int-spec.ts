@@ -250,8 +250,8 @@ describe('TC-LTI: v2 tracker (nine tabs, Me / Spouse, Credits)', () => {
   let primary: string;
   const v2 = (): TrackerData => ({
     owners: [
-      { name: 'Alex', label: 'Me' },
-      { name: 'Sam', label: 'Spouse' },
+      { name: 'Alex', label: 'Me', role: 'Me' },
+      { name: 'Sam', label: 'Spouse', role: 'Spouse' },
     ],
     programs: [
       { type: 'Credit Card Rewards', program: 'Capital One Miles', owner: 'Alex', member: 'Me', accountLast4: null, tier: null, balance: 120_000, centsPerPoint: 1.8, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true, notes: 'Venture X' },
@@ -415,5 +415,139 @@ describe('TC-LTI: v2 tracker (nine tabs, Me / Spouse, Credits)', () => {
     await post('/loyalty/program-credits', { profileId: sam, programCode: 'NOPE', type: 'Flight credit' }, t).expect(400);
     await post('/loyalty/program-credits', { profileId: sam, type: 'Flight credit' }, t).expect(400);
     expect(((await get('/loyalty/accounts', t).expect(200)).body as Array<{ id: string; balance: number }>).map((a) => [a.id, a.balance])).toEqual(before);
+  });
+});
+
+/**
+ * The v5 tracker: three children, each with their own Account Owner name and Household Member "Child"; a sign-in e-mail
+ * typed where an account number goes; two free nights with no date from two programs; an Owner "Child" that could be
+ * any of the three. Synthetic data only.
+ */
+describe('TC-LTI-V5: v5 tracker (children, e-mail in Account Number, Owner "Child")', () => {
+  let t: string;
+  let primary: string;
+  const kid = (owner: string, last4: string | null, balance: number) => ({ type: 'Airline', program: 'Delta SkyMiles', owner, member: 'Child', accountLast4: last4, tier: null, balance, centsPerPoint: 1.2, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true });
+  const v5 = (): TrackerData => ({
+    owners: [
+      { name: 'Alex', label: 'Me', role: 'Me' },
+      { name: 'Sam', label: 'Spouse', role: 'Spouse' },
+      { name: 'Jo', label: 'Jo', role: 'Child' },
+      { name: 'Max', label: 'Max', role: 'Child' },
+      { name: 'Lee', label: 'Lee', role: 'Child' },
+    ],
+    programs: [
+      { type: 'Hotel', program: 'Hilton Honors', owner: 'Alex', member: 'Me', accountLast4: null, tier: 'Gold', balance: 10_000, centsPerPoint: 0.5, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+      { type: 'Hotel', program: 'Hilton Honors', owner: 'Sam', member: 'Spouse', accountLast4: '4321', tier: null, balance: 2_000, centsPerPoint: 0.5, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+      kid('Jo', '1111', 5_000),
+      kid('Max', '2222', 3_000),
+      kid('Lee', null, 0),
+    ],
+    certificates: [
+      { owner: 'Me', program: 'Hilton Honors', type: 'Free Night Reward', quantity: 1, issuedAt: null, expiresAt: null, valueCents: 0, restrictions: null, status: 'Available', notes: null },
+      { owner: 'Me', program: 'Marriott Bonvoy', type: 'Free Night Reward', quantity: 1, issuedAt: null, expiresAt: null, valueCents: 0, restrictions: null, status: 'Available', notes: null },
+      // an anniversary night from each of two cards: told apart only by their restrictions
+      { owner: 'Me', program: 'IHG One Rewards', type: 'Anniversary free night', quantity: 1, issuedAt: null, expiresAt: null, valueCents: 0, restrictions: 'IHG Premier card', status: 'Available', notes: null },
+      { owner: 'Me', program: 'IHG One Rewards', type: 'Anniversary free night', quantity: 1, issuedAt: null, expiresAt: null, valueCents: 0, restrictions: 'IHG Traveler card', status: 'Available', notes: null },
+      // a card's yearly night not issued yet: quantity 0, skipped
+      { owner: 'Spouse', program: 'Hilton Honors', type: 'Free Night Reward', quantity: 0, issuedAt: null, expiresAt: null, valueCents: 0, restrictions: null, status: '', notes: null },
+    ],
+    credits: [
+      { owner: 'Jo', program: 'Southwest Rapid Rewards', type: 'Travel Funds', balanceCents: 2_500, expiresAt: null, status: 'Available', source: null, annualCents: null, resets: null, lastUpdated: null, notes: null },
+      { owner: 'Child', program: 'Southwest Rapid Rewards', type: 'Travel Funds', balanceCents: 1_000, expiresAt: null, status: 'Available', source: null, annualCents: null, resets: null, lastUpdated: null, notes: null },
+    ],
+    statuses: [],
+    cashback: [{ owner: 'Max', merchant: 'Discover it', balanceCents: 700, pendingCents: 0, lifetimeCents: 0, expiresAt: null }],
+  });
+  /** the export, then the cells a member types by hand: a sign-in e-mail in Alex's Account Number */
+  const file = async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const ExcelJS = require('exceljs') as typeof import('exceljs');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await buildTrackerWorkbook(v5())) as never);
+    wb.getWorksheet('Loyalty_Programs')!.getCell('E2').value = { text: 'alex@example.com', hyperlink: 'mailto:alex@example.com' } as never;
+    return Buffer.from(await wb.xlsx.writeBuffer());
+  };
+  const upload = async (buf: Buffer) => (await api(app).post(`${V}/imports/loyalty`).set(bearer(t)).attach('file', buf, 'Loyalty_Membership_Tracker_v5.xlsx').expect(201)).body;
+  type Row = { kind: string; rowNumber: number; result: string; message: string; data: { parsed: { owner: string; accountLast4?: string | null } } };
+
+  beforeAll(async () => {
+    t = (await register(app)).token;
+    primary = (await get('/household/members', t).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary).nickname;
+    await post('/subscription/checkout', { interval: 'month' }, t).expect(201);
+  });
+
+  let jobId: string;
+  it('previews: five people, each child apart, the e-mail left out, "Child" refused, two free nights', async () => {
+    const job = await upload(await file());
+    // the e-mail is said on its row, not listed as a problem in the file
+    expect(job.errors).toEqual([]);
+    expect(job.summary).toMatchObject({
+      sheetsRead: [
+        { name: 'Loyalty_Programs', rows: 5 },
+        { name: 'Certificates', rows: 5 },
+        { name: 'Credits', rows: 2 },
+        { name: 'Elite Status', rows: 0 },
+        { name: 'Cashback', rows: 1 },
+      ],
+      programs: { NEW: 5, DUPLICATE: 0, ERROR: 0 },
+      certificates: { NEW: 4, DUPLICATE: 0, SKIPPED: 1, ERROR: 0 },
+      credits: { NEW: 1, ERROR: 1 },
+      cashback: { NEW: 1 },
+    });
+    expect([...job.summary.newMembers].sort()).toEqual(['Jo', 'Lee', 'Max', 'Sam']);
+    const rows = job.rows as Row[];
+    const lp = rows.filter((r) => r.kind === 'LOYALTY');
+    expect(lp.map((r) => [r.rowNumber, r.data.parsed.owner, r.data.parsed.accountLast4])).toEqual([
+      [2, primary, null],
+      [3, 'Sam', '4321'],
+      [4, 'Jo', '1111'],
+      [5, 'Max', '2222'],
+      [6, 'Lee', null],
+    ]);
+    expect(lp[0].message).toBe('new account · Hilton Honors · the e-mail in Account Number is not kept');
+    expect(rows.find((r) => r.kind === 'CERTIFICATE' && r.rowNumber === 6)).toMatchObject({ result: 'SKIPPED', message: 'quantity 0: none held yet, so nothing to track' });
+    expect(rows.find((r) => r.kind === 'CREDIT' && r.rowNumber === 3)).toMatchObject({ result: 'ERROR', message: '"Child" could be Jo, Max or Lee: write the person\'s name as the owner' });
+    jobId = job.id;
+  });
+
+  it('commits: three child members, one account each; a second import of the same file adds nothing', async () => {
+    const res = await post(`/imports/loyalty/${jobId}/commit`, {}, t).expect(201);
+    expect(res.body).toMatchObject({ accountsCreated: 5, certificatesCreated: 4, creditsCreated: 1, cashbackUpdated: 1, membersCreated: 4, failed: [] });
+    const members = (await get('/household/members', t).expect(200)).body as Array<{ nickname: string; relationship: string }>;
+    expect(members.map((m) => [m.nickname, m.relationship]).sort()).toEqual([[primary, 'SELF'], ['Jo', 'CHILD'], ['Lee', 'CHILD'], ['Max', 'CHILD'], ['Sam', 'SPOUSE']].sort());
+    const accounts = (await get('/loyalty/accounts', t).expect(200)).body as Array<{ member: string; programName: string; accountLast4: string | null }>;
+    expect(accounts.filter((a) => a.programName === 'Delta SkyMiles').map((a) => [a.member, a.accountLast4]).sort()).toEqual([['Jo', '1111'], ['Lee', null], ['Max', '2222']]);
+    expect(accounts.every((a) => !a.accountLast4 || a.accountLast4.length === 4)).toBe(true);
+
+    const again = await upload(await file());
+    expect(again.summary).toMatchObject({ programs: { NEW: 0 }, certificates: { NEW: 0, DUPLICATE: 4, SKIPPED: 1 }, credits: { NEW: 0, DUPLICATE: 1, ERROR: 1 }, newMembers: [] });
+    // the restrictions of one were edited since: still that certificate, not a new one
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const ExcelJS = require('exceljs') as typeof import('exceljs');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load((await file()) as never);
+    const certs = wb.getWorksheet('Certificates')!;
+    for (let r = 2; r <= 5; r++) if (certs.getCell(`H${r}`).value === 'IHG Traveler card') certs.getCell(`H${r}`).value = 'IHG Traveler card; up to 40k points';
+    const edited = await upload(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(edited.summary.certificates).toMatchObject({ NEW: 0, DUPLICATE: 4 });
+  });
+
+  it('exports the household the v5 way: Household Member "Child", names as Account Owner, a By child row each', async () => {
+    const res = await api(app).get(`${V}/loyalty/export.xlsx`).set(bearer(t)).buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    }).expect(200);
+    const sheets = await readUpload(res.body as Buffer, 'export.xlsx');
+    const lp = sheets.find((s) => s.name === 'Loyalty_Programs')!.rows.filter((r, i) => i > 0 && r[1]);
+    // Delta for each child, and Max's card cash back as a cash balance account
+    expect(lp.filter((r) => r[3] === 'Child').map((r) => `${r[2]} ${r[1]}`).sort()).toEqual(['Jo Delta SkyMiles', 'Lee Delta SkyMiles', 'Max Delta SkyMiles', 'Max Discover it']);
+    const summary = sheets.find((s) => s.name === 'Summary')!.rows;
+    expect(summary[3].slice(1, 6)).toEqual([`${primary} (Me)`, 'Sam (Spouse)', 'Children', 'Household']);
+    expect(summary.slice(28, 31).map((r) => r[0]).sort()).toEqual(['Jo', 'Lee', 'Max']);
+    // and importing the export changes nothing
+    const back = await upload(res.body as Buffer);
+    expect(back.errors).toEqual([]);
+    expect(back.summary).toMatchObject({ programs: { NEW: 0, ERROR: 0 }, certificates: { NEW: 0, ERROR: 0 }, credits: { NEW: 0, ERROR: 0 }, cashback: { NEW: 0, ERROR: 0 }, newMembers: [] });
   });
 });

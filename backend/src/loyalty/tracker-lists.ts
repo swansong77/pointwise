@@ -124,6 +124,7 @@ export const programNames: readonly string[] = [
   "Walmart Cash",
   "Amazon Rewards",
   "Best Buy Rewards",
+  "Samsung Rewards",
   "Kohl's Rewards",
   "Macy's Star Rewards",
   "Nordstrom Nordy Club",
@@ -210,6 +211,7 @@ export const programNames: readonly string[] = [
   "AAA",
   "CLEAR+",
   "Global Entry",
+  "Passport",
   "TSA PreCheck",
   "Priority Pass",
   "Amtrak Guest Rewards",
@@ -277,10 +279,10 @@ export const statusTiers: readonly string[] = [
 ];
 
 export const cpp: readonly number[] = [
-  0.41, 0.58, 0.73, 1, 1.2, 1.3, 1.4, 1.55, 1.6, 1.8, 2, 2.2,
+  0.41, 0.58, 0.5, 0.73, 1, 1.2, 1.3, 1.4, 1.55, 1.6, 1.8, 2, 2.2,
 ];
 
-export const months: readonly number[] = [12, 18, 24, 36];
+export const months: readonly number[] = [12, 18, 24, 36, 48, 60, 120];
 
 export const certificateTypes: readonly string[] = [
   "Free Night Reward",
@@ -580,6 +582,7 @@ export const programsByType: ReadonlyArray<readonly [string, string]> = [
   ["Merchant Rewards", "Giant Eagle myPerks"],
   ["Merchant Rewards", "Meijer mPerks"],
   ["Merchant Rewards", "Other merchant"],
+  ["Merchant Rewards", "Samsung Rewards"],
   ["Dining Program", "Starbucks Rewards"],
   ["Dining Program", "Dunkin' Rewards"],
   ["Dining Program", "Resy"],
@@ -648,6 +651,7 @@ export const programsByType: ReadonlyArray<readonly [string, string]> = [
   ["Membership", "AAA"],
   ["Membership", "CLEAR+"],
   ["Membership", "Global Entry"],
+  ["Membership", "Passport"],
   ["Membership", "TSA PreCheck"],
   ["Membership", "Priority Pass"],
   ["Membership", "Amtrak Guest Rewards"],

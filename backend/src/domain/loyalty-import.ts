@@ -65,6 +65,8 @@ export interface ParsedProgram extends RowRef {
   type: ProgramType;
   programName: string;
   accountLast4: string | null;
+  /** Account Number held a sign-in e-mail, which is not kept (said on the row, not reported as a problem) */
+  emailInAccount?: boolean;
   statusLevel: string | null;
   balance: number;
   /** the balance read as money, for cash-back sites and cash programs */
@@ -131,6 +133,8 @@ export interface ParsedCashback extends RowRef {
   pendingCents: number;
   lifetimeCents: number | null;
   expiresAt: Date | null;
+  /** from a Loyalty_Programs row whose Account Number was a sign-in e-mail */
+  emailInAccount?: boolean;
 }
 
 export interface ParsedLoyaltyWorkbook {
@@ -292,6 +296,8 @@ export function relationshipOf(v: string | null): Relationship | null {
   if (/\bpartner\b/.test(n)) return 'PARTNER';
   if (/\b(child|son|daughter|kid)s?\b/.test(n)) return 'CHILD';
   if (/\b(parent|mother|father|mom|dad)\b/.test(n)) return 'PARENT';
+  // the Household Member list's own "Other" (a name is never just "Other")
+  if (n === 'other') return 'OTHER';
   return null;
 }
 
@@ -371,10 +377,16 @@ export function parseProgress(v: Cell): { progress: number; required: number; me
   return null;
 }
 
-/** Keep only the last 4 characters of an account number, as written ("987654321z" → "321z"). */
+/** A sign-in e-mail typed where the account number goes: not an account number, and never kept. */
+export const isEmailLike = (v: Cell) => typeof v === 'string' && /\S@\S+\.\S/.test(v);
+
+/**
+ * Keep only the last 4 characters of an account number, as written ("987654321z" → "321z"). A sign-in e-mail in the
+ * account number column is not an account number: nothing is kept.
+ */
 export function accountLast4(v: Cell): string | null {
   const t = text(typeof v === 'number' ? String(Math.trunc(v)) : v);
-  if (!t) return null;
+  if (!t || isEmailLike(t)) return null;
   const clean = t.replace(/[^a-z0-9]/gi, '');
   return clean ? clean.slice(-4) : null;
 }
@@ -445,6 +457,7 @@ function parsePrograms(rows: Cell[][], start: number, cols: Cols, c: Ctx): Parse
       type,
       programName: name.slice(0, 80),
       accountLast4: accountLast4(at(row, cols, 'account')),
+      ...(isEmailLike(text(at(row, cols, 'account'))) && { emailInAccount: true }),
       statusLevel: text(at(row, cols, 'tier'))?.slice(0, 60) ?? null,
       balance,
       cashCents: text(rawBalance) == null ? 0 : parseMoney(rawBalance),
@@ -475,8 +488,9 @@ function parseCertificates(rows: Cell[][], start: number, cols: Cols, c: Ctx): P
     const program = text(at(row, cols, 'program')) ?? name;
     const qtyCell = at(row, cols, 'quantity');
     const quantity = text(qtyCell) == null ? 1 : parsePoints(qtyCell);
-    if (quantity == null || quantity < 1 || quantity > 99) {
-      issue(c, r, `Quantity "${text(qtyCell)}" must be a whole number from 1 to 99`);
+    // 0 is "none held yet" (a card's yearly night not issued): the row is listed as skipped, not refused
+    if (quantity == null || quantity < 0 || quantity > 99) {
+      issue(c, r, `Quantity "${text(qtyCell)}" must be a whole number from 0 to 99`);
       continue;
     }
     const issuedAt = dateCell(row, cols, 'issued', c, r, 'Issue date');
@@ -808,7 +822,33 @@ export function duplicatesWithin<T extends { rowNumber: number; sheet: string }>
   return dupes;
 }
 
-export const certKey = (c: Pick<ParsedCertificate, 'owner' | 'name' | 'expiresAt'>) => `${norm(c.owner)}|${norm(c.name)}|${c.expiresAt?.toISOString().slice(0, 10) ?? ''}`;
+/**
+ * Which rows are already tracked, one existing record each. A row matches a record with the same key (any of
+ * `rowKeys`), the one with the same detail first: two IHG anniversary nights with no date, one from each card, are two
+ * certificates when two are tracked, and two new ones when none is; a record whose detail was edited since still
+ * matches the one row left for it.
+ */
+export function alreadyTracked<R, E>(rows: R[], existing: E[], rowKeys: (r: R) => string[], existingKey: (e: E) => string, rowDetail: (r: R) => string, existingDetail: (e: E) => string): Set<R> {
+  const pool = new Map<string, E[]>();
+  for (const e of existing) pool.set(existingKey(e), [...(pool.get(existingKey(e)) ?? []), e]);
+  const found = new Set<R>();
+  const take = (r: R, exact: boolean) => {
+    for (const k of rowKeys(r)) {
+      const list = pool.get(k);
+      const i = list ? (exact ? list.findIndex((e) => existingDetail(e) === rowDetail(r)) : list.length ? 0 : -1) : -1;
+      if (!list || i < 0) continue;
+      list.splice(i, 1);
+      found.add(r);
+      return;
+    }
+  };
+  for (const r of rows) take(r, true);
+  for (const r of rows) if (!found.has(r)) take(r, false);
+  return found;
+}
+
+/** a certificate: its person, program, type and expiry (a Hilton and a Marriott free night with no date are two) */
+export const certKey = (c: Pick<ParsedCertificate, 'owner' | 'program' | 'name' | 'expiresAt'>) => `${norm(c.owner)}|${norm(c.program)}|${norm(c.name)}|${c.expiresAt?.toISOString().slice(0, 10) ?? ''}`;
 export const statusKey = (s: Pick<ParsedStatus, 'owner' | 'program' | 'level'>) => `${norm(s.owner)}|${norm(s.program)}|${norm(s.level)}`;
 export const cashbackKey = (c: Pick<ParsedCashback, 'owner' | 'merchant'>) => `${norm(c.owner)}|${norm(c.merchant)}`;
 /** One account per owner, program (its registry code, so "Amex MR" and "Membership Rewards" are one) and last 4. */
@@ -827,6 +867,13 @@ export interface HouseholdPerson {
 /** Relationships a household has one of, so a role word ("Spouse") and that person's name are the same person. */
 const ONE_PER_HOUSEHOLD = new Set<Relationship>(['SPOUSE', 'PARTNER']);
 
+export interface ResolvedOwner {
+  owner: string;
+  relationship: Relationship | null;
+  /** a role word that fits more than one person ("Child" in a family with three): the names it could be */
+  ambiguous?: string[];
+}
+
 /**
  * Who each row belongs to, so "Me", the primary member's name, and the "Account Owner"/"Household Member" pair on
  * Loyalty_Programs all land on the same person:
@@ -835,7 +882,10 @@ const ONE_PER_HOUSEHOLD = new Set<Relationship>(['SPOUSE', 'PARTNER']);
  *   Household Member "Spouse" on Loyalty_Programs); failing that, the one household member with that role; failing that,
  *   the word itself (a new member called "Spouse").
  * - A name is the household member of that name; a new name with a one-per-household role (spouse, partner) is the
- *   member who already has that role, when there is exactly one.
+ *   member who already has that role, when there is exactly one. So is a new name with any other role (a child) when
+ *   the file names one person with that role and the household has exactly one.
+ * - A role word that fits several people ("Child" when the file or the household has three children) is ambiguous: the
+ *   row is refused, naming the people it could be, instead of becoming a new member called "Child".
  */
 export function ownerResolver(rows: Array<{ owner: string; relationship: Relationship | null }>, members: HouseholdPerson[]) {
   const primary = members.find((m) => m.isPrimary);
@@ -854,17 +904,24 @@ export function ownerResolver(rows: Array<{ owner: string; relationship: Relatio
   const named = (name: string, rel: Relationship | null): string => {
     const hit = byName(name);
     if (hit) return hit.nickname;
-    if (rel && ONE_PER_HOUSEHOLD.has(rel) && withRole(rel).length === 1) return withRole(rel)[0].nickname;
+    const ms = rel ? withRole(rel) : [];
+    // "Other" covers unrelated people, so two of them are never taken for one
+    if (rel && rel !== 'OTHER' && ms.length === 1 && (ONE_PER_HOUSEHOLD.has(rel) || namesByRole.get(rel)?.size === 1)) return ms[0].nickname;
     return name;
   };
-  return (owner: string, relationship: Relationship | null): { owner: string; relationship: Relationship | null } => {
+  return (owner: string, relationship: Relationship | null): ResolvedOwner => {
     const rel = relationship ?? relationshipOf(owner);
     if (primary && (rel === 'SELF' || norm(owner) === norm(primary.nickname))) return { owner: primary.nickname, relationship: 'SELF' };
     if (isRoleWord(owner) && rel) {
       const names = namesByRole.get(rel);
       if (names?.size === 1) return { owner: named(display.get([...names][0]) as string, rel), relationship: rel };
       const ms = withRole(rel);
+      if (names && names.size > 1) {
+        const all = [...names].map((n) => named(display.get(n) as string, rel));
+        return { owner, relationship: rel, ambiguous: [...new Set(all)] };
+      }
       if (ms.length === 1) return { owner: ms[0].nickname, relationship: rel };
+      if (ms.length > 1) return { owner, relationship: rel, ambiguous: ms.map((m) => m.nickname) };
       return { owner, relationship: rel };
     }
     return { owner: named(owner, rel), relationship: rel };
