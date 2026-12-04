@@ -10,7 +10,8 @@ import { BenefitAuditModule, BenefitAuditService } from '../benefit-audit/benefi
 import { MailboxCoreModule } from '../mailbox/mailbox.module';
 import { MailboxService } from '../mailbox/mailbox.service';
 import { NotificationsModule, NotificationsService } from '../notifications/notifications.service';
-import { parseLoyaltyEmail, parseLoyaltyText, programByCode, ParsedObservation } from '../domain/loyalty-email';
+import { parseLoyaltyEmail, parseLoyaltyText, PROGRAM_RULES, programByCode, ParsedObservation } from '../domain/loyalty-email';
+import { memberMismatch, memberRole } from '../domain/loyalty-member';
 import { parseLoyaltyStatement } from '../domain/loyalty-statement';
 import { extractPdfLines } from '../spend/pdf-extract';
 import { MAX_PDF_BYTES } from '../spend/spend.service';
@@ -27,6 +28,13 @@ export class SnapshotDto {
   @ApiPropertyOptional({ description: 'hash of the page, to make repeated captures idempotent' }) @IsOptional() @IsString() @MaxLength(64) pageHash?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() capturedAt?: string;
   @ApiPropertyOptional({ description: 'last digits of the member number shown on the page' }) @IsOptional() @IsString() @MaxLength(8) memberDigits?: string;
+  @ApiPropertyOptional({ description: 'the household member whose page this is (GET /loyalty/ingest/context lists them); their account of this program is updated' })
+  @IsOptional()
+  @IsUUID()
+  householdMemberId?: string;
+  @ApiPropertyOptional({ description: 'the role the extension showed for that member (Me, Spouse…): a hint for messages only' }) @IsOptional() @IsString() @MaxLength(30) householdMemberRole?: string;
+  @ApiPropertyOptional({ description: 'a first name the page greets ("Hi, Sam"): checked against the chosen member' }) @IsOptional() @IsString() @MaxLength(60) detectedMemberName?: string;
+  @ApiPropertyOptional({ description: 'save to the chosen member even though the page looks like another member\'s' }) @IsOptional() @IsBoolean() confirmMember?: boolean;
 }
 
 export class EmailSampleDto {
@@ -71,20 +79,57 @@ export class LoyaltyIngestController {
    * Called by the browser extension with a `loyalty:ingest` token. The page text is parsed with the same rules as
    * emails and then discarded; only a hash and the observations are kept (source EXTENSION).
    */
+  private async extensionUser(auth: string | undefined): Promise<string> {
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : undefined;
+    const userId = await this.tokens.verify(token, EXTENSION_SCOPE);
+    if (!userId) throw new UnauthorizedException('A valid PointWise extension token is required');
+    return userId;
+  }
+
+  /**
+   * For the extension's member picker, with the same `loyalty:ingest` token: the household's members (name and role)
+   * and, for the programs the extension knows, which member holds an account (last 4 characters only).
+   */
+  @Public()
+  @Get('ingest/context')
+  async context(@Headers('authorization') auth: string | undefined) {
+    return this.auto.extensionContext(await this.extensionUser(auth), PROGRAM_RULES.map((r) => r.programCode));
+  }
+
+  /**
+   * Called by the browser extension with a `loyalty:ingest` token. The page text is parsed with the same rules as
+   * emails and then discarded; only a hash and the observations are kept (source EXTENSION).
+   *
+   * With `householdMemberId`, the chosen member's account of the program is updated, so Me and Spouse can both hold
+   * Membership Rewards without a member number on the page. When the page's member number or greeting points to
+   * another member, nothing is saved (`mismatch`) unless `confirmMember` is set.
+   */
   @Public()
   @Post('ingest/snapshot')
   @HttpCode(200)
   async snapshot(@Headers('authorization') auth: string | undefined, @Body() dto: SnapshotDto) {
-    const token = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : undefined;
-    const userId = await this.tokens.verify(token, EXTENSION_SCOPE);
-    if (!userId) throw new UnauthorizedException('A valid PointWise extension token is required');
+    const userId = await this.extensionUser(auth);
     const program = programByCode(dto.program.toUpperCase());
     if (!program) throw new BadRequestException(`Unknown program "${dto.program}"`);
     const when = dto.capturedAt ? new Date(dto.capturedAt) : new Date();
     const parsed = parseLoyaltyText(program, '', dto.text, when);
     if (!parsed.observations.length) return { accepted: false, reason: 'Nothing recognisable on this page. Open the page that shows your balance and status, then capture again.', rules: [] as string[] };
-    const r = await this.ingest.apply({ userId, programCode: program.programCode, sourceType: 'EXTENSION', method: 'extension', evidenceHash: evidenceHashOf('ext', program.programCode, dto.pageHash ?? evidenceHashOf(dto.text)), memberDigits: dto.memberDigits ?? parsed.memberDigits, now: new Date() }, parsed.observations);
-    return { accepted: true, ...r, programName: program.name, rules: parsed.rules, unverifiedParser: true };
+    const digits = dto.memberDigits ?? parsed.memberDigits ?? null;
+    let member: { id: string; nickname: string } | null = null;
+    if (dto.householdMemberId) {
+      const ctx = await this.auto.memberAndAccounts(userId, dto.householdMemberId, program.programCode);
+      if (!ctx) throw new BadRequestException('That household member is not in your household. Reload the members in the extension.');
+      member = ctx.member;
+      const mismatch = dto.confirmMember ? null : memberMismatch({ selected: ctx.member, members: ctx.members, accounts: ctx.accounts, programName: program.name, pageDigits: digits, detectedName: dto.detectedMemberName });
+      if (mismatch) return { accepted: false, mismatch: { memberId: mismatch.memberId, memberName: mismatch.memberName, memberRole: memberRole(ctx.members.find((m) => m.id === mismatch.memberId)!) }, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${ctx.member.nickname}.`, rules: parsed.rules };
+    }
+    // the member is part of the evidence: the same page text for two members is two captures
+    const evidenceHash = evidenceHashOf('ext', program.programCode, member?.id ?? '', dto.pageHash ?? evidenceHashOf(dto.text));
+    const r = await this.ingest.apply({ userId, programCode: program.programCode, sourceType: 'EXTENSION', method: 'extension', evidenceHash, memberDigits: digits, profileId: member?.id ?? null, now: new Date() }, parsed.observations);
+    let unmatched = r.unmatched;
+    if (unmatched && member && unmatched.startsWith('No ')) unmatched = `${member.nickname} has no ${program.name} account yet. Add it in PointWise (Loyalty → Add account), then try again.`;
+    if (unmatched && !member && unmatched.startsWith('More than one')) unmatched = `More than one household member has ${program.name}, and this page does not show whose it is. Choose the household member in the extension, then capture again.`;
+    return { accepted: true, ...r, unmatched, member: member ? { id: member.id, name: member.nickname } : null, programName: program.name, rules: parsed.rules, unverifiedParser: true };
   }
 
   @ApiBearerAuth()

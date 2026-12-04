@@ -295,3 +295,101 @@ describe("TC-EMAIL: sample tester", () => {
     expect((await post("/loyalty/import/email-sample", { fromDomain: "example.org", subject: "x", text: "Your current points balance is 5." }).expect(200)).body.program).toBeNull();
   });
 });
+
+/**
+ * The extension for a household: Me and Spouse both hold Membership Rewards, and the Amex page shows no member number.
+ * Each capture names its household member; the page's member number or greeting is checked against that choice.
+ */
+describe("TC-EXT-HH: household members in the extension", () => {
+  let t: string; // the account's sign-in
+  let x: string; // its extension token
+  let alex: string;
+  let sam: string;
+  let alexMr: string;
+  let samMr: string;
+  const AMEX = (points: string, greeting = "") => `${greeting}Rewards\nMembership Rewards® Points\n${points}\nTransfer to partners`;
+  const snap = (body: object, tok = x) => api(app).post(`${V}/loyalty/ingest/snapshot`).set("Authorization", `Bearer ${tok}`).send(body);
+  const balanceOf = async (id: string) => (await get("/loyalty/accounts", t).expect(200)).body.find((a: any) => a.id === id).balance;
+
+  beforeAll(async () => {
+    const a = await register(app);
+    t = a.token;
+    const uid = (await prisma.user.findFirstOrThrow({ where: { email: a.email } })).id;
+    // the account's own member, named Alex
+    const primary = await prisma.profile.findFirst({ where: { userId: uid, isPrimary: true } });
+    alex = primary ? (await prisma.profile.update({ where: { id: primary.id }, data: { nickname: "Alex" } })).id : (await prisma.profile.create({ data: { userId: uid, nickname: "Alex", relationship: "SELF", isPrimary: true } })).id;
+    sam = (await prisma.profile.create({ data: { userId: uid, nickname: "Sam", relationship: "SPOUSE" } })).id;
+    await prisma.rewardCurrency.upsert({ where: { code: "AMEX_MR" }, update: {}, create: { code: "AMEX_MR", name: "Amex Membership Rewards", centsPerPoint: 1.8, policyType: "WHILE_CARD_OPEN", policySource: "test", policyVerified: true } });
+    alexMr = (await post("/loyalty/accounts", { profileId: alex, currencyCode: "AMEX_MR", balance: 100_000 }, t).expect(201)).body.id;
+    samMr = (await post("/loyalty/accounts", { profileId: sam, currencyCode: "AMEX_MR", balance: 50_000 }, t).expect(201)).body.id;
+    await post("/loyalty/accounts", { profileId: alex, programCode: "MAR_BONVOY", accountNumber: "MB000004821", balance: 1_000 }, t).expect(201);
+    await post("/loyalty/accounts", { profileId: sam, programCode: "MAR_BONVOY", accountNumber: "MB000007777", balance: 2_000 }, t).expect(201);
+    x = (await post("/loyalty/tokens", { name: "Household browser" }, t).expect(201)).body.token;
+  });
+
+  it("lists the household for the member picker: names, roles, who holds which program, last 4 only", async () => {
+    const c = (await api(app).get(`${V}/loyalty/ingest/context`).set("Authorization", `Bearer ${x}`).expect(200)).body;
+    expect(c.members).toEqual([
+      { id: alex, name: "Alex", role: "Me", isPrimary: true },
+      { id: sam, name: "Sam", role: "Spouse", isPrimary: false },
+    ]);
+    expect(c.accounts).toEqual(expect.arrayContaining([
+      { memberId: alex, programCode: "AMEX_MR", accountLast4: null },
+      { memberId: sam, programCode: "AMEX_MR", accountLast4: null },
+      { memberId: sam, programCode: "MAR_BONVOY", accountLast4: "7777" },
+    ]));
+    expect(JSON.stringify(c)).not.toContain("MB00000");
+    await api(app).get(`${V}/loyalty/ingest/context`).expect(401);
+    // a sign-in token is not an extension token
+    await api(app).get(`${V}/loyalty/ingest/context`).set(bearer(t)).expect(401);
+  });
+
+  it("without a member, two Membership Rewards accounts and no member number cannot be told apart: nothing changes", async () => {
+    const r = (await snap({ program: "AMEX_MR", text: AMEX("87,654") }).expect(200)).body;
+    expect(r.unmatched).toBe("More than one household member has American Express Membership Rewards, and this page does not show whose it is. Choose the household member in the extension, then capture again.");
+    expect([await balanceOf(alexMr), await balanceOf(samMr)]).toEqual([100_000, 50_000]);
+  });
+
+  it("with the Spouse chosen, the Spouse's account is updated, and only that one", async () => {
+    const r = (await snap({ program: "AMEX_MR", text: AMEX("87,654"), householdMemberId: sam, householdMemberRole: "Spouse" }).expect(200)).body;
+    expect(r).toMatchObject({ accepted: true, accountId: samMr, unmatched: null, member: { id: sam, name: "Sam" } });
+    expect([await balanceOf(alexMr), await balanceOf(samMr)]).toEqual([100_000, 87_654]);
+  });
+
+  it("switching to Me mid-session: the same page text updates Me's account (the member is part of the capture)", async () => {
+    const r = (await snap({ program: "AMEX_MR", text: AMEX("87,654"), householdMemberId: alex, householdMemberRole: "Me" }).expect(200)).body;
+    expect(r).toMatchObject({ accepted: true, accountId: alexMr, member: { name: "Alex" } });
+    expect([await balanceOf(alexMr), await balanceOf(samMr)]).toEqual([87_654, 87_654]);
+  });
+
+  it("a page whose member number is another member's is held until the member switches or confirms", async () => {
+    // the page shows Alex's Marriott number while Sam is chosen
+    const held = (await snap({ program: "MAR_BONVOY", text: PAGE("9,999"), householdMemberId: sam }).expect(200)).body;
+    expect(held).toMatchObject({ accepted: false, mismatch: { memberId: alex, memberName: "Alex", memberRole: "Me" } });
+    expect(held.reason).toContain("…4821, which is Alex's Marriott Bonvoy account");
+    const accts = (await get("/loyalty/accounts", t).expect(200)).body.filter((a: any) => a.programCode === "MAR_BONVOY");
+    expect(accts.map((a: any) => a.balance).sort()).toEqual([1_000, 2_000]);
+    // confirmed: saved to the chosen member
+    const kept = (await snap({ program: "MAR_BONVOY", text: PAGE("9,999"), householdMemberId: sam, confirmMember: true }).expect(200)).body;
+    expect(kept).toMatchObject({ accepted: true, member: { name: "Sam" } });
+    expect((await get("/loyalty/accounts", t).expect(200)).body.find((a: any) => a.programCode === "MAR_BONVOY" && a.member === "Sam").balance).toBe(9_999);
+    // switched: the page's own member, no question
+    expect((await snap({ program: "MAR_BONVOY", text: PAGE("8,888"), householdMemberId: alex }).expect(200)).body).toMatchObject({ accepted: true, member: { name: "Alex" } });
+  });
+
+  it("a greeting that names another member is a mismatch too", async () => {
+    const r = (await snap({ program: "AMEX_MR", text: AMEX("11,111", "Hi, Sam\n"), householdMemberId: alex, detectedMemberName: "Sam" }).expect(200)).body;
+    expect(r).toMatchObject({ accepted: false, mismatch: { memberId: sam, memberName: "Sam" } });
+    expect(r.reason).toContain("greets Sam");
+    // the chosen member's own name is fine
+    expect((await snap({ program: "AMEX_MR", text: AMEX("11,111", "Hi, Alex\n"), householdMemberId: alex, detectedMemberName: "Alex" }).expect(200)).body).toMatchObject({ accepted: true, accountId: alexMr });
+  });
+
+  it("a member with no account of the program is told so; a member of another household is refused", async () => {
+    const kid = (await prisma.profile.create({ data: { userId: (await prisma.profile.findUniqueOrThrow({ where: { id: alex } })).userId, nickname: "Jo", relationship: "CHILD" } })).id;
+    const r = (await snap({ program: "AMEX_MR", text: AMEX("1,234"), householdMemberId: kid }).expect(200)).body;
+    expect(r.unmatched).toBe("Jo has no American Express Membership Rewards account yet. Add it in PointWise (Loyalty → Add account), then try again.");
+    expect((await snap({ program: "AMEX_MR", text: AMEX("1,234"), householdMemberId: me }).expect(400)).body.message).toContain("not in your household");
+    await snap({ program: "AMEX_MR", text: AMEX("1,234"), householdMemberId: "not-a-uuid" }).expect(400);
+  });
+});

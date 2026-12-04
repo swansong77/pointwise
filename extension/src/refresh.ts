@@ -60,7 +60,7 @@ export type Step =
   | { do: 'wait'; ask: boolean }
   | { do: 'stop'; outcome: Outcome; message: string };
 
-export type Outcome = 'read' | 'not-signed-in' | 'blocked' | 'no-balance' | 'no-page' | 'failed' | 'skipped';
+export type Outcome = 'read' | 'not-signed-in' | 'blocked' | 'no-balance' | 'no-page' | 'mismatch' | 'failed' | 'skipped';
 
 /**
  * Decides the next step from the page state and how long the program has been waiting.
@@ -121,6 +121,8 @@ export function originsFor(programs: ProgramInfo[]): string[] {
 export interface RefreshStatus {
   code: string;
   name: string;
+  /** the household member the refresh was for (results are kept per member) */
+  memberId?: string | null;
   state: 'waiting' | 'opening' | 'sign-in' | 'reading' | Outcome;
   message: string;
   at: string;
