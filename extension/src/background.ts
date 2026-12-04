@@ -2,7 +2,8 @@
  * The extension's background worker: runs a "Refresh" the member started in the popup (refresh.ts explains the flow),
  * so it carries on when the popup closes. One program at a time, in tabs the member can see.
  */
-import { buildPayload, hostMatches, pageTextScript, postSnapshot, type ProgramInfo } from './capture.js';
+import { buildPayload, hostMatches, pageTextScript, postSnapshot, type CaptureFor, type ProgramInfo } from './capture.js';
+import { statusKey } from './household.js';
 import { PROGRAMS } from './programs.generated.js';
 import { classifyPage, nextStep, pageUrlFor, POLL_MS, refreshable, type RefreshStatus } from './refresh.js';
 
@@ -21,14 +22,17 @@ declare const chrome: {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let running = false;
 
+/** Results are kept per household member and program: one member's refresh never replaces another's results. */
 async function setStatus(s: RefreshStatus) {
   const saved = await chrome.storage.local.get(['refreshStatus']);
-  const list = ((saved.refreshStatus as RefreshStatus[]) ?? []).filter((x) => x.code !== s.code);
+  const list = ((saved.refreshStatus as RefreshStatus[]) ?? []).filter((x) => statusKey(x.memberId, x.code) !== statusKey(s.memberId, s.code));
   list.push(s);
   await chrome.storage.local.set({ refreshStatus: list });
 }
 
-const status = (p: ProgramInfo, state: RefreshStatus['state'], message: string) => setStatus({ code: p.code, name: p.name, state, message, at: new Date().toISOString() });
+/** The member the running refresh is for (fixed when it starts; switching member in the popup does not change it). */
+let runFor: CaptureFor | null = null;
+const status = (p: ProgramInfo, state: RefreshStatus['state'], message: string) => setStatus({ code: p.code, name: p.name, memberId: runFor?.householdMemberId ?? null, state, message, at: new Date().toISOString() });
 
 /** The page's visible text, only when the tab is on the program's own secure site (otherwise nothing is read). */
 async function readText(tab: Tab, p: ProgramInfo): Promise<string | null> {
@@ -88,13 +92,14 @@ async function refreshOne(p: ProgramInfo, server: string, token: string, learned
         return; // the tab stays open, so the member can see what the site showed
       }
       await status(p, 'reading', 'Reading the balance…');
-      const payload = await buildPayload(p, text ?? '', new Date());
+      const payload = await buildPayload(p, text ?? '', new Date(), runFor);
       if ('error' in payload) {
         await status(p, 'failed', payload.error);
         return;
       }
       const sent = await postSnapshot(server, token, payload);
-      await status(p, sent.ok ? 'read' : 'failed', sent.message);
+      // another member's page: nothing was saved; the tab stays open for Capture this page with the right member
+      await status(p, sent.ok ? 'read' : sent.mismatch ? 'mismatch' : 'failed', sent.message);
       if (sent.ok) await chrome.tabs.remove(tabId).catch(() => undefined);
       return;
     }
@@ -103,9 +108,10 @@ async function refreshOne(p: ProgramInfo, server: string, token: string, learned
   }
 }
 
-async function refreshAll(codes: string[]) {
+async function refreshAll(codes: string[], member: CaptureFor | null) {
   if (running) return;
   running = true;
+  runFor = member;
   try {
     await chrome.storage.local.set({ pendingRefresh: null });
     const saved = await chrome.storage.local.get(['server', 'token', 'acked', 'refreshUrls']);
@@ -113,11 +119,11 @@ async function refreshAll(codes: string[]) {
     const token = saved.token as string | undefined;
     const acked = new Set((saved.acked as string[]) ?? []);
     if (!server || !token) {
-      await chrome.storage.local.set({ refreshStatus: [{ code: '-', name: 'Refresh', state: 'failed', message: 'Enter your PointWise address and token in the popup first.', at: new Date().toISOString() }] });
+      await setStatus({ code: '-', name: 'Refresh', memberId: member?.householdMemberId ?? null, state: 'failed', message: 'Enter your PointWise address and token in the popup first.', at: new Date().toISOString() });
       return;
     }
     const list = refreshable(PROGRAMS, codes).filter((p) => acked.has(p.code));
-    await chrome.storage.local.set({ refreshStatus: list.map((p) => ({ code: p.code, name: p.name, state: 'waiting', message: 'Waiting…', at: new Date().toISOString() })) });
+    for (const p of list) await status(p, 'waiting', 'Waiting…');
     await chrome.action.setBadgeBackgroundColor({ color: '#2563eb' });
     for (const p of list) {
       await chrome.action.setBadgeText({ text: '…' });
@@ -129,9 +135,16 @@ async function refreshAll(codes: string[]) {
     }
   } finally {
     running = false;
+    runFor = null;
     await chrome.action.setBadgeText({ text: '' });
   }
 }
+
+/** A member as the popup sends it; anything else means no member was chosen. */
+const asMember = (v: unknown): CaptureFor | null => {
+  const m = v as { householdMemberId?: unknown; householdMemberRole?: unknown } | null;
+  return m && typeof m.householdMemberId === 'string' ? { householdMemberId: m.householdMemberId, householdMemberRole: typeof m.householdMemberRole === 'string' ? m.householdMemberRole : '' } : null;
+};
 
 /** How long a refresh the member asked for stays pending while Chrome's permission prompt is open. */
 const PENDING_MS = 5 * 60_000;
@@ -142,7 +155,7 @@ const PENDING_MS = 5 * 60_000;
  */
 async function startPending() {
   const saved = await chrome.storage.local.get(['pendingRefresh']);
-  const p = saved.pendingRefresh as { codes?: unknown; origins?: unknown; at?: unknown } | null | undefined;
+  const p = saved.pendingRefresh as { codes?: unknown; origins?: unknown; at?: unknown; member?: unknown } | null | undefined;
   if (!p || !Array.isArray(p.codes) || !Array.isArray(p.origins) || typeof p.at !== 'number') return;
   if (Date.now() - p.at > PENDING_MS) {
     await chrome.storage.local.set({ pendingRefresh: null });
@@ -150,19 +163,19 @@ async function startPending() {
   }
   if (!(await chrome.permissions.contains({ origins: p.origins as string[] }))) return;
   if (running) return;
-  await refreshAll((p.codes as unknown[]).filter((c): c is string => typeof c === 'string'));
+  await refreshAll((p.codes as unknown[]).filter((c): c is string => typeof c === 'string'), asMember(p.member));
 }
 
 chrome.permissions.onAdded.addListener(() => void startPending().catch(() => undefined));
 
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  const m = msg as { type?: string; codes?: unknown };
+  const m = msg as { type?: string; codes?: unknown; member?: unknown };
   if (m?.type === 'refresh' && Array.isArray(m.codes)) {
     if (running) {
       reply({ started: false, reason: 'A refresh is already running.' });
       return;
     }
-    void refreshAll(m.codes.filter((c): c is string => typeof c === 'string'));
+    void refreshAll(m.codes.filter((c): c is string => typeof c === 'string'), asMember(m.member));
     reply({ started: true });
   }
 });

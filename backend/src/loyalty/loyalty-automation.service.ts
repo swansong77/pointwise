@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../common/prisma.service';
 import { accountHealth, aggregateHealth, householdHealth, ScoredItem } from '../domain/loyalty-health';
 import { programByCode } from '../domain/loyalty-email';
+import { HouseholdMemberRef, memberRole } from '../domain/loyalty-member';
 import { freshness, nextRefreshAt, Priority, refreshPlan, refreshPriority, summarizeRuns } from '../domain/loyalty-refresh';
 import { CreditInfo, LoyaltyService } from './loyalty.service';
 
@@ -19,6 +20,34 @@ export class LoyaltyAutomationService {
     private readonly prisma: PrismaService,
     private readonly loyalty: LoyaltyService,
   ) {}
+
+  private householdMembers(userId: string): Promise<HouseholdMemberRef[]> {
+    return this.prisma.profile.findMany({ where: { userId }, select: { id: true, nickname: true, relationship: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] });
+  }
+
+  /** The extension's member picker: members with their role, and who holds which program (last 4 only). */
+  async extensionContext(userId: string, programCodes: string[]) {
+    const [members, accounts] = await Promise.all([
+      this.householdMembers(userId),
+      this.prisma.loyaltyAccount.findMany({
+        where: { userId, active: true, OR: [{ program: { code: { in: programCodes } } }, { currency: { code: { in: programCodes } } }] },
+        select: { profileId: true, accountLast4: true, program: { select: { code: true } }, currency: { select: { code: true } } },
+      }),
+    ]);
+    return {
+      members: members.map((m) => ({ id: m.id, name: m.nickname, role: memberRole(m), isPrimary: m.isPrimary })),
+      accounts: accounts.map((a) => ({ memberId: a.profileId, programCode: (a.program?.code ?? a.currency?.code) as string, accountLast4: a.accountLast4 })),
+    };
+  }
+
+  /** The chosen member (when they are in this household), every member, and the program's accounts in the household. */
+  async memberAndAccounts(userId: string, memberId: string, programCode: string) {
+    const members = await this.householdMembers(userId);
+    const member = members.find((m) => m.id === memberId);
+    if (!member) return null;
+    const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, OR: [{ program: { code: programCode } }, { currency: { code: programCode } }] }, select: { profileId: true, accountLast4: true } });
+    return { member, members, accounts };
+  }
 
   private async sources(userId: string) {
     const [mailboxes, tokens] = await Promise.all([

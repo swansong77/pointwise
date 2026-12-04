@@ -5,6 +5,20 @@ Source: `extension/` (Manifest V3, plain TypeScript, no remote code, no bundler)
 ## What it does
 On your click, reads the **visible text** of the loyalty page you are viewing and sends it to **your own PointWise server** with an extension token. The server parses it with the same rules as emails (source "Browser extension", reliability 70), keeps only a hash and the resulting observations, and discards the text. Because parsing is server-side, rules can be improved without republishing the extension.
 
+## Household members
+
+The same program can belong to more than one person in the household. For example, you and your spouse both have Membership Rewards, and Amex's page shows no member number. So the popup has a **Household member** picker, and every capture and refresh says whose page it is.
+
+- **Load:** reads the household from your PointWise server (`GET /api/v1/loyalty/ingest/context`, with the extension token). It returns each member's name and role (Me, Spouse, Child…) and which programs each member holds, with the last 4 characters of an account number at most. The list is kept in the extension until you load it again.
+- **The chosen member** goes with every capture and refresh (`householdMemberId`, plus `householdMemberRole`). The server updates that member's account of the program; when the member has two, the page's member number decides. Under the program, the popup says which account will be updated, or that the member has no account of it yet.
+- **Checks against the page:**
+  - **Member number:** if the page's member number is another member's account of that program, nothing is saved.
+  - **Greeting:** if the page greets a first name ("Hi, Sam") that is exactly one other member's, nothing is saved.
+
+  The popup then offers **Switch to Sam and save** or **Save to Alex anyway** (`confirmMember`). During a refresh, such a page is reported as *mismatch* and its tab stays open; open the popup on it and use Capture this page.
+- **Separate results:** a refresh is for the member chosen when it starts; switching member in the popup afterwards does not change it. Results are kept per member, and the popup shows only the chosen member's.
+- **No member chosen** (an older server, or the household not loaded): captures work as before. If two members hold the program and the page shows no member number, PointWise asks you to choose the member.
+
 ## Refresh balances (AwardWallet-style, in your own browser)
 Under **Refresh balances** in the popup, tick the programs to refresh, confirm the terms note, then click **Refresh selected**. For each program, one at a time:
 1. Its account page opens in a tab.
@@ -36,8 +50,8 @@ Run on a timer or without your click; type, click or read anything on a sign-in 
 5. In the extension popup enter your PointWise address (https, or http for localhost) and the token, open your program's account page, choose the program, tick the terms note, **Capture this page**. The browser asks once for permission to contact your server only.
 
 ## Security model
-- Token scope `loyalty:ingest` can post snapshots and nothing else (it cannot read your data; user endpoints answer 401); stored hashed; revoke at any time.
-- The endpoint (`POST /loyalty/ingest/snapshot`) is rate-limited by the global throttler, size-limited (30,000 characters), validated, and idempotent per page hash.
+- **Token:** its scope `loyalty:ingest` allows posting snapshots, plus reading the household list for the member picker: names, roles, and which programs each member holds, with the last 4 characters of an account number at most. It reads nothing else: no balances, transactions or cards, and user endpoints answer 401. Tokens are stored hashed; revoke one at any time.
+- **Endpoint:** `POST /loyalty/ingest/snapshot` is rate-limited by the global throttler, size-limited (30,000 characters) and validated. It is idempotent per page hash and household member, so the same page text for two members is two captures. A `householdMemberId` that is not in your household is refused.
 - Page text is never stored (checked by an integration test).
 
 ## Risks you should know

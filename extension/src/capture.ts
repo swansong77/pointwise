@@ -7,8 +7,11 @@
  *  - only on a program's own domain (a page on any other site is refused);
  *  - reads the page's visible text, never form fields, cookies, storage or passwords;
  *  - sends the text to the member's OWN PointWise server with a revocable token that can only post loyalty
- *    snapshots; the server parses it and discards the text.
+ *    snapshots and read the household list for the member picker (household.ts); the server parses the text and
+ *    discards it.
  */
+
+import { detectMemberName } from './household.js';
 
 export const MAX_TEXT = 30_000;
 export const MIN_TEXT = 10;
@@ -26,6 +29,20 @@ export interface Payload {
   text: string;
   pageHash: string;
   capturedAt: string;
+  /** the household member whose page this is (household.ts); their account of the program is updated */
+  householdMemberId?: string;
+  householdMemberRole?: string;
+  /** a first name the page greets, checked by the server against the chosen member */
+  detectedMemberName?: string;
+  /** save to the chosen member although the page looks like another member's */
+  confirmMember?: boolean;
+}
+
+/** Who a capture is for, as the popup or the refresh chose it. */
+export interface CaptureFor {
+  householdMemberId: string;
+  householdMemberRole: string;
+  confirmMember?: boolean;
 }
 
 /** True when `host` is one of the program's domains or a subdomain of one. */
@@ -89,10 +106,18 @@ export function checkCapture(url: string, chosenCode: string, programs: ProgramI
   return { ok: true, program };
 }
 
-export async function buildPayload(program: ProgramInfo, rawText: string, now: Date): Promise<Payload | { error: string }> {
+export async function buildPayload(program: ProgramInfo, rawText: string, now: Date, member?: CaptureFor | null): Promise<Payload | { error: string }> {
   const text = trimText(rawText);
   if (text.length < MIN_TEXT) return { error: 'The page has no readable text yet. Wait for it to finish loading and try again.' };
-  return { program: program.code, text, pageHash: (await sha256Hex(text)).slice(0, 32), capturedAt: now.toISOString() };
+  const payload: Payload = { program: program.code, text, pageHash: (await sha256Hex(text)).slice(0, 32), capturedAt: now.toISOString() };
+  if (member) {
+    payload.householdMemberId = member.householdMemberId;
+    payload.householdMemberRole = member.householdMemberRole;
+    const greeted = detectMemberName(text);
+    if (greeted) payload.detectedMemberName = greeted;
+    if (member.confirmMember) payload.confirmMember = true;
+  }
+  return payload;
 }
 
 /** What the page-side script returns; runs inside the page, so it must be self-contained. */
@@ -105,18 +130,21 @@ export function pageTextScript(): string {
 export interface PostResult {
   ok: boolean;
   message: string;
+  /** the page looks like this other member's: nothing was saved (switch, or confirm the chosen member) */
+  mismatch?: { memberId: string; memberName: string; memberRole: string };
 }
 
 /** Sends a capture to the member's PointWise server and turns the answer into one sentence. */
 export async function postSnapshot(server: string, token: string, payload: Payload, fetchFn: typeof fetch = fetch): Promise<PostResult> {
   try {
     const r = await fetchFn(`${server}/api/v1/loyalty/ingest/snapshot`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
-    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null };
+    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null; mismatch?: PostResult['mismatch']; member?: { name: string } | null };
     if (r.status === 401) return { ok: false, message: 'PointWise did not accept the token. Create a new one in PointWise → Loyalty → Imports.' };
     if (!r.ok) return { ok: false, message: body.message ?? `PointWise answered ${r.status}.` };
+    if (body.accepted === false && body.mismatch?.memberId) return { ok: false, message: body.reason ?? 'This page looks like another household member\'s.', mismatch: body.mismatch };
     if (body.accepted === false) return { ok: false, message: body.reason ?? 'Nothing recognisable on this page.' };
     if (body.unmatched) return { ok: false, message: body.unmatched };
-    return { ok: true, message: `Sent. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept as they were${body.conflicts ? `, ${body.conflicts} need your decision in PointWise` : ''}.` };
+    return { ok: true, message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept as they were${body.conflicts ? `, ${body.conflicts} need your decision in PointWise` : ''}.` };
   } catch {
     return { ok: false, message: 'Could not reach your PointWise server. Check the address.' };
   }
