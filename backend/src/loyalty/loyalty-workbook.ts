@@ -1,6 +1,6 @@
 /**
- * The "Loyalty Membership Tracker" workbook, v2 (docs/loyalty-tracker-spreadsheet.md). Nine tabs:
- *   Summary                totals per household member, from SUMIFS/COUNTIFS over the data tabs
+ * The "Loyalty Membership Tracker" workbook, v5 (docs/loyalty-tracker-spreadsheet.md). Nine tabs:
+ *   Summary                totals for Me, Spouse, Children and the household, and per child, from SUMIFS/COUNTIFS
  *   Loyalty_Programs       one row per account (the import reads it)
  *   Certificates           free nights, companion passes, upgrades (the import reads it)
  *   Credits                travel and statement credits with a cash value (the import reads it)
@@ -11,8 +11,8 @@
  *   Dependent lists        program → tiers, certificate and credit types; owner → household member
  *
  * The empty template and the export are built by the same code, so an exported file can be edited and imported back.
- * Account numbers are written as their last 4 characters only. The template holds no household names: its owner lists
- * are blank, to be typed in; the export fills them from the member's own household.
+ * Account numbers are written as their last 4 characters only. The template holds no household names: its Account
+ * Owner list and its "By child" rows are blank, to be typed in; the export fills them from the member's own household.
  */
 import type { Workbook, Worksheet } from 'exceljs';
 import { BAND_COLOR } from '../domain/loyalty-expiry-dashboard';
@@ -81,11 +81,14 @@ export interface CashbackOut {
   lifetimeCents: number;
   expiresAt: Date | null;
 }
-/** A household member as the file names them: "Alex" on Loyalty_Programs, "Me" on the other tabs. */
+/** A household member as the file names them: "Alex" / "Me" on Loyalty_Programs, "Me" on the other tabs. */
 export interface OwnerOut {
+  /** "Account Owner" on Loyalty_Programs */
   name: string;
-  /** the Household Member / Owner value used on the data tabs */
+  /** "Owner" on the other tabs: the role when only one member has it, else the name ("Jo" of three children) */
   label: string;
+  /** "Household Member" on Loyalty_Programs: Me, Spouse, Child… */
+  role: string;
 }
 export interface TrackerData {
   programs: ProgramOut[];
@@ -117,8 +120,8 @@ export const COLUMNS = {
   cashback: ['Owner', 'Merchant', 'Balance', 'Pending', 'Lifetime Earned', 'Expiration Date'],
 } as const;
 
-/** Rows each data tab's formulas, formats and drop-downs cover: rows 2–503 on Loyalty_Programs, 2–501 elsewhere. */
-const PROGRAM_ROWS = 502;
+/** Rows each data tab's formulas, formats and drop-downs cover: rows 2–512 on Loyalty_Programs, 2–501 elsewhere. */
+const PROGRAM_ROWS = 511;
 const ROWS = 500;
 const MONEY = '"$"#,##0.00';
 const DOLLARS = '$#,##0';
@@ -127,11 +130,12 @@ const HEADER_FILL = '1E3A8A';
 const SUMMARY_FILL = '1F4E78';
 /** the cells that are the member's to fill */
 const INPUT_FILL = 'FFF2CC';
-/** the template's Summary columns, before there is a household */
-const TEMPLATE_OWNERS: OwnerOut[] = [
-  { name: 'Me', label: 'Me' },
-  { name: 'Spouse', label: 'Spouse' },
-];
+/** the Owner values the template offers (the export adds the household's own) */
+const TEMPLATE_OWNER_VALUES = ['Me', 'Spouse', 'Child'];
+/** "By child" rows on Summary, at least (the template's are blank, for the children's names) */
+const CHILD_ROWS = 3;
+/** Summary's "Value by program type" rows, in the order v5 lists them */
+const SUMMARY_TYPES = ['Airline', 'Hotel', 'Credit Card Rewards', 'Cashback', 'Shopping Portal', 'Merchant Rewards', 'Dining Program', 'Cruise Line', 'Rental Car', 'Gas Rewards', 'Entertainment Rewards', 'Membership', 'Other'];
 
 const KIND_LABEL: Record<string, string> = {
   AIRLINE: 'Airline', HOTEL: 'Hotel', SHOPPING: 'Shopping Portal', MERCHANT: 'Merchant Rewards', RETAIL: 'Merchant Rewards', DINING: 'Dining Program', CRUISE: 'Cruise Line',
@@ -156,13 +160,16 @@ function header(ws: Worksheet, names: readonly string[], widths: number[], xSpli
   names.forEach((_, i) => (ws.getColumn(i + 1).width = widths[i] ?? 14));
 }
 
-/** Colour a date column by how far away it is: grey expired, red < 30 days, orange 30–90, yellow 90–180, green beyond. */
-function expiryColours(ws: Worksheet, column: string, last: number, extra = 'TRUE') {
+/**
+ * Colour a date column by how far away it is: grey expired, red < 30 days, orange 30–90, yellow 90–180, green beyond.
+ * `to` extends the same rules over the next columns (Expiration Date and Status Expiration on Loyalty_Programs).
+ */
+function expiryColours(ws: Worksheet, column: string, last: number, extra = 'TRUE', to = column) {
   const ref = `${column}2`;
   const d = `(${ref}-TODAY())`;
   const fill = (hex: string) => ({ fill: { type: 'pattern' as const, pattern: 'solid' as const, bgColor: { argb: `FF${hex}` } } });
   ws.addConditionalFormatting({
-    ref: `${column}2:${column}${last}`,
+    ref: `${column}2:${to}${last}`,
     rules: [
       { type: 'expression', priority: 1, stopIfTrue: true, formulae: [`AND(ISNUMBER(${ref}),${extra},${d}<0)`], style: fill(BAND_COLOR.EXPIRED) },
       { type: 'expression', priority: 2, stopIfTrue: true, formulae: [`AND(ISNUMBER(${ref}),${extra},${d}<30)`], style: fill(BAND_COLOR.RED) },
@@ -207,7 +214,7 @@ const range = (sheet: string, col: string, last: number) => `${q(sheet)}!$${col}
 /** The Dropdown options tab: [header, values] per column, A–N (E blank). */
 function dropdownColumns(owners: OwnerOut[]): Array<[string, ReadonlyArray<string | number>]> {
   const labels = RELATIONSHIP_LABELS.map(([, l]) => l);
-  const ownerValues = [...new Set([...owners.map((o) => o.label), ...labels])];
+  const ownerValues = [...new Set([...owners.map((o) => o.label), ...TEMPLATE_OWNER_VALUES])];
   return [
     ['Program Type', PROGRAM_TYPES.map((p) => p.label)],
     ['Certificate Status', ['Available', 'Reserved', 'Used', 'Expired']],
@@ -229,7 +236,7 @@ function dropdownColumns(owners: OwnerOut[]): Array<[string, ReadonlyArray<strin
 const lastRow = (values: ReadonlyArray<unknown>, min: number) => Math.max(min, values.length + 1);
 
 function fill(wb: Workbook, data: TrackerData) {
-  const owners = data.owners?.length ? data.owners : TEMPLATE_OWNERS;
+  const owners = data.owners ?? [];
   const credits = data.credits ?? [];
   const P = PROGRAM_ROWS + 1; // last row on Loyalty_Programs
   const R = ROWS + 1; // last row elsewhere
@@ -242,7 +249,7 @@ function fill(wb: Workbook, data: TrackerData) {
 
   // ── Loyalty_Programs ──
   const p = wb.addWorksheet(SHEETS.programs);
-  header(p, COLUMNS.programs, [20, 28, 15, 18, 16, 13, 15, 18, 16, 14, 16, 17, 8, 15, 14, 52, 48, 16, 20], 2);
+  header(p, COLUMNS.programs, [20, 28, 15, 18, 20, 13, 15, 18, 16, 14, 16, 17, 8, 15, 14, 52, 48, 16, 20], 2);
   const creditSum = (n: number) =>
     `IF(OR($B${n}="",$D${n}=""),"",SUMIFS(${range(SHEETS.credits, 'D', R)},${range(SHEETS.credits, 'A', R)},$D${n},${range(SHEETS.credits, 'B', R)},$B${n},${range(SHEETS.credits, 'F', R)},"Available"))`;
   const value = (n: number) => `IF(AND(ISNUMBER(G${n}),ISNUMBER(H${n})),G${n}*H${n}/100,"")`;
@@ -262,24 +269,25 @@ function fill(wb: Workbook, data: TrackerData) {
     p.getCell(`R${n}`).value = { formula: creditSum(n) } as never;
     p.getCell(`S${n}`).value = { formula: total(n) } as never;
   }
-  formats(p, P, { G: '#,##0', I: DOLLARS, J: DATE, K: DATE, L: DATE, N: DATE, R: DOLLARS, S: DOLLARS }, ['E', 'G', 'J', 'N']);
+  // E: digits stay digits (not 1.23E+11) when a number is typed; the file itself only ever gets the last 4
+  formats(p, P, { E: '0', G: '#,##0', I: DOLLARS, J: DATE, K: DATE, L: DATE, N: DATE, R: DOLLARS, S: DOLLARS }, ['E', 'G', 'J', 'N']);
   list(p, 'A', P, ddList('A', 14), true);
   dependent(p, 'B', P, 'A', 'A', 'B', ddList('H', 231));
-  list(p, 'C', P, ddList('F', 20));
+  // the household's names, once there are some (the template's list is empty until they are typed in)
+  list(p, 'C', P, ddList('F', 20), owners.length > 0);
   dependent(p, 'D', P, 'C', 'J', 'K', ddList('C', 8));
   dependent(p, 'F', P, 'B', 'D', 'E', ddList('I', 75));
   list(p, 'H', P, ddList('J', 28));
   list(p, 'M', P, ddList('D', 3), true);
   list(p, 'O', P, ddList('K', 20));
-  expiryColours(p, 'K', P);
-  expiryColours(p, 'L', P);
+  expiryColours(p, 'K', P, 'TRUE', 'L');
 
   // ── Certificates ──
   const c = wb.addWorksheet(SHEETS.certificates);
   header(c, COLUMNS.certificates, [10, 22, 32, 10, 13, 16, 16, 46, 12, 70]);
   for (const r of data.certificates) c.addRow([r.owner, r.program, r.type, r.quantity, r.issuedAt, r.expiresAt, dollars(r.valueCents), r.restrictions, r.status, r.notes]);
   formats(c, R, { E: DATE, F: DATE, G: DOLLARS }, ['D', 'E', 'F', 'G', 'I']);
-  list(c, 'A', R, ddList('G', 20));
+  list(c, 'A', R, ddList('G', 20), true);
   list(c, 'B', R, ddList('H', 231));
   dependent(c, 'C', R, 'B', 'G', 'H', ddList('L', 36));
   list(c, 'I', R, ddList('B', 5), true);
@@ -295,7 +303,7 @@ function fill(wb: Workbook, data: TrackerData) {
     k.getCell(`K${n}`).value = { formula: `IF(ISNUMBER(E${n}),E${n}-TODAY(),"")` } as never;
   }
   formats(k, R, { D: MONEY, E: DATE, H: DOLLARS, J: DATE, K: '0' }, ['D', 'E', 'F', 'J']);
-  list(k, 'A', R, ddList('G', 20));
+  list(k, 'A', R, ddList('G', 20), true);
   list(k, 'B', R, ddList('H', 231));
   dependent(k, 'C', R, 'B', 'M', 'N', ddList('N', 60));
   list(k, 'F', R, ddList('B', 5), true);
@@ -306,7 +314,7 @@ function fill(wb: Workbook, data: TrackerData) {
   header(s, COLUMNS.status, [10, 22, 16, 14, 16, 16, 24, 16, 68]);
   for (const r of data.statuses) s.addRow([r.owner, r.program, r.level, r.earnedAt, r.lifetime ? null : r.expiresAt, r.lifetime ? 'Yes' : 'No', r.progress, dollars(r.valueCents), r.benefits.join('; ')]);
   formats(s, R, { D: DATE, E: DATE, H: MONEY }, ['D', 'E', 'F', 'G']);
-  list(s, 'A', R, ddList('G', 20));
+  list(s, 'A', R, ddList('G', 20), true);
   list(s, 'B', R, ddList('H', 231));
   dependent(s, 'C', R, 'B', 'D', 'E', ddList('I', 75));
   list(s, 'F', R, ddList('D', 3), true);
@@ -317,23 +325,28 @@ function fill(wb: Workbook, data: TrackerData) {
   header(b, COLUMNS.cashback, [10, 32, 14, 14, 18, 16]);
   for (const r of data.cashback) b.addRow([r.owner, r.merchant, dollars(r.balanceCents), dollars(r.pendingCents), dollars(r.lifetimeCents), r.expiresAt]);
   formats(b, R, { C: MONEY, D: MONEY, E: MONEY, F: DATE }, ['C', 'D', 'E', 'F']);
-  list(b, 'A', R, ddList('G', 20));
+  list(b, 'A', R, ddList('G', 20), true);
   list(b, 'B', R, ddList('M', 101));
   expiryColours(b, 'F', R);
 
   summary(sum, owners, P, R);
-  dashboard(wb, R);
+  dashboard(wb, P, R);
 
   // ── Dropdown options ──
   const o = wb.addWorksheet(SHEETS.dropdowns);
   cols.forEach(([h, values], i) => {
     const col = o.getColumn(i + 1);
     col.width = [22, 18, 18, 8, 4, 16, 16, 34, 16, 16, 16, 34, 34, 34][i];
+    // E is an unused spacer column, hidden as in v5
+    if (i === 4) col.hidden = true;
     o.getCell(1, i + 1).value = h || null;
     values.forEach((v, j) => (o.getCell(j + 2, i + 1).value = v));
   });
   o.getRow(1).font = { bold: true };
-  if (!data.owners?.length) o.getCell('F1').note = 'Type the names of the people in your household here (one per row); they appear in the Account Owner drop-down.';
+  if (!owners.length) {
+    o.getCell('F1').note = 'Type the names of the people in your household here (one per row); they appear in the Account Owner drop-down. Pair each name with its Household Member on Dependent lists (columns J and K).';
+    o.getCell('G1').note = "The Owner drop-down on Certificates, Credits, Elite Status and Cashback. Add each child's name when there is more than one child.";
+  }
 
   // ── Dependent lists ──
   const d = wb.addWorksheet(SHEETS.dependent);
@@ -341,7 +354,7 @@ function fill(wb: Workbook, data: TrackerData) {
     [1, 'Program Type', 'Program Name', L.programsByType],
     [4, 'Program', 'Status Tier', L.tiersByProgram],
     [7, 'Program', 'Certificate Type', L.certificatesByProgram],
-    [10, 'Account Owner', 'Household Member', (data.owners ?? []).map((x) => [x.name, x.label] as const)],
+    [10, 'Account Owner', 'Household Member', owners.map((x) => [x.name, x.role] as const)],
     [13, 'Program', 'Credit Type', L.creditsByProgram],
   ];
   for (const [col, h1, h2, rows] of pairs) {
@@ -357,52 +370,130 @@ function fill(wb: Workbook, data: TrackerData) {
   d.getRow(1).font = { bold: true };
 }
 
-/** Totals per household member and for the household, by the Household Member / Owner value of each row. */
+interface SummaryColumn {
+  header: string;
+  /** the Household Member value on Loyalty_Programs */
+  role: string;
+  /** the Owner values on the other tabs (literal) */
+  owners: string[];
+  /** also the names typed in the "By child" rows */
+  children: boolean;
+}
+
+const PLURAL: Record<string, string> = { Child: 'Children', Partner: 'Partners', Parent: 'Parents', 'Business Partner': 'Business Partners', Other: 'Others' };
+
+/**
+ * Summary's columns: one per person with a role of their own ("Alex (Me)", "Sam (Spouse)"), one per shared role
+ * ("Children"), then Household. The template has Me, Spouse and Children; Children is always there, with its "By
+ * child" rows, so a child can be added to a file that has none.
+ */
+function summaryColumns(owners: OwnerOut[]): SummaryColumn[] {
+  if (!owners.length)
+    return [
+      { header: 'Me', role: 'Me', owners: ['Me'], children: false },
+      { header: 'Spouse', role: 'Spouse', owners: ['Spouse'], children: false },
+      { header: 'Children', role: 'Child', owners: ['Child'], children: true },
+    ];
+  const order = ['Me', ...RELATIONSHIP_LABELS.map(([, l]) => l).filter((l) => l !== 'Me')];
+  const out: SummaryColumn[] = [];
+  for (const role of order) {
+    const of = owners.filter((o) => o.role === role);
+    if (role === 'Child') {
+      out.push({ header: 'Children', role, owners: ['Child'], children: true });
+      continue;
+    }
+    if (!of.length) continue;
+    if (of.length === 1) out.push({ header: of[0].name === role ? role : `${of[0].name} (${role})`, role, owners: [...new Set([role, of[0].label])], children: false });
+    else out.push({ header: PLURAL[role] ?? role, role, owners: [...new Set([role, ...of.map((o) => o.label)])], children: false });
+  }
+  return out;
+}
+
+/** Totals for each column and the household, from the Household Member (Loyalty_Programs) and Owner (other tabs) of each row. */
 function summary(ws: Worksheet, owners: OwnerOut[], P: number, R: number) {
-  const n = owners.length;
+  const cols = summaryColumns(owners);
+  const kids = owners.filter((o) => o.role === 'Child').map((o) => o.name);
+  const n = cols.length;
   const colOf = (i: number) => String.fromCharCode(66 + i); // B, C, …
   ws.getColumn(1).width = 32;
-  for (let i = 0; i <= n; i++) ws.getColumn(i + 2).width = 18;
+  for (let i = 0; i <= Math.max(n, 3); i++) ws.getColumn(i + 2).width = 18;
   ws.getCell('A1').value = 'Household Loyalty Summary';
   ws.getCell('A1').font = { bold: true, size: 14 };
-  ws.getCell('A2').value = 'Yellow cells on the other tabs are yours to fill; totals here update from them.';
+  ws.getCell('A2').value = 'Yellow cells on other tabs are yours to fill; totals here update from them.';
+  const band = (row: ReturnType<Worksheet['getRow']>, from: number, to: number) => {
+    row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    for (let i = from; i <= to; i++) row.getCell(i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${SUMMARY_FILL}` } };
+  };
   const head = (r: number, first: string | null) => {
     const row = ws.getRow(r);
-    row.values = [first, ...owners.map((o) => (o.name === o.label ? o.label : `${o.name} (${o.label})`)), 'Household'];
-    row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    for (let i = first ? 1 : 2; i <= n + 2; i++) row.getCell(i).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${SUMMARY_FILL}` } };
+    row.values = [first, ...cols.map((c) => c.header), 'Household'];
+    band(row, first ? 1 : 2, n + 2);
   };
   const lp = (col: string) => range(SHEETS.programs, col, P);
   const tab = (sheet: string, col: string) => range(sheet, col, R);
-  const line = (r: number, label: string, per: (who: string) => string, fmt: string, bold = false) => {
+  const str = (v: string) => `"${v.replace(/"/g, '""')}"`;
+
+  // the "By child" rows: one per child, at least CHILD_ROWS (blank ones are for names to type in)
+  const childRows = Math.max(CHILD_ROWS, kids.length);
+  const programTypesAt = 14;
+  const byChildAt = programTypesAt + SUMMARY_TYPES.length + 1; // its header row
+  const childRefs = Array.from({ length: childRows }, (_, i) => `$A$${byChildAt + 1 + i}`);
+
+  /** a column's total on one of the other tabs: its Owner values, and for Children each "By child" name */
+  const sumOwners = (c: SummaryColumn, sum: (who: string) => string) =>
+    [...c.owners.map((o) => sum(str(o))), ...(c.children ? childRefs.map((ref) => `IF(${ref}="",0,${sum(ref)})`) : [])].join('+');
+  const line = (r: number, label: string, per: (c: SummaryColumn) => string, fmt: string) => {
     const row = ws.getRow(r);
     row.getCell(1).value = label;
-    owners.forEach((o, i) => (row.getCell(i + 2).value = { formula: per(`"${o.label.replace(/"/g, '""')}"`) } as never));
-    row.getCell(n + 2).value = { formula: owners.length ? owners.map((_, i) => `${colOf(i)}${r}`).join('+') : '0' } as never;
+    cols.forEach((c, i) => (row.getCell(i + 2).value = { formula: per(c) } as never));
+    row.getCell(n + 2).value = { formula: cols.map((_, i) => `${colOf(i)}${r}`).join('+') } as never;
     for (let i = 2; i <= n + 2; i++) row.getCell(i).numFmt = fmt;
-    if (bold) row.font = { bold: true };
   };
   head(4, null);
-  line(5, 'Programs tracked', (w) => `COUNTIFS(${lp('D')},${w},${lp('M')},"Yes")`, '#,##0');
-  line(6, 'Balances still to enter', (w) => `COUNTIFS(${lp('D')},${w},${lp('M')},"Yes",${lp('G')},"")`, '#,##0');
-  line(7, 'Points/miles value', (w) => `SUMIFS(${lp('I')},${lp('D')},${w},${lp('M')},"Yes")`, DOLLARS);
-  line(8, 'Cashback balance', (w) => `SUMIFS(${tab(SHEETS.cashback, 'C')},${tab(SHEETS.cashback, 'A')},${w})`, DOLLARS);
-  line(9, 'Certificate value (available)', (w) => `SUMIFS(${tab(SHEETS.certificates, 'G')},${tab(SHEETS.certificates, 'A')},${w},${tab(SHEETS.certificates, 'I')},"Available")`, DOLLARS);
-  line(10, 'Travel credits (available)', (w) => `SUMIFS(${tab(SHEETS.credits, 'D')},${tab(SHEETS.credits, 'A')},${w},${tab(SHEETS.credits, 'F')},"Available")`, DOLLARS);
+  line(5, 'Programs tracked', (c) => `COUNTIFS(${lp('D')},${str(c.role)},${lp('M')},"Yes")`, '#,##0');
+  line(6, 'Balances still to enter', (c) => `COUNTIFS(${lp('D')},${str(c.role)},${lp('M')},"Yes",${lp('G')},"")`, '#,##0');
+  line(7, 'Points/miles value', (c) => `SUMIFS(${lp('I')},${lp('D')},${str(c.role)},${lp('M')},"Yes")`, DOLLARS);
+  line(8, 'Cashback balance', (c) => sumOwners(c, (w) => `SUMIFS(${tab(SHEETS.cashback, 'C')},${tab(SHEETS.cashback, 'A')},${w})`), DOLLARS);
+  line(9, 'Certificate value (available)', (c) => sumOwners(c, (w) => `SUMIFS(${tab(SHEETS.certificates, 'G')},${tab(SHEETS.certificates, 'A')},${w},${tab(SHEETS.certificates, 'I')},"Available")`), DOLLARS);
+  line(10, 'Travel credits (available)', (c) => sumOwners(c, (w) => `SUMIFS(${tab(SHEETS.credits, 'D')},${tab(SHEETS.credits, 'A')},${w},${tab(SHEETS.credits, 'F')},"Available")`), DOLLARS);
   const totalRow = ws.getRow(11);
   totalRow.getCell(1).value = 'Total value';
   for (let i = 0; i <= n; i++) totalRow.getCell(i + 2).value = { formula: `SUM(${colOf(i)}7:${colOf(i)}10)` } as never;
   for (let i = 2; i <= n + 2; i++) totalRow.getCell(i).numFmt = DOLLARS;
   totalRow.font = { bold: true };
   head(13, 'Value by program type');
-  PROGRAM_TYPES.forEach((t, i) => line(14 + i, t.label, (w) => `SUMIFS(${lp('I')},${lp('D')},${w},${lp('A')},"${t.label}",${lp('M')},"Yes")`, DOLLARS));
-  const note = 14 + PROGRAM_TYPES.length + 1;
+  SUMMARY_TYPES.forEach((t, i) => line(programTypesAt + i, t, (c) => `SUMIFS(${lp('I')},${lp('D')},${str(c.role)},${lp('A')},${str(t)},${lp('M')},"Yes")`, DOLLARS));
+
+  // ── By child: each child's own accounts (Account Owner on Loyalty_Programs, Owner elsewhere) ──
+  const bh = ws.getRow(byChildAt);
+  bh.values = ['By child', 'Programs tracked', 'Points/miles value', 'Cashback, certificates & credits', 'Total value'];
+  band(bh, 1, 5);
+  bh.alignment = { wrapText: true, vertical: 'middle' };
+  for (let i = 0; i < childRows; i++) {
+    const r = byChildAt + 1 + i;
+    const a = `$A${r}`;
+    const blank = (f: string) => ({ formula: `IF(${a}="","",${f})` }) as never;
+    const row = ws.getRow(r);
+    row.getCell(1).value = kids[i] ?? null;
+    row.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${INPUT_FILL}` } };
+    row.getCell(2).value = blank(`COUNTIFS(${lp('C')},${a},${lp('M')},"Yes")`);
+    row.getCell(3).value = blank(`SUMIFS(${lp('I')},${lp('C')},${a},${lp('M')},"Yes")`);
+    row.getCell(4).value = blank(
+      `SUMIFS(${tab(SHEETS.cashback, 'C')},${tab(SHEETS.cashback, 'A')},${a})+SUMIFS(${tab(SHEETS.credits, 'D')},${tab(SHEETS.credits, 'A')},${a},${tab(SHEETS.credits, 'F')},"Available")+SUMIFS(${tab(SHEETS.certificates, 'G')},${tab(SHEETS.certificates, 'A')},${a},${tab(SHEETS.certificates, 'I')},"Available")`,
+    );
+    row.getCell(5).value = blank(`C${r}+D${r}`);
+    row.getCell(2).numFmt = '#,##0';
+    for (const c of [3, 4, 5]) row.getCell(c).numFmt = DOLLARS;
+  }
+  const note = byChildAt + childRows + 2;
   ws.getCell(`A${note}`).value = 'Point values are estimates in cents per point; edit column H on Loyalty_Programs to use your own.';
-  ws.getCell(`A${note + 1}`).value = 'Household Member (Loyalty_Programs) and Owner (the other tabs) decide which column a row counts in.';
+  ws.getCell(`A${note + 1}`).value = 'Typical values: Upgraded Points, https://upgradedpoints.com/travel/points-and-miles-valuations/';
+  ws.getCell(`A${note + 2}`).value =
+    'Children = Household Member "Child" on Loyalty_Programs, with each child\'s name as Account Owner (type the names under "By child"). On Certificates, Credits, Elite Status and Cashback, pick the child\'s name as Owner, or "Child" when there is only one.';
 }
 
 /** Formulas only, so it is right whenever the file is opened. */
-function dashboard(wb: Workbook, R: number) {
+function dashboard(wb: Workbook, P: number, R: number) {
   const d = wb.addWorksheet(SHEETS.dashboard);
   d.getColumn(1).width = 28;
   for (const x of [2, 3, 4, 5, 6]) d.getColumn(x).width = 16;
@@ -424,7 +515,8 @@ function dashboard(wb: Workbook, R: number) {
   header2.font = { bold: true };
   const start = header2.number + 1;
   const ps = q(SHEETS.programs);
-  for (let i = 0; i < ROWS; i++) {
+  // every Loyalty_Programs row
+  for (let i = 0; i < P; i++) {
     const src = i + 2;
     const has = `ISNUMBER(${ps}!K${src})`;
     d.addRow([
@@ -439,7 +531,7 @@ function dashboard(wb: Workbook, R: number) {
   d.getColumn('C').numFmt = '#,##0';
   d.getColumn('D').numFmt = DATE;
   d.getColumn('F').numFmt = MONEY;
-  const end = start + ROWS - 1;
+  const end = start + P - 1;
   const band = (hex: string, cond: string, priority: number) => ({ type: 'expression', priority, stopIfTrue: true, formulae: [`AND(ISNUMBER($E${start}),${cond})`], style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: `FF${hex}` } } } });
   d.addConditionalFormatting({
     ref: `A${start}:F${end}`,

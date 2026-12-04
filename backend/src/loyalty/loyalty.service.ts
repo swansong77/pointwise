@@ -677,15 +677,17 @@ export class LoyaltyService {
       this.cashbackAccounts(userId),
       this.prisma.profile.findMany({ where: { userId }, select: { nickname: true, relationship: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
     ]);
-    // Household Member / Owner on the tabs: the role ("Me", "Spouse") when only one member has it, else the name
+    // Owner on Certificates, Credits, Elite Status and Cashback: the role ("Me", "Spouse") when only one member has
+    // it, else the name ("Jo" of three children). Household Member on Loyalty_Programs: always the role.
     const roleOf = (r: string) => RELATIONSHIP_LABELS.find(([k]) => k === r)?.[1] ?? 'Other';
+    const role = new Map(members.map((m) => [m.nickname, m.isPrimary ? 'Me' : roleOf(m.relationship)]));
     const label = new Map(members.map((m) => [m.nickname, m.isPrimary ? 'Me' : members.filter((x) => !x.isPrimary && x.relationship === m.relationship).length === 1 && m.relationship !== 'OTHER' ? roleOf(m.relationship) : m.nickname]));
     const who = (nickname: string) => label.get(nickname) ?? nickname;
     const cap = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
     const isCredit = (c: { category: string }) => c.category === 'TRAVEL_CREDIT';
     return {
-      owners: members.map((m) => ({ name: m.nickname, label: who(m.nickname) })),
-      programs: accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: who(a.member), accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active, lastActivityAt: a.lastActivityAt, notes: a.notes })),
+      owners: members.map((m) => ({ name: m.nickname, label: who(m.nickname), role: role.get(m.nickname) as string })),
+      programs: accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: role.get(a.member) ?? who(a.member), accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active, lastActivityAt: a.lastActivityAt, notes: a.notes })),
       certificates: certificates.filter((c) => !isCredit(c)).map((c) => ({ owner: who(c.member), program: c.program ?? '', type: c.name, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, valueCents: certValueCents(c), restrictions: c.restrictions, status: cap(c.view.effectiveStatus === 'CANCELLED' ? 'USED' : c.view.effectiveStatus), notes: c.usageNote })),
       credits: certificates.filter(isCredit).map((c) => {
         const t = creditTermsOf(c.restrictions);
