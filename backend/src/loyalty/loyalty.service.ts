@@ -1,3 +1,4 @@
+import { currencyKind } from '../domain/currency-kind';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { LoyaltyEventKind, LoyaltyKind, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
@@ -44,7 +45,8 @@ const OUTFLOW: LoyaltyEventKind[] = ['REDEEM', 'EXPIRE', 'TRANSFER_OUT'];
 const accountInclude = {
   profile: { select: { id: true, nickname: true } },
   program: true,
-  currency: true,
+  // transfer partners: a currency that transfers is a bank's (currency-kind.ts)
+  currency: { include: { _count: { select: { transferPartners: true } } } },
   events: { select: { kind: true, points: true, balanceAfter: true, occurredAt: true }, orderBy: { occurredAt: 'asc' as const } },
 } satisfies Prisma.LoyaltyAccountInclude;
 type AccountRow = Prisma.LoyaltyAccountGetPayload<{ include: typeof accountInclude }>;
@@ -92,7 +94,9 @@ export class LoyaltyService {
   private view(a: AccountRow, now: Date) {
     const src = a.program ?? a.currency;
     const cpp = Number(a.customCentsPerPoint ?? a.program?.centsPerPoint ?? a.currency?.centsPerPoint ?? 1);
-    const kind = a.program?.kind ?? a.customKind ?? (a.currency ? 'OTHER' : 'OTHER');
+    // a co-brand currency (Frontier Miles, Delta SkyMiles) is that airline's or hotel's account, not bank points
+    const ck = a.currency ? currencyKind({ code: a.currency.code, name: a.currency.name, transferPartners: a.currency._count.transferPartners }) : null;
+    const kind = a.program?.kind ?? a.customKind ?? (ck === 'AIRLINE' || ck === 'HOTEL' ? ck : 'OTHER');
     const name = a.program?.name ?? a.currency?.name ?? a.customName ?? 'Loyalty program';
     const lots = lotsFromEvents(a.events, a.balance);
     const prediction = predictExpiration({
@@ -134,7 +138,10 @@ export class LoyaltyService {
       programCode: a.program?.code ?? a.currency?.code ?? null,
       programName: name,
       kind,
-      isBankCurrency: !!a.currency,
+      /** a bank's transferable points (grouped as Bank programs) */
+      isBankCurrency: ck === 'BANK',
+      /** linked to any registry currency (transfer routes are looked up by its code) */
+      isCurrency: !!a.currency,
       unit: UNIT(kind, a.program?.code),
       centsPerPoint: cpp,
       nickname: a.nickname,
@@ -729,7 +736,7 @@ export class LoyaltyService {
     const [valuation, accts, cat] = await Promise.all([this.valuation(userId, credits, now), this.accounts(userId, now), this.travelCatalog()]);
     const byCode = new Map(cat.currencies.map((c) => [c.code, c]));
     const transfers = accts
-      .filter((a) => a.isBankCurrency && a.balance > 0 && a.programCode && byCode.has(a.programCode))
+      .filter((a) => a.isCurrency && a.balance > 0 && a.programCode && byCode.has(a.programCode))
       .map((a) => {
         const best = transferOptions(byCode.get(a.programCode!)!, cat.partners, cat.programs, now)[0];
         return best ? { member: a.member, currency: a.programName, points: a.balance, program: best.program.name, bonusPercent: best.bonusPercent, centsPerPoint: best.centsPerPoint, upliftVsCash: best.upliftVsCash } : null;

@@ -702,3 +702,38 @@ describe('TC-LTI-CERT: certificates on the Loyalty Overview', () => {
   });
 });
 
+/**
+ * Frontier Miles is in the registry only as a currency (the Frontier card earns it). An account linked to it is an
+ * airline account: Airlines on the Overview and in Programs & Balances, in miles, never Bank programs. Synthetic.
+ */
+describe('TC-LTI-KIND: co-brand currencies group with their airline or hotel', () => {
+  let t: string;
+  beforeAll(async () => {
+    t = (await register(app)).token;
+    await post('/subscription/checkout', { interval: 'month' }, t).expect(201);
+    await prisma.rewardCurrency.upsert({ where: { code: 'FRONTIER_MILES' }, update: {}, create: { code: 'FRONTIER_MILES', name: 'Frontier Miles', centsPerPoint: 1 } });
+    const me = (await get('/household/members', t).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary).id;
+    const sam = (await post('/household/members', { nickname: 'Sam', relationship: 'SPOUSE' }, t).expect(201)).body.id;
+    await post('/loyalty/accounts', { profileId: me, currencyCode: 'FRONTIER_MILES', balance: 1_200 }, t).expect(201);
+    await post('/loyalty/accounts', { profileId: sam, currencyCode: 'FRONTIER_MILES', balance: 0 }, t).expect(201);
+    await post('/loyalty/accounts', { profileId: me, currencyCode: 'AMEX_MR', balance: 10_000 }, t).expect(201);
+  });
+
+  it('accounts: an airline in miles; Membership Rewards stays bank points', async () => {
+    const accounts = (await get('/loyalty/accounts', t).expect(200)).body as Array<{ programName: string; programCode: string; kind: string; unit: string; isBankCurrency: boolean }>;
+    for (const a of accounts.filter((x) => x.programName === 'Frontier Miles')) expect(a).toMatchObject({ kind: 'AIRLINE', unit: 'miles', isBankCurrency: false });
+    expect(accounts.find((a) => a.programCode === 'AMEX_MR')).toMatchObject({ isBankCurrency: true, unit: 'points' });
+  });
+
+  it('Overview: under Airlines with both members, never Bank programs; search and the export agree', async () => {
+    const s = (await get('/loyalty/summary', t).expect(200)).body;
+    expect(s.bank.map((b: { code: string }) => b.code)).toEqual(['AMEX_MR']);
+    expect(s.airlines.find((a: { program: string }) => a.program === 'Frontier Miles')).toMatchObject({ unit: 'miles', points: 1_200, members: expect.arrayContaining([expect.objectContaining({ member: 'Sam' })]) });
+    const lp = (await readUpload((await api(app).get(`${V}/loyalty/export.xlsx`).set(bearer(t)).buffer(true).parse((r, cb) => {
+      const chunks: Buffer[] = [];
+      r.on('data', (c: Buffer) => chunks.push(c));
+      r.on('end', () => cb(null, Buffer.concat(chunks)));
+    }).expect(200)).body as Buffer, 'x.xlsx')).find((x) => x.name === 'Loyalty_Programs')!.rows;
+    expect(lp.filter((r) => r[1] === 'Frontier Miles').map((r) => r[0])).toEqual(['Airline', 'Airline']);
+  });
+});

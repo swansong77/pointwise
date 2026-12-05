@@ -74,7 +74,7 @@ export class LoyaltyAutomationService {
     for (const a of accts) {
       const risky = statuses.some((s) => s.current && s.program === a.programName && s.member === a.member && (s.view.risk === 'HIGH' || s.view.risk === 'MEDIUM'));
       const certSoon = certs.some((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED') && c.view.daysLeft != null && c.view.daysLeft <= 60 && (c.accountId === a.id || (!c.accountId && c.program === a.programName && c.member === a.member)));
-      const bonus = a.isBankCurrency && routes.some((r) => r.currency === a.programCode && !!r.activeBonusPercent);
+      const bonus = a.isCurrency && routes.some((r) => r.currency === a.programCode && !!r.activeBonusPercent);
       const { priority, reasons } = refreshPriority({ balance: a.balance, lastObservedAt: a.lastObservedAt, lastSuccessAt: a.lastSuccessfulRefreshAt, sourceType: a.balanceSource, reliability: a.balanceReliability ?? 0, daysToExpiry: a.prediction.daysLeft, pendingObservations: pendingBy.get(a.id) ?? 0, transferBonusActive: bonus, statusAtRisk: risky, certificateExpiringSoon: certSoon, now });
       const next = nextRefreshAt(priority, a.lastSuccessfulRefreshAt ?? a.lastObservedAt, now);
       const fresh = freshness(a.lastObservedAt, priority, now);
@@ -131,7 +131,7 @@ export class LoyaltyAutomationService {
         refreshConfidence: a.refreshConfidence,
         certificatesExpiring: myCerts.filter((c) => c.view.daysLeft != null && c.view.daysLeft <= 90).length,
         statusRisk: st ? st.view.risk : null,
-        transferOpportunityOpen: a.isBankCurrency && routes.some((r) => r.currency === a.programCode && !!r.activeBonusPercent && r.advice.verdict === 'TRANSFER_NOW'),
+        transferOpportunityOpen: a.isCurrency && routes.some((r) => r.currency === a.programCode && !!r.activeBonusPercent && r.advice.verdict === 'TRANSFER_NOW'),
         expiredValueCents: Math.round(a.expiredPoints * a.centsPerPoint),
         currentValueCents: a.valueCents,
         creditsExpiringCents: 0,
