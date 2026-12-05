@@ -169,24 +169,42 @@ export function LoyaltySummaryView({ only }: { only?: 'bank' | 'hotels' | 'airli
   if (only === 'airlines') return <Panel title="Airline miles" data-testid="summary-airlines"><ProgramTable rows={s.airlines} empty="No airline programs recorded yet." /></Panel>;
   // every line of Everything has a tile, so the tiles add up to it (other programs included)
   const c = s.certificates;
-  const tiles: Array<[string, number, string?]> = [
-    ['Bank programs', s.totals.bankCents],
-    ['Airlines', s.totals.airlinesCents],
-    ['Hotels', s.totals.hotelsCents],
-    ['Other programs', s.totals.otherCents],
-    ['Certificates', s.totals.certificatesCents, `${certificateCountLine(c.count, c.unvaluedCount)}${c.estimatedCents ? ` · ${money(c.estimatedCents)} estimated` : ''}`],
-    ['Program credits', s.totals.creditsCents ?? 0],
-    ['Cash back', s.totals.cashbackCents, s.cashback.pendingCents ? `${money(s.cashback.pendingCents)} pending` : undefined],
-    ['Everything', s.totals.totalCents, 'the tiles added up'],
+  const fx = (cents: number) => money(cents, { fixed: true });
+  const programs = (rows: ProgramTotal[]) => (rows.length ? `${rows.length} program${rows.length === 1 ? '' : 's'}` : 'none recorded');
+  const credits = s.credits?.count ?? 0;
+  const sites = s.cashback.sites.length;
+  // each tile: label, value, and up to two short lines of detail (every tile has one, so they read evenly)
+  const tiles: Array<{ label: string; cents: number; notes: string[]; total?: true }> = [
+    { label: 'Bank programs', cents: s.totals.bankCents, notes: [programs(s.bank)] },
+    { label: 'Airlines', cents: s.totals.airlinesCents, notes: [programs(s.airlines)] },
+    { label: 'Hotels', cents: s.totals.hotelsCents, notes: [programs(s.hotels)] },
+    { label: 'Other programs', cents: s.totals.otherCents, notes: [programs(s.other)] },
+    // short enough for one line each in a quarter-width tile
+    { label: 'Certificates', cents: s.totals.certificatesCents, notes: [c.count ? `${c.count} certificate${c.count === 1 ? '' : 's'}${c.unvaluedCount ? `, ${c.unvaluedCount} unvalued` : ''}` : 'none recorded', ...(c.estimatedCents ? [`${fx(c.estimatedCents)} estimated`] : [])] },
+    { label: 'Program credits', cents: s.totals.creditsCents ?? 0, notes: [credits ? `${credits} credit${credits === 1 ? '' : 's'}` : 'none recorded'] },
+    { label: 'Cash back', cents: s.totals.cashbackCents, notes: [sites ? `${sites} balance${sites === 1 ? '' : 's'}` : 'none recorded', ...(s.cashback.pendingCents ? [`${fx(s.cashback.pendingCents)} pending`] : [])] },
+    { label: 'Everything', cents: s.totals.totalCents, notes: ['the 7 tiles added up'], total: true },
   ];
   return (
     <div className="space-y-4" data-testid="loyalty-summary">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-8">
-        {tiles.map(([label, cents, note]) => (
-          <div key={label} className="rounded-xl border border-slate-200 bg-white p-3" data-testid={`summary-tile-${label.toLowerCase().replace(/ /g, '-')}`}>
-            <p className="text-xs text-slate-600">{label}</p>
-            <p className="mt-1 text-lg font-semibold tabular-nums">{money(cents)}</p>
-            {note && <p className="mt-0.5 text-xs text-slate-500">{note}</p>}
+      {/* 4 × 2 once the main column is wide enough (lg: the sidebar takes ~250px from md up), 2 × 4 below, one column on very narrow phones; never an orphaned row */}
+      <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4" data-testid="summary-tiles">
+        {tiles.map((t) => (
+          <div
+            key={t.label}
+            className={`flex h-full min-w-0 flex-col rounded-xl border p-3 ${t.total ? 'border-brand-500/40 bg-brand-50' : 'border-slate-200 bg-white'}`}
+            data-testid={`summary-tile-${t.label.toLowerCase().replace(/ /g, '-')}`}
+          >
+            <p className={`text-xs ${t.total ? 'font-semibold text-brand-700' : 'text-slate-600'}`}>{t.label}</p>
+            <p className={`mt-1 whitespace-nowrap text-lg font-semibold tabular-nums ${t.total ? 'text-brand-900' : 'text-slate-900'}`}>{fx(t.cents)}</p>
+            {/* label, value and detail start at the same height in every tile; the detail keeps a two-line slot */}
+            <div className="min-h-[2rem] pt-1 text-xs leading-4 text-slate-500">
+              {t.notes.map((n) => (
+                <p key={n} className="break-words">
+                  {n}
+                </p>
+              ))}
+            </div>
           </div>
         ))}
       </div>
