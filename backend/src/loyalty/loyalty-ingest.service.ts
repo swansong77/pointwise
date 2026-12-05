@@ -5,6 +5,7 @@ import { PrismaService } from '../common/prisma.service';
 import { decideUpdate, FieldState, Incoming, refreshConfidence, SOURCE_RELIABILITY, SourceType } from '../domain/loyalty-provenance';
 import { ParsedObservation } from '../domain/loyalty-email';
 import { parseConditions } from '../domain/loyalty-conditions';
+import { catalogByCode, codesOf } from '../domain/program-catalog';
 
 const ACCOUNT_FIELDS = ['balance', 'pendingBalance', 'lifetimePoints', 'statusLevel', 'statusDeadline', 'expiresAt', 'lastActivityAt'] as const;
 type AccountField = (typeof ACCOUNT_FIELDS)[number];
@@ -74,7 +75,10 @@ export class LoyaltyIngestService {
 
   private async accountFor(userId: string, programCode: string, digits?: string | null, profileId?: string | null) {
     const code = programCode.toUpperCase();
-    const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, ...(profileId && { profileId }), OR: [{ program: { code } }, { currency: { code } }] }, include: { program: { select: { name: true, kind: true } }, currency: { select: { name: true } } } });
+    // the program's every code: HH_HONORS and HILTON_POINTS, F9_FRONTIER and FRONTIER_MILES (program-catalog.ts)
+    const p = catalogByCode(code);
+    const codes = p ? codesOf(p) : [code];
+    const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, ...(profileId && { profileId }), OR: [{ program: { code: { in: codes } } }, { currency: { code: { in: codes } } }] }, include: { program: { select: { name: true, kind: true } }, currency: { select: { name: true } } } });
     if (!accounts.length) return { account: null, why: `No ${code} account to update. Add it in PointWise (Loyalty → Add account), then try again.` };
     if (digits) {
       const hit = accounts.filter((a) => a.accountLast4 && (a.accountLast4.toUpperCase().endsWith(digits.toUpperCase()) || digits.toUpperCase().endsWith(a.accountLast4.toUpperCase())));

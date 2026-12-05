@@ -1,6 +1,6 @@
 import { existsSync } from "fs";
 import { join } from "path";
-import { PROGRAM_RULES } from "../../../src/domain/loyalty-email";
+import { PROGRAM_CATALOG } from "../../../src/domain/program-catalog";
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 // The extension lives outside backend/, so it is absent from the backend Docker build context: this suite runs in a
@@ -24,8 +24,11 @@ const programs: ProgramInfo[] = [
 ];
 
 maybe("TC-EXTN: extension capture helpers", () => {
-  it("the extension's program list is generated from the backend table (no drift)", () => {
-    expect(PROGRAMS).toEqual(PROGRAM_RULES.map((r) => ({ code: r.programCode, name: r.name, domains: r.domains, ...(r.refresh ? { refresh: r.refresh } : {}) })));
+  it("the extension's program list is generated from the backend catalog (no drift; run extension/build.sh)", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { extensionPrograms } = require(join(__dirname, "../../../../extension/scripts/gen-programs"));
+    expect(PROGRAMS).toEqual(extensionPrograms());
+    expect(PROGRAMS.map((p) => p.code)).toEqual(PROGRAM_CATALOG.map((p) => p.code));
   });
   it("a page counts only on the program's own domain or its subdomains", () => {
     expect(hostMatches("www.marriott.com", ["marriott.com"])).toBe(true);
@@ -44,10 +47,18 @@ maybe("TC-EXTN: extension capture helpers", () => {
     expect(checkCapture("https://www.marriott.com/", "", programs)).toEqual({ ok: false, reason: "Choose a program first." });
     expect(checkCapture("not a url", "MAR_BONVOY", programs)).toEqual({ ok: false, reason: "This page cannot be captured." });
   });
-  it("server addresses: https anywhere, http only for localhost, no path", () => {
+  it("server addresses: https anywhere, http only on this computer or the home network, no path", () => {
     expect(normalizeServer("https://pointwise.example.com/some/path?x=1")).toBe("https://pointwise.example.com");
+    expect(normalizeServer("https://home-mac.tail0000.ts.net")).toBe("https://home-mac.tail0000.ts.net");
     expect(normalizeServer(" http://localhost:3000/ ")).toBe("http://localhost:3000");
     expect(normalizeServer("http://127.0.0.1:4000")).toBe("http://127.0.0.1:4000");
+    expect(normalizeServer("http://192.168.1.20:3000/")).toBe("http://192.168.1.20:3000");
+    expect(normalizeServer("http://10.0.0.5")).toBe("http://10.0.0.5");
+    expect(normalizeServer("http://172.20.1.1:8080")).toBe("http://172.20.1.1:8080");
+    expect(normalizeServer("http://pointwise.local:3000")).toBe("http://pointwise.local:3000");
+    expect(normalizeServer("http://172.32.0.1")).toBeNull();
+    expect(normalizeServer("http://8.8.8.8")).toBeNull();
+    expect(normalizeServer("http://192.168.1.20.evil.example")).toBeNull();
     expect(normalizeServer("http://pointwise.example.com")).toBeNull();
     expect(normalizeServer("ftp://pointwise.example.com")).toBeNull();
     expect(normalizeServer("nonsense")).toBeNull();

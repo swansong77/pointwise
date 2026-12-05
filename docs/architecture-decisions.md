@@ -191,3 +191,20 @@ Format: Context · Options · Decision · Consequences · Status. Evidence and i
 - **Rejected:** stealth or fingerprint changes to the automated browser; solving CAPTCHAs or verification codes; storing bank passwords in PointWise itself.
 - **Consequences:** Amex and other sites that block automation can be refreshed with one click plus the member's own sign-in; automation stays where sites accept it; terms-forbidden providers cannot be automated by mistake. Research and the per-bank matrix: docs/balance-refresh-research.md.
 - **Status:** accepted (user-confirmed approach, 2026-12).
+
+## ADR-032 — The extension covers the whole program catalog, in a side panel (amends ADR-019, ADR-031)
+- **Context:**
+  - The extension knew only the 33 programs with tuned parsing rules.
+  - Members hold more: accounts linked to a co-brand currency (`FRONTIER_MILES`), programs only the LoyaltySync recipes know, and custom programs with no code (Korean Air SKYPASS).
+  - The 340px popup was one long form, and it closed whenever Chrome showed a permission prompt.
+  - The home server is reached over Tailscale (https) and over the LAN (plain http), and the extension refused the LAN address.
+- **Decision:**
+  1. **One catalog.** `backend/src/domain/program-catalog.ts` merges the tuned rules, the recipes (copied into `program-sites.generated.ts`), the registry and a few extra programs. It assigns a category and a unit, ties each program's codes together with aliases, and gives each site to one program only. The extension's list is generated from it.
+  2. **Programs without tuned rules** are read by a generic rule. Such a reading, or any partial one, is not saved until the member reviews it. The reviewed values are saved as the member's own entry (source Manual, forced).
+  3. **Custom accounts** are matched by name when that is unambiguous; otherwise the member links a site to the account, once. Captures can name the account (`accountId`), checked against the household and the member.
+  4. **UI:** a Chrome side panel (permission `sidePanel`) with This page, Programs, Activity and Settings. The popup becomes a card for the open tab.
+  5. **Server addresses:** several, tried in order. Plain http is allowed only for localhost, private IPv4 ranges and `.local` names, with a warning. `http://*/*` joins the optional host permissions; access is still requested per exact origin, on the member's click.
+- **Unchanged:** click-only; visible text only; never signs in, types or clicks on a site; the program's own domains (or a site the member linked) only; household-member scoping; last 4 characters of an account number at most.
+- **Consequences:** every catalog program (about 76) can be captured. A program gains tuned rules without any change to the extension. Refresh can open more programs, so the terms acknowledgement stays per program. Recipes marked `prohibited` or `method: "manual"` stay by hand only.
+- **Status:** accepted (user-confirmed approach, 2026-12).
+

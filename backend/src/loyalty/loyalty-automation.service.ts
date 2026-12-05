@@ -4,6 +4,7 @@ import { PrismaService } from '../common/prisma.service';
 import { accountHealth, aggregateHealth, householdHealth, ScoredItem } from '../domain/loyalty-health';
 import { programByCode } from '../domain/loyalty-email';
 import { HouseholdMemberRef, memberRole } from '../domain/loyalty-member';
+import { catalogByCode, catalogForName, codesOf } from '../domain/program-catalog';
 import { freshness, nextRefreshAt, Priority, refreshPlan, refreshPriority, summarizeRuns } from '../domain/loyalty-refresh';
 import { CreditInfo, LoyaltyService } from './loyalty.service';
 
@@ -12,6 +13,14 @@ export const EXTENSION_SCOPE = 'loyalty:ingest';
 const PAT_PREFIX = 'pw_pat_';
 const hashToken = (t: string) => createHash('sha256').update(t).digest('hex');
 const usd = (c: number) => `$${Math.round(c / 100).toLocaleString('en-US')}`;
+
+/** The last 4 characters of an account number, never more. */
+const last4 = (s: string | null) => (s ? s.replace(/[^a-z0-9]/gi, '').slice(-4) || null : null);
+/** Every code a program goes by (its catalog code and aliases); just the code when the catalog does not know it. */
+export const codesFor = (code: string): string[] => {
+  const p = catalogByCode(code);
+  return p ? codesOf(p) : [code.toUpperCase()];
+};
 
 /** Refresh scheduling, health, audit and extension tokens. Prisma-only apart from the loyalty views it reads. */
 @Injectable()
@@ -25,19 +34,59 @@ export class LoyaltyAutomationService {
     return this.prisma.profile.findMany({ where: { userId }, select: { id: true, nickname: true, relationship: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] });
   }
 
-  /** The extension's member picker: members with their role, and who holds which program (last 4 only). */
-  async extensionContext(userId: string, programCodes: string[]) {
-    const [members, accounts] = await Promise.all([
+  /**
+   * The extension's member picker and program list: members with their role, and every active account in the household
+   * with the catalog program it belongs to (program-catalog.ts: its code, an alias such as FRONTIER_MILES, or a custom
+   * account's name), the balance, when and how it was last read, and whether readings wait for the member. Account
+   * numbers are cut to the last 4 characters.
+   */
+  async extensionContext(userId: string) {
+    const [members, accounts, open] = await Promise.all([
       this.householdMembers(userId),
       this.prisma.loyaltyAccount.findMany({
-        where: { userId, active: true, OR: [{ program: { code: { in: programCodes } } }, { currency: { code: { in: programCodes } } }] },
-        select: { profileId: true, accountLast4: true, program: { select: { code: true } }, currency: { select: { code: true } } },
+        where: { userId, active: true },
+        select: { id: true, profileId: true, accountLast4: true, balance: true, customName: true, provenance: true, program: { select: { code: true, name: true } }, currency: { select: { code: true, name: true } } },
+        orderBy: { createdAt: 'asc' },
       }),
+      this.prisma.loyaltyObservation.groupBy({ by: ['accountId'], where: { userId, outcome: { in: ['CONFLICT', 'PENDING'] }, resolvedAt: null }, _count: { _all: true } }),
     ]);
+    const review = new Map(open.map((o) => [o.accountId, o._count._all]));
     return {
       members: members.map((m) => ({ id: m.id, name: m.nickname, role: memberRole(m), isPrimary: m.isPrimary })),
-      accounts: accounts.map((a) => ({ memberId: a.profileId, programCode: (a.program?.code ?? a.currency?.code) as string, accountLast4: a.accountLast4 })),
+      accounts: accounts.map((a) => {
+        const code = a.program?.code ?? a.currency?.code ?? null;
+        const name = a.program?.name ?? a.currency?.name ?? a.customName ?? 'Custom program';
+        const cat = catalogByCode(code) ?? (code ? null : catalogForName(a.customName));
+        const seen = (a.provenance as Record<string, { sourceType?: string; observedAt?: string }> | null)?.balance;
+        return {
+          accountId: a.id,
+          memberId: a.profileId,
+          programCode: cat?.code ?? code,
+          name,
+          category: cat?.category ?? 'OTHER',
+          unit: cat?.unit ?? 'points',
+          custom: !code,
+          accountLast4: last4(a.accountLast4),
+          balance: a.balance,
+          lastObservedAt: seen?.observedAt ?? null,
+          lastSource: seen?.sourceType ?? null,
+          needsReview: review.get(a.id) ?? 0,
+        };
+      }),
     };
+  }
+
+  /** One account of the household, for a capture aimed at it (a custom program, or one of several accounts). */
+  accountInHousehold(userId: string, accountId: string) {
+    return this.prisma.loyaltyAccount.findFirst({ where: { id: accountId, userId }, select: { id: true, profileId: true, accountLast4: true, customName: true, program: { select: { code: true, name: true } }, currency: { select: { code: true, name: true } } } });
+  }
+
+  /** Keeps the last 4 characters the member typed in the extension, only when the account has no number yet. */
+  async setLast4IfEmpty(userId: string, accountId: string, value: string) {
+    const v = last4(value);
+    if (!v) return false;
+    const r = await this.prisma.loyaltyAccount.updateMany({ where: { id: accountId, userId, OR: [{ accountLast4: null }, { accountLast4: '' }] }, data: { accountLast4: v } });
+    return r.count > 0;
   }
 
   /** The chosen member (when they are in this household), every member, and the program's accounts in the household. */
@@ -45,7 +94,8 @@ export class LoyaltyAutomationService {
     const members = await this.householdMembers(userId);
     const member = members.find((m) => m.id === memberId);
     if (!member) return null;
-    const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, OR: [{ program: { code: programCode } }, { currency: { code: programCode } }] }, select: { profileId: true, accountLast4: true } });
+    const codes = codesFor(programCode);
+    const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, OR: [{ program: { code: { in: codes } } }, { currency: { code: { in: codes } } }] }, select: { profileId: true, accountLast4: true } });
     return { member, members, accounts };
   }
 

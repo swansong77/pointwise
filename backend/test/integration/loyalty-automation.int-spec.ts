@@ -334,9 +334,9 @@ describe("TC-EXT-HH: household members in the extension", () => {
       { id: sam, name: "Sam", role: "Spouse", isPrimary: false },
     ]);
     expect(c.accounts).toEqual(expect.arrayContaining([
-      { memberId: alex, programCode: "AMEX_MR", accountLast4: null },
-      { memberId: sam, programCode: "AMEX_MR", accountLast4: null },
-      { memberId: sam, programCode: "MAR_BONVOY", accountLast4: "7777" },
+      expect.objectContaining({ memberId: alex, programCode: "AMEX_MR", accountLast4: null, category: "BANK", custom: false }),
+      expect.objectContaining({ memberId: sam, programCode: "AMEX_MR", accountLast4: null }),
+      expect.objectContaining({ memberId: sam, programCode: "MAR_BONVOY", accountLast4: "7777", category: "HOTEL", balance: 2_000 }),
     ]));
     expect(JSON.stringify(c)).not.toContain("MB00000");
     await api(app).get(`${V}/loyalty/ingest/context`).expect(401);
@@ -391,5 +391,85 @@ describe("TC-EXT-HH: household members in the extension", () => {
     expect(r.unmatched).toBe("Jo has no American Express Membership Rewards account yet. Add it in PointWise (Loyalty → Add account), then try again.");
     expect((await snap({ program: "AMEX_MR", text: AMEX("1,234"), householdMemberId: me }).expect(400)).body.message).toContain("not in your household");
     await snap({ program: "AMEX_MR", text: AMEX("1,234"), householdMemberId: "not-a-uuid" }).expect(400);
+  });
+});
+
+/**
+ * Every program in the catalog (program-catalog.ts): an account linked to a co-brand currency (FRONTIER_MILES) is
+ * captured as its program, a custom account (no code) is captured by its id, and a reading the rules can only partly
+ * read waits for the member's review: nothing is saved until they confirm or type the values. Synthetic.
+ */
+describe("TC-EXT-CAT: the extension's catalog, custom accounts and the review step", () => {
+  let t: string;
+  let x: string;
+  let alex: string;
+  let sam: string;
+  let frontier: string;
+  let skypass: string;
+  let mystery: string;
+  const snap = (body: object) => api(app).post(`${V}/loyalty/ingest/snapshot`).set("Authorization", `Bearer ${x}`).send(body);
+  const acct = async (id: string) => (await get("/loyalty/accounts", t).expect(200)).body.find((a: any) => a.id === id);
+
+  beforeAll(async () => {
+    const a = await register(app);
+    t = a.token;
+    await post("/subscription/checkout", { interval: "month" }, t).expect(201);
+    alex = (await get("/household/members", t).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary).id;
+    sam = (await post("/household/members", { nickname: "Sam", relationship: "SPOUSE" }, t).expect(201)).body.id;
+    await prisma.rewardCurrency.upsert({ where: { code: "FRONTIER_MILES" }, update: {}, create: { code: "FRONTIER_MILES", name: "Frontier Miles", centsPerPoint: 1 } });
+    frontier = (await post("/loyalty/accounts", { profileId: alex, currencyCode: "FRONTIER_MILES", balance: 100 }, t).expect(201)).body.id;
+    skypass = (await post("/loyalty/accounts", { profileId: sam, customName: "Korean Air SKYPASS", customKind: "AIRLINE", customCentsPerPoint: 1.4, accountNumber: "KE00001234", balance: 10 }, t).expect(201)).body.id;
+    mystery = (await post("/loyalty/accounts", { profileId: sam, customName: "Corner Bakery Club", customKind: "DINING", customCentsPerPoint: 1, balance: 5 }, t).expect(201)).body.id;
+    x = (await post("/loyalty/tokens", { name: "Catalog browser" }, t).expect(201)).body.token;
+  });
+
+  it("context: every account, with its catalog program (alias, custom by name, or none), category and unit", async () => {
+    const c = (await api(app).get(`${V}/loyalty/ingest/context`).set("Authorization", `Bearer ${x}`).expect(200)).body;
+    const by = (id: string) => c.accounts.find((a: any) => a.accountId === id);
+    expect(by(frontier)).toMatchObject({ memberId: alex, programCode: "F9_FRONTIER", name: "Frontier Miles", category: "AIRLINE", unit: "miles", custom: false });
+    expect(by(skypass)).toMatchObject({ memberId: sam, programCode: "KE_SKYPASS", name: "Korean Air SKYPASS", category: "AIRLINE", unit: "miles", custom: true, accountLast4: "1234" });
+    expect(by(mystery)).toMatchObject({ programCode: null, name: "Corner Bakery Club", custom: true });
+    expect(JSON.stringify(c)).not.toContain("KE0000");
+  });
+
+  it("an alias: a Frontier page captured as F9_FRONTIER (or FRONTIER_MILES) updates the FRONTIER_MILES account, after review", async () => {
+    const page = "My Frontier\nAvailable miles\n12,500\nElite status";
+    const first = (await snap({ program: "FRONTIER_MILES", text: page, householdMemberId: alex }).expect(200)).body;
+    // no tuned rules for Frontier: the generic reading is shown for review, nothing saved
+    expect(first).toMatchObject({ accepted: false, review: true, generic: true, complete: false, programName: "Frontier Miles" });
+    expect(first.parsed).toEqual([expect.objectContaining({ field: "balance", value: 12_500 })]);
+    expect((await acct(frontier)).balance).toBe(100);
+    const saved = (await snap({ program: "F9_FRONTIER", text: page, householdMemberId: alex, fields: { balance: 12_500 } }).expect(200)).body;
+    expect(saved).toMatchObject({ accepted: true, accountId: frontier, reviewed: 1 });
+    expect((await acct(frontier)).balance).toBe(12_500);
+  });
+
+  it("a custom account by id: preview saves nothing; the member's values and last 4 are saved to that account", async () => {
+    const page = "SKYPASS\nHello, Sam\nMileage balance 54,321 miles\nMorning Calm";
+    const pv = (await snap({ program: "KE_SKYPASS", accountId: skypass, householdMemberId: sam, text: page, preview: true }).expect(200)).body;
+    expect(pv).toMatchObject({ accepted: false, preview: true, programName: "Korean Air SKYPASS" });
+    expect(pv.parsed.find((f: any) => f.field === "balance").value).toBe(54_321);
+    expect((await acct(skypass)).balance).toBe(10);
+    const r = (await snap({ program: "KE_SKYPASS", accountId: skypass, householdMemberId: sam, text: page, fields: { balance: 54_321, statusLevel: "Morning Calm" } }).expect(200)).body;
+    expect(r).toMatchObject({ accepted: true, accountId: skypass, member: { name: "Sam" } });
+    expect(await acct(skypass)).toMatchObject({ balance: 54_321, statusLevel: "Morning Calm" });
+    // a program with no catalog entry: a generic reading of the account's own page
+    const m = (await snap({ program: "CUSTOM", accountId: mystery, householdMemberId: sam, text: "Corner Bakery Club rewards\n37 points available", fields: { balance: 37, accountLast4: "ab-9876" } }).expect(200)).body;
+    expect(m).toMatchObject({ accepted: true, accountId: mystery, last4Kept: true });
+    expect(await acct(mystery)).toMatchObject({ balance: 37 });
+  });
+
+  it("an account of another member, or of another household, is refused", async () => {
+    expect((await snap({ program: "KE_SKYPASS", accountId: skypass, householdMemberId: alex, text: "Mileage balance 1,000 miles" }).expect(400)).body.message).toContain("another household member");
+    const other = await register(app);
+    const theirs = (await post("/loyalty/accounts", { profileId: (await get("/household/members", other.token).expect(200)).body[0].id, customName: "Korean Air SKYPASS", customKind: "AIRLINE", customCentsPerPoint: 1, balance: 1 }, other.token).expect(201)).body.id;
+    expect((await snap({ program: "KE_SKYPASS", accountId: theirs, text: "Mileage balance 1,000 miles" }).expect(400)).body.message).toContain("not in your household");
+  });
+
+  it("a tuned program with only part of the page read (a status, no balance) waits for review", async () => {
+    await post("/loyalty/accounts", { profileId: alex, programCode: "MAR_BONVOY", balance: 3_000 }, t).expect(201);
+    const r = (await snap({ program: "MAR_BONVOY", householdMemberId: alex, text: "Your Gold Elite status is valid through February 28, 2027." }).expect(200)).body;
+    expect(r).toMatchObject({ accepted: false, review: true, complete: false, generic: false });
+    expect(r.parsed.map((f: any) => f.field)).toContain("statusLevel");
   });
 });
