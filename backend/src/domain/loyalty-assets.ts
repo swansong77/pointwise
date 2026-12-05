@@ -33,6 +33,8 @@ export interface Cert {
   valueCents?: number | null;
   /** structured rules parsed from the restriction text (loyalty-conditions.ts) */
   conditions?: Condition[];
+  /** what the certificate is likely worth when no value was entered (certificateEstimateCents), for the whole quantity */
+  estimatedValueCents?: number;
 }
 
 export type CertState = 'AVAILABLE' | 'EXPIRING' | 'EXPIRED' | 'USED' | 'CANCELLED';
@@ -47,6 +49,35 @@ export interface CertView {
 /** What a certificate is worth: a travel credit's cash value, else its potential value, times the quantity. */
 export function certValueCents(c: Pick<Cert, 'potentialValueCents' | 'valueCents' | 'quantity'>): number {
   return (c.valueCents ?? c.potentialValueCents) * Math.max(1, c.quantity);
+}
+
+/** Hyatt's standard award prices by category (points a night), for a "Cat 1-4" night with no value entered. */
+const HYATT_STANDARD: Record<number, number> = { 1: 5_000, 2: 8_000, 3: 12_000, 4: 15_000, 5: 20_000, 6: 25_000, 7: 30_000, 8: 40_000 };
+
+/**
+ * What a certificate with no value entered is likely worth, for its whole quantity: a free night up to a point cap (the
+ * cap field, "35K" in its name, or "up to 40k points" in its restrictions; a Hyatt "Cat 1-4" night at that category's
+ * standard price) at the program's cents per point. 0 when there is nothing to go on (a Hilton Free Night Reward has no
+ * cap; a lounge pass has no points price): such a certificate is counted, but as having no value yet.
+ */
+export function certificateEstimateCents(c: Pick<Cert, 'category' | 'name' | 'restrictions' | 'pointCap' | 'program' | 'quantity'>, centsPerPoint: number | null): number {
+  if (c.category !== 'FREE_NIGHT' || !centsPerPoint || centsPerPoint <= 0) return 0;
+  const text = `${c.name} ${c.restrictions ?? ''}`;
+  // "35K" in the award's name, or "up to 40k points" in its restrictions; never a spend figure ("$30k spend")
+  const k = /(?<![$\d])\b(\d{2,3})\s*k\b/i.exec(c.name) ?? /(?<![$\d])\b(\d{2,3})\s*k\s*(?:points|pts)\b/i.exec(c.restrictions ?? '');
+  const cat = /hyatt/i.test(c.program ?? '') ? /\bcat(?:egory)?\s*1\s*[-–]\s*([1-8])\b/i.exec(text) : null;
+  const cap = c.pointCap ?? (k ? Number(k[1]) * 1000 : cat ? HYATT_STANDARD[Number(cat[1])] : null);
+  return cap ? Math.round(cap * centsPerPoint) * Math.max(1, c.quantity) : 0;
+}
+
+export type CertValueBasis = 'ENTERED' | 'ESTIMATED' | 'NONE';
+
+/** What a certificate counts for in totals: the value entered, else the estimate, else nothing (and it says which). */
+export function certWorth(c: Pick<Cert, 'potentialValueCents' | 'valueCents' | 'quantity' | 'estimatedValueCents'>): { cents: number; basis: CertValueBasis } {
+  const entered = certValueCents(c);
+  if (entered > 0) return { cents: entered, basis: 'ENTERED' };
+  if ((c.estimatedValueCents ?? 0) > 0) return { cents: c.estimatedValueCents as number, basis: 'ESTIMATED' };
+  return { cents: 0, basis: 'NONE' };
 }
 
 /** Unused and still usable: available or reserved, and not past its date. */

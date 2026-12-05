@@ -110,12 +110,43 @@ describe('household loyalty summary', () => {
     expect(s.airlines.map((a) => a.code)).toEqual(['AA_AADVANTAGE']);
     expect(s.other).toEqual([expect.objectContaining({ program: 'Corner Bakery', points: 15, members: [{ member: 'Jo', points: 15, valueCents: 15 }] })]);
     // program credits are their own line, never certificates
-    expect(s.certificates).toEqual({ count: 2, valueCents: 60_000, byCategory: [{ category: 'FREE_NIGHT', count: 2, valueCents: 60_000 }] });
+    expect(s.certificates).toEqual({ count: 2, valueCents: 60_000, estimatedCents: 0, unvaluedCount: 0, byCategory: [{ category: 'FREE_NIGHT', count: 2, valueCents: 60_000 }] });
     expect(s.credits).toEqual({ count: 3, valueCents: 33_798, byProgram: [{ program: 'United MileagePlus', count: 2, valueCents: 17_500 }, { program: 'Southwest Rapid Rewards', count: 1, valueCents: 16_298 }] });
     expect(s.cashback).toMatchObject({ balanceCents: 4_000, pendingCents: 1_000 });
     expect(s.totals).toEqual({ bankCents: 320_000, airlinesCents: 120_000, hotelsCents: 150_000, otherCents: 15, certificatesCents: 60_000, creditsCents: 33_798, cashbackCents: 5_000, totalCents: 688_813 });
     expect(s.byMember[0]).toMatchObject({ member: 'Alex', pointsValueCents: 370_000, creditsCents: 16_298, totalCents: 200_000 + 20_000 + 150_000 + 60_000 + 16_298 });
     expect(s.byMember.find((m) => m.member === 'Sam')).toMatchObject({ cashbackCents: 5_000, certificatesValueCents: 0, creditsCents: 17_500 });
+  });
+});
+
+describe('household loyalty summary: certificates with and without a value', () => {
+  // the tracker as members often fill it: no Estimated Value, Status left blank (read as Available)
+  const s = buildLoyaltySummary(
+    [
+      { program: 'Hilton Honors', code: 'HH_HONORS', kind: 'HOTEL', isBank: false, member: 'Alex', balance: 100_000, unit: 'points', valueCents: 50_000 },
+      { program: 'Corner Bakery', code: null, kind: 'DINING', isBank: false, member: 'Sam', balance: 5_392, unit: 'points', valueCents: 5_392 },
+    ],
+    [
+      { category: 'FREE_NIGHT', member: 'Alex', quantity: 1, valueCents: 24_000, basis: 'ESTIMATED', program: 'IHG One Rewards' },
+      { category: 'FREE_NIGHT', member: 'Alex', quantity: 1, valueCents: 0, basis: 'NONE', program: 'Hilton Honors' },
+      { category: 'FREE_NIGHT', member: 'Sam', quantity: 1, valueCents: 30_000, basis: 'ENTERED', program: 'Marriott Bonvoy' },
+      { category: 'OTHER', member: 'Sam', quantity: 4, valueCents: 0, basis: 'NONE', program: 'American Airlines AAdvantage' },
+      { category: 'TRAVEL_CREDIT', member: 'Sam', quantity: 1, valueCents: 2_500, basis: 'ENTERED', program: 'Southwest Rapid Rewards' },
+    ],
+    [{ site: 'Rakuten', member: 'Sam', balanceCents: 1_000, pendingCents: 500 }],
+  );
+
+  it('counts every live certificate, valued or not, and says which have no value yet', () => {
+    expect(s.certificates).toMatchObject({ count: 7, valueCents: 54_000, estimatedCents: 24_000, unvaluedCount: 5 });
+    expect(s.byMember.find((m) => m.member === 'Alex')).toMatchObject({ certificatesCount: 2, certificatesUnvalued: 1, certificatesValueCents: 24_000 });
+    expect(s.byMember.find((m) => m.member === 'Sam')).toMatchObject({ certificatesCount: 5, certificatesUnvalued: 4, certificatesValueCents: 30_000 });
+  });
+
+  it('Everything is every line, including other programs, and equals the members added up', () => {
+    const t = s.totals;
+    expect(t.totalCents).toBe(t.bankCents + t.airlinesCents + t.hotelsCents + t.otherCents + t.certificatesCents + t.creditsCents + t.cashbackCents);
+    expect(t.otherCents).toBe(5_392);
+    expect(s.byMember.reduce((n, m) => n + m.totalCents, 0)).toBe(t.totalCents);
   });
 });
 

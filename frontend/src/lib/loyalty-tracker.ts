@@ -47,12 +47,20 @@ export interface LoyaltySummary {
   airlines: ProgramTotal[];
   hotels: ProgramTotal[];
   other: ProgramTotal[];
-  certificates: { count: number; valueCents: number; byCategory: Array<{ category: string; count: number; valueCents: number }> };
+  /** count is by quantity; estimatedCents is the part of valueCents that is an estimate; unvaluedCount have no value yet (older servers send none) */
+  certificates: { count: number; valueCents: number; estimatedCents?: number; unvaluedCount?: number; byCategory: Array<{ category: string; count: number; valueCents: number }> };
   /** live program credits (cash held with a program), apart from certificates; older servers send none */
   credits?: { count: number; valueCents: number; byProgram: Array<{ program: string; count: number; valueCents: number }> };
   cashback: { balanceCents: number; pendingCents: number; sites: Array<{ site: string; member: string; balanceCents: number; pendingCents: number }> };
-  byMember: Array<{ member: string; pointsValueCents: number; certificatesValueCents: number; creditsCents?: number; cashbackCents: number; totalCents: number }>;
+  byMember: Array<{ member: string; pointsValueCents: number; certificatesValueCents: number; certificatesCount?: number; certificatesUnvalued?: number; creditsCents?: number; cashbackCents: number; totalCents: number }>;
   totals: { bankCents: number; airlinesCents: number; hotelsCents: number; otherCents: number; certificatesCents: number; creditsCents?: number; cashbackCents: number; totalCents: number };
+}
+
+/** "$540 · 9 certificates, 4 with no value yet": a certificate count with how many have no dollar value yet. */
+export function certificateCountLine(count: number, unvalued = 0): string {
+  if (!count) return 'none';
+  const n = `${count} certificate${count === 1 ? '' : 's'}`;
+  return unvalued ? `${n}, ${unvalued === count ? (count === 1 ? 'no value yet' : 'none valued yet') : `${unvalued} with no value yet`}` : n;
 }
 
 export interface CashbackRow {

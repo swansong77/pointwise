@@ -1,9 +1,13 @@
 /**
  * Loyalty asset valuation and expiration forecast (pure).
  *
- *  current   points at their ¢/pt + available certificates + active status value + memberships (pro-rated to the
- *            time left, at most a year) + unused card credits
- *  potential current + pending points + the part of unearned status value still within reach
+ *  current   points at their ¢/pt + available certificates (the value entered, else an estimate) + program credits +
+ *            active status value + memberships (pro-rated to the time left, at most a year) + unused card credits +
+ *            available cash back on cash-back sites
+ *  potential current + pending points + pending cash back + the part of unearned status value still within reach
+ *
+ *  The Overview's "Everything" (loyalty-summary.ts) is points + certificates + program credits + cash back including
+ *  pending; so current = Everything − pending cash back + status + memberships + unused card credits.
  *  atRisk    points expiring within 180 days + certificates expiring within 90 + statuses unlikely to renew +
  *            memberships expiring within 90
  *  expired   points already expired + certificates that lapsed unused
@@ -11,7 +15,7 @@
  *  annualNet recurring annual value (status + memberships) less membership renewal costs
  */
 import { daysBetween, ExpiryPrediction } from './loyalty-expiration';
-import { Cert, certState, certValueCents, Elite, EliteView, isLive, Member } from './loyalty-assets';
+import { Cert, certState, certWorth, Elite, EliteView, isLive, Member } from './loyalty-assets';
 
 export interface ValuedAccount {
   id: string;
@@ -51,6 +55,8 @@ export interface ValuationInput {
   memberships: ValuedMembership[];
   /** card credits still unused (cents) */
   unusedCreditsCents: number;
+  /** cash-back site balances (available and pending), per member */
+  cashback?: Array<{ memberId: string; member: string; balanceCents: number; pendingCents: number }>;
 }
 
 export interface Valuation {
@@ -64,7 +70,7 @@ export interface Valuation {
    * certificates: free nights, companions, upgrades (not program credits); programCredits: travel credits held with a
    * program (TravelBank cash, Travel Funds), at their cash balance; credits: unused card benefit credits
    */
-  byCategory: { points: number; certificates: number; programCredits: number; status: number; memberships: number; credits: number };
+  byCategory: { points: number; certificates: number; programCredits: number; status: number; memberships: number; credits: number; cashback: number };
   members: Array<{ memberId: string; member: string; currentCents: number; atRiskCents: number; annualNetCents: number; points: number }>;
   totalPoints: number;
 }
@@ -73,7 +79,7 @@ const val = (points: number, cpp: number) => Math.round(points * cpp);
 
 export function valueAssets(i: ValuationInput): Valuation {
   const { now } = i;
-  const cat = { points: 0, certificates: 0, programCredits: 0, status: 0, memberships: 0, credits: i.unusedCreditsCents };
+  const cat = { points: 0, certificates: 0, programCredits: 0, status: 0, memberships: 0, credits: i.unusedCreditsCents, cashback: 0 };
   let pending = 0;
   let atRisk = 0;
   let expired = 0;
@@ -108,7 +114,7 @@ export function valueAssets(i: ValuationInput): Valuation {
 
   for (const c of i.certificates) {
     const view = certState(c, now);
-    const v = certValueCents(c);
+    const v = certWorth(c).cents;
     const x = mem(c.memberId, c.member);
     if (isLive(view)) {
       if (c.category === 'TRAVEL_CREDIT') cat.programCredits += v;
@@ -155,7 +161,13 @@ export function valueAssets(i: ValuationInput): Valuation {
     }
   }
 
-  const current = cat.points + cat.certificates + cat.programCredits + cat.status + cat.memberships + cat.credits;
+  for (const c of i.cashback ?? []) {
+    cat.cashback += c.balanceCents;
+    mem(c.memberId, c.member).currentCents += c.balanceCents;
+    pending += c.pendingCents;
+  }
+
+  const current = cat.points + cat.certificates + cat.programCredits + cat.status + cat.memberships + cat.credits + cat.cashback;
   return {
     currentCents: current,
     potentialCents: current + pending + upside,

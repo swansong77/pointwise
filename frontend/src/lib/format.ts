@@ -1,11 +1,12 @@
 /** Pure formatting helpers (unit tested). All money values are integer cents. */
 
-export function money(cents: number | null | undefined, opts: { compact?: boolean } = {}): string {
+/** `fixed` always shows cents ($1,535.00), so figures side by side line up; otherwise whole dollars drop them. */
+export function money(cents: number | null | undefined, opts: { compact?: boolean; fixed?: boolean } = {}): string {
   const v = (cents ?? 0) / 100;
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    minimumFractionDigits: opts.compact || Number.isInteger(v) ? 0 : 2,
+    minimumFractionDigits: opts.fixed ? 2 : opts.compact || Number.isInteger(v) ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(v);
 }

@@ -90,6 +90,36 @@ describe('household summary', () => {
     wrap(<LoyaltySummaryView only="airlines" />);
     expect((await screen.findByTestId('summary-airlines')).textContent).toContain('No airline programs recorded yet.');
   });
+
+  it('every line of Everything has a tile; certificates show their count and how many have no value yet', async () => {
+    const summary = {
+      ...SUMMARY,
+      certificates: { count: 9, valueCents: 158_600, estimatedCents: 158_600, unvaluedCount: 6, byCategory: [] },
+      byMember: [
+        { member: 'Alex', pointsValueCents: 1, certificatesValueCents: 0, certificatesCount: 5, certificatesUnvalued: 5, cashbackCents: 0, totalCents: 1 },
+        { member: 'Sam', pointsValueCents: 1, certificatesValueCents: 158_600, certificatesCount: 4, certificatesUnvalued: 1, cashbackCents: 0, totalCents: 1 },
+      ],
+      totals: { ...SUMMARY.totals, otherCents: 5_392, certificatesCents: 158_600, totalCents: 638_992 },
+    };
+    stub((u) => (u.includes('/loyalty/summary') ? ok(summary) : null));
+    wrap(<LoyaltySummaryView />);
+    await screen.findByTestId('loyalty-summary');
+    expect(screen.getByTestId('summary-tile-other-programs').textContent).toBe('Other programs$53.92none recorded');
+    expect(screen.getByTestId('summary-tile-certificates').textContent).toBe('Certificates$1,586.009 certificates, 6 unvalued$1,586.00 estimated');
+    expect(screen.getByTestId('summary-tile-bank-programs').textContent).toBe('Bank programs$3,000.001 program');
+    expect(screen.getByTestId('summary-tile-cash-back').textContent).toContain('$10.00 pending');
+    // 4 × 2 from tablets up, 2 × 4 on phones; every tile a column with the detail at its foot; Everything stands out
+    const grid = screen.getByTestId('summary-tiles');
+    expect(grid.children).toHaveLength(8);
+    expect(grid.className).toContain('lg:grid-cols-4');
+    expect(grid.className).not.toMatch(/grid-cols-(3|5|6|7|8)\b/);
+    for (const tile of Array.from(grid.children)) expect(tile.className).toContain('flex-col');
+    expect(screen.getByTestId('summary-tile-everything').className).toContain('bg-brand-50');
+    expect(screen.getByTestId('summary-tile-everything').textContent).toBe('Everything$6,389.92the 7 tiles added up');
+    const byMember = screen.getByText('Alex').closest('li')!.textContent;
+    expect(byMember).toContain('certificates $0 (5 certificates, none valued yet)');
+    expect(screen.getByText('Sam').closest('li')!.textContent).toContain('certificates $1,586 (4 certificates, 1 with no value yet)');
+  });
 });
 
 describe('certificates by kind', () => {
