@@ -61,14 +61,44 @@ test.describe('Section navigation', () => {
     await expect(page.getByTestId('action-kinds')).toContainText('Expiring certificates');
   });
 
-  test('PW-NAV-04 the loyalty tabs live in the address', async ({ page, request, isMobile }) => {
+  test('PW-NAV-04 Loyalty has one menu, its views live in the address, and old addresses still open', async ({ page, request, isMobile }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
     await openSection(page, 'loyalty', isMobile);
-    await tabs(page).getByRole('link', { name: 'Elite Status' }).click();
-    await expect(page.getByTestId('tab-status')).toHaveAttribute('aria-selected', 'true');
-    await page.getByTestId('tab-valuation').click();
-    await expect(page).toHaveURL(/tab=valuation/);
+    // no second tab bar on the page
+    await expect(page.getByRole('tablist', { name: 'Loyalty' })).toHaveCount(0);
+    await tabs(page).getByRole('link', { name: 'Status & Memberships' }).click();
+    await expect(page).toHaveURL(/tab=status/);
+    await expect(page.getByTestId('status-tab')).toBeVisible();
+    await expect(tabs(page).getByRole('link', { name: 'Status & Memberships' })).toHaveAttribute('aria-current', 'page');
+    // each view has its own header; the type filter belongs to Programs & Balances only
+    await expect(page.locator('main h1')).toHaveText('Status & Memberships');
+    await expect(page.getByTestId('program-type-filter')).toHaveCount(0);
+    await tabs(page).getByRole('link', { name: 'Programs & Balances' }).click();
+    await expect(page.locator('main h1')).toHaveText('Programs & Balances');
+    await expect(page.getByTestId('program-type-filter')).toBeVisible();
+    // old addresses
+    await page.goto('/loyalty?tab=miles');
+    await expect(page).toHaveURL(/tab=programs&type=airlines/);
+    await expect(page.getByTestId('accounts-airlines')).toBeVisible();
+    await page.goto('/loyalty/hotels');
+    await expect(page).toHaveURL(/tab=programs&type=hotels/);
+    await page.goto('/loyalty?tab=refresh');
+    await expect(page).toHaveURL(/tab=sync/);
+    await page.goto('/loyalty?tab=certificates');
+    await expect(page).toHaveURL(/\/certificates$/);
+  });
+
+  test('PW-NAV-04b Settings sits at the bottom of the sidebar on a wide screen', async ({ page, request, isMobile }) => {
+    test.skip(isMobile, 'the phone uses the bottom bar');
+    const u = await apiRegister(request);
+    await uiLogin(page, u.email);
+    const settings = await page.getByTestId('section-settings').boundingBox();
+    const household = await page.getByTestId('section-household').boundingBox();
+    const viewport = page.viewportSize()!;
+    // well below the last working section, near the foot of the window
+    expect(settings!.y - household!.y).toBeGreaterThan(100);
+    expect(settings!.y + settings!.height).toBeGreaterThan(viewport.height - 120);
   });
 
   test('PW-NAV-05 coming-soon pages explain themselves and link onward', async ({ page, request }) => {

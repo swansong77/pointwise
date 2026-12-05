@@ -21,6 +21,16 @@ describe('section navigation components', () => {
     expect(screen.getByTestId('section-home')).not.toHaveAttribute('aria-current');
   });
 
+  it('pins Settings to the bottom of the sidebar, apart from the other sections', () => {
+    render(<SectionSidebar sections={visibleSections(false)} isAdmin={false} />);
+    expect(within(screen.getByTestId('sidebar-main')).getAllByRole('link')).toHaveLength(8);
+    expect(within(screen.getByTestId('sidebar-main')).queryByTestId('section-settings')).toBeNull();
+    const footer = screen.getByTestId('sidebar-footer');
+    expect(within(footer).getAllByRole('link').map((a) => a.textContent?.trim())).toEqual(['⚙️ Settings']);
+    expect(footer.className).toContain('mt-auto');
+    expect(screen.getByTestId('section-sidebar').className).toContain('flex-col');
+  });
+
   it("shows the section's tabs and the active tab's sub-links", () => {
     render(<SectionTabs isAdmin={false} />);
     expect(screen.getByTestId('section-title')).toHaveTextContent('Cards & Benefits');

@@ -12,27 +12,40 @@ function useLocated(isAdmin: boolean) {
   return locate(pathname, search?.toString() ?? '', isAdmin);
 }
 
-/** The sidebar: one entry per section. */
+/** Sections pinned to the bottom of the sidebar, apart from the rest (Settings). */
+export const FOOTER_SECTIONS = ['settings'];
+
+/** The sidebar: one entry per section, with Settings pinned to the bottom on wide screens. */
 export function SectionSidebar({ sections, isAdmin }: { sections: NavSection[]; isAdmin: boolean }) {
   const here = useLocated(isAdmin);
+  const item = (s: NavSection) => {
+    const active = here?.section.id === s.id;
+    return (
+      <li key={s.id}>
+        <Link
+          href={s.href}
+          aria-current={active ? 'page' : undefined}
+          data-testid={`section-${s.id}`}
+          className={clsx('flex items-center gap-2 rounded-lg px-3 py-2 text-sm', active ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-slate-100')}
+        >
+          <span aria-hidden>{s.icon}</span> {s.label}
+        </Link>
+      </li>
+    );
+  };
+  const main = sections.filter((s) => !FOOTER_SECTIONS.includes(s.id));
+  const footer = sections.filter((s) => FOOTER_SECTIONS.includes(s.id));
   return (
-    <ul className="space-y-1" data-testid="section-sidebar">
-      {sections.map((s) => {
-        const active = here?.section.id === s.id;
-        return (
-          <li key={s.id}>
-            <Link
-              href={s.href}
-              aria-current={active ? 'page' : undefined}
-              data-testid={`section-${s.id}`}
-              className={clsx('flex items-center gap-2 rounded-lg px-3 py-2 text-sm', active ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-slate-100')}
-            >
-              <span aria-hidden>{s.icon}</span> {s.label}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
+    <div className="flex h-full flex-col" data-testid="section-sidebar">
+      <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto" data-testid="sidebar-main">
+        {main.map(item)}
+      </ul>
+      {footer.length > 0 && (
+        <ul className="mt-auto space-y-1 border-t border-slate-200 pt-2" data-testid="sidebar-footer">
+          {footer.map(item)}
+        </ul>
+      )}
+    </div>
   );
 }
 

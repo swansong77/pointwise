@@ -23,7 +23,7 @@ describe('search helpers', () => {
   });
 
   it('finds pages by the start of their name or of any word in it', () => {
-    expect(matchPages('exp', NAV).map((p) => p.label)).toEqual(['Expirations']);
+    expect(matchPages('exp', NAV).map((p) => p.label)).toEqual(['Expirations', 'Points Expirations']);
     expect(matchPages('household', NAV).map((p) => p.label)).toEqual(expect.arrayContaining(['Household', 'Household Offers']));
     expect(matchPages('offer inv', NAV).map((p) => p.label)).toEqual(['Offer Inventory']);
     expect(matchPages('x', NAV)).toEqual([]);

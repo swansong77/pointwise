@@ -127,27 +127,38 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <div className="mx-auto flex max-w-6xl gap-6 px-4 py-6">
-        <nav aria-label="Main" className={clsx('w-48 shrink-0 md:block', open ? 'fixed inset-x-0 top-14 z-20 block bg-white p-4 shadow-lg' : 'hidden')}>
+        {/* wide screens: the sidebar stays in view and runs the window's height, so Settings sits at its foot */}
+        <nav
+          aria-label="Main"
+          className={clsx(
+            'w-48 shrink-0 md:sticky md:top-20 md:flex md:h-[calc(100vh-6.5rem)] md:flex-col',
+            open ? 'fixed inset-x-0 top-14 z-20 flex max-h-[calc(100vh-3.5rem)] flex-col overflow-y-auto bg-white p-4 shadow-lg' : 'hidden',
+          )}
+        >
           {member ? (
-            <ul className="space-y-1">
-              {links.map((l) => {
-                const active = pathname === l.href || pathname.startsWith(l.href + '/');
-                return (
-                  <li key={l.href}>
-                    <Link
-                      href={l.href}
-                      aria-current={active ? 'page' : undefined}
-                      className={clsx(
-                        'flex items-center gap-2 rounded-lg px-3 py-2 text-sm',
-                        active ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-slate-100',
-                      )}
-                    >
-                      <span aria-hidden>{l.icon}</span> {l.label}
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
+            <>
+              {[links.filter((l) => !l.href.endsWith('/settings')), links.filter((l) => l.href.endsWith('/settings'))].map((group, i) => (
+                <ul key={i} className={i === 0 ? 'min-h-0 flex-1 space-y-1 overflow-y-auto' : 'mt-auto space-y-1 border-t border-slate-200 pt-2'} data-testid={i === 0 ? 'member-nav-main' : 'member-nav-footer'}>
+                  {group.map((l) => {
+                    const active = pathname === l.href || pathname.startsWith(l.href + '/');
+                    return (
+                      <li key={l.href}>
+                        <Link
+                          href={l.href}
+                          aria-current={active ? 'page' : undefined}
+                          className={clsx(
+                            'flex items-center gap-2 rounded-lg px-3 py-2 text-sm',
+                            active ? 'bg-brand-50 font-semibold text-brand-700' : 'text-slate-700 hover:bg-slate-100',
+                          )}
+                        >
+                          <span aria-hidden>{l.icon}</span> {l.label}
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ))}
+            </>
           ) : (
             <Suspense fallback={null}>
               <SectionSidebar sections={sections} isAdmin={isAdmin} />

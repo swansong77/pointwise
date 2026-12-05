@@ -24,7 +24,7 @@ export default function CertificatesHubPage() {
           { label: 'Free nights', value: count('FREE_NIGHT') },
           { label: 'Companion', value: count('COMPANION') },
           { label: 'Upgrades', value: count('UPGRADE') },
-          { label: 'Potential value', value: money(live.reduce((n, c) => n + c.potentialValueCents, 0)), href: '/loyalty?tab=certificates' },
+          { label: 'Potential value', value: money(live.reduce((n, c) => n + c.potentialValueCents, 0)), href: '/certificates/opportunities' },
         ]
       }
       alerts={

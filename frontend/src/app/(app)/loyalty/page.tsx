@@ -1,9 +1,12 @@
 'use client';
 
 import { titleCase } from '@/lib/title-case';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useTabParam } from '@/lib/use-tab-param';
-import { LoyaltySummaryView } from '@/components/loyalty-tracker';
+import { accountOfType, LEGACY_LOYALTY_TABS, LOYALTY_HEADERS, LOYALTY_TABS, PROGRAM_TYPES, programTypeOf, type LoyaltyTab, type ProgramType } from '@/lib/loyalty-nav';
+import { LoyaltySummaryView, ProgramDirectory } from '@/components/loyalty-tracker';
 import { ProgramCreditsTab } from '@/components/loyalty-credits';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { money, shortDate } from '@/lib/format';
@@ -13,9 +16,6 @@ import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import {
   AccountView,
   barHeights,
-  CERT_LABEL,
-  CertificateView,
-  CertOpportunity,
   daysLabel,
   Dashboard,
   effortLabel,
@@ -42,22 +42,7 @@ import {
   VERDICT_LABEL,
 } from '@/lib/loyalty';
 
-type Tab = 'overview' | 'miles' | 'points' | 'credits' | 'transfers' | 'refresh' | 'imports' | 'certificates' | 'status' | 'expirations' | 'valuation' | 'household' | 'award';
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'overview', label: 'Loyalty dashboard' },
-  { id: 'miles', label: 'Miles' },
-  { id: 'points', label: 'Points' },
-  { id: 'credits', label: 'Program credits' },
-  { id: 'transfers', label: 'Transfer bonuses' },
-  { id: 'certificates', label: 'Certificates' },
-  { id: 'status', label: 'Status & memberships' },
-  { id: 'expirations', label: 'Expirations' },
-  { id: 'valuation', label: 'Asset valuation' },
-  { id: 'household', label: 'Household' },
-  { id: 'award', label: 'Award travel' },
-  { id: 'refresh', label: 'Refresh health' },
-  { id: 'imports', label: 'Imports & conflicts' },
-];
+
 
 const KEYS = [['loyalty']] as const;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -318,13 +303,42 @@ function AccountRow({ a }: { a: AccountView }) {
   );
 }
 
-function Points({ only }: { only: 'miles' | 'points' }) {
-  const q0 = useAuthedQuery<AccountView[]>(['loyalty', 'accounts'], '/loyalty/accounts');
-  const q = { ...q0, data: q0.data?.filter((a) => (only === 'miles' ? a.kind === 'AIRLINE' : a.kind !== 'AIRLINE')) };
+/** Programs & Balances: every account, filtered by type (a filter, not a menu), plus the program directory. */
+function Programs() {
+  const params = useSearchParams();
+  const raw = params?.get('type');
+  const type = programTypeOf(raw);
   return (
-    <div className="space-y-5" data-testid={`${only}-tab`}>
-      {only === 'points' && <AddAccount />}
-      {only === 'miles' && <p className="text-sm text-slate-600">Airline miles. Add an airline account on the Points tab; it appears here.</p>}
+    <div className="space-y-5" data-testid="programs-tab">
+      <div role="group" aria-label="Program type" className="flex flex-wrap gap-1" data-testid="program-type-filter">
+        {PROGRAM_TYPES.map((p) => (
+          <Link
+            key={p.id}
+            href={p.id === 'all' ? '/loyalty?tab=programs' : `/loyalty?tab=programs&type=${p.id}`}
+            aria-current={type === p.id ? 'true' : undefined}
+            data-testid={`type-${p.id}`}
+            className={`rounded-full px-3 py-1 text-xs ${type === p.id ? 'bg-brand-600 font-semibold text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+          >
+            {p.label}
+          </Link>
+        ))}
+        <Link href="/cashback" data-testid="type-shopping" className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-700 hover:bg-slate-200">
+          Shopping programs ↗
+        </Link>
+      </div>
+      {type === 'directory' ? <ProgramDirectory /> : <Accounts type={type} />}
+    </div>
+  );
+}
+
+function Accounts({ type }: { type: Exclude<ProgramType, 'directory'> }) {
+  const q0 = useAuthedQuery<AccountView[]>(['loyalty', 'accounts'], '/loyalty/accounts');
+  const q = { ...q0, data: q0.data?.filter((a) => accountOfType(a, type)) };
+  const summary = type === 'airlines' || type === 'hotels' || type === 'bank' ? type : null;
+  return (
+    <div className="space-y-5" data-testid={`accounts-${type}`}>
+      {summary && <LoyaltySummaryView only={summary} />}
+      <AddAccount />
       {q.isLoading && <Spinner />}
       {q.data && q.data.length === 0 && <EmptyState title="No accounts yet">Add an airline, hotel or bank rewards account above.</EmptyState>}
       {q.data && q.data.length > 0 && (
@@ -339,115 +353,6 @@ function Points({ only }: { only: 'miles' | 'points' }) {
 }
 
 // ───────────── certificates ─────────────
-
-function Certificates() {
-  const q = useAuthedQuery<CertificateView[]>(['loyalty', 'certificates'], '/loyalty/certificates');
-  const ops = useAuthedQuery<CertOpportunity[]>(['loyalty', 'cert-ops'], '/loyalty/certificates/opportunities');
-  const [member, setMember] = useState('');
-  const [f, setF] = useState({ category: 'FREE_NIGHT', name: '', expiresAt: '', pointCap: '', value: '', eligible: '' });
-  const members = useMembers();
-  const profileId = member || members.data?.[0]?.id || '';
-  const create = useApiMutation<Record<string, unknown>>((b) => ({ path: '/loyalty/certificates', method: 'POST', body: b }), KEYS);
-  const use = useApiMutation<string>((id) => ({ path: `/loyalty/certificates/${id}`, method: 'PATCH', body: { status: 'USED' } }), KEYS);
-  const remove = useApiMutation<string>((id) => ({ path: `/loyalty/certificates/${id}`, method: 'DELETE' }), KEYS);
-  return (
-    <div className="space-y-5" data-testid="certificates">
-      {(ops.data ?? []).length > 0 && (
-        <Panel title="Use these first">
-          <ul className="space-y-1 text-sm" data-testid="cert-opportunities">
-            {ops.data!.slice(0, 5).map((o) => (
-              <li key={o.certId}>
-                <Badge tone={o.urgency === 'HIGH' ? 'red' : o.urgency === 'MEDIUM' ? 'amber' : 'slate'}>{o.urgency === 'HIGH' ? 'Soon' : o.urgency === 'MEDIUM' ? 'This quarter' : 'Later'}</Badge> {o.message}
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
-      <Panel title="Add a certificate">
-        <form
-          className="grid gap-3 sm:grid-cols-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            create.mutate(
-              { profileId, category: f.category, name: f.name, ...(f.expiresAt ? { expiresAt: new Date(f.expiresAt).toISOString() } : {}), ...(f.pointCap ? { pointCap: Number(f.pointCap) } : {}), ...(f.value ? { potentialValueCents: Math.round(Number(f.value) * 100) } : {}), ...(f.eligible ? { eligible: f.eligible.split(',').map((x) => x.trim()).filter(Boolean) } : {}) },
-              { onSuccess: () => setF({ ...f, name: '', expiresAt: '', pointCap: '', value: '', eligible: '' }) },
-            );
-          }}
-        >
-          <Field label="Member" htmlFor="ct-member">
-            <MemberSelect id="ct-member" value={member} onChange={setMember} />
-          </Field>
-          <Field label="Type" htmlFor="ct-cat">
-            <Select id="ct-cat" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
-              <option value="FREE_NIGHT">Free night certificate</option>
-              <option value="COMPANION">Companion certificate</option>
-              <option value="UPGRADE">Upgrade certificate</option>
-            </Select>
-          </Field>
-          <Field label="Name" htmlFor="ct-name">
-            <Input id="ct-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="IHG free night" required />
-          </Field>
-          <Field label="Expires" htmlFor="ct-exp">
-            <Input id="ct-exp" type="date" value={f.expiresAt} onChange={(e) => setF({ ...f, expiresAt: e.target.value })} />
-          </Field>
-          <Field label="Point cap (free nights)" htmlFor="ct-cap">
-            <Input id="ct-cap" type="number" min="0" value={f.pointCap} onChange={(e) => setF({ ...f, pointCap: e.target.value })} />
-          </Field>
-          <Field label="Potential value ($)" htmlFor="ct-val">
-            <Input id="ct-val" type="number" min="0" step="1" value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} />
-          </Field>
-          <Field label="Eligible hotels / routes" htmlFor="ct-elig" hint="Comma separated; leave empty for any.">
-            <Input id="ct-elig" value={f.eligible} onChange={(e) => setF({ ...f, eligible: e.target.value })} />
-          </Field>
-          <div className="sm:col-span-3">
-            <Button type="submit" loading={create.isPending} disabled={!profileId || f.name.trim().length < 2} data-testid="save-cert">
-              Add certificate
-            </Button>
-            <ErrorText error={create.error} />
-          </div>
-        </form>
-      </Panel>
-      {q.isLoading && <Spinner />}
-      {q.data && q.data.length === 0 && <EmptyState title="No certificates">Free night, companion and upgrade certificates you add appear here.</EmptyState>}
-      {q.data && q.data.length > 0 && (
-        <ul className="divide-y divide-slate-100 text-sm" data-testid="cert-list">
-          {q.data.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center gap-2 py-2" data-testid="cert">
-              {c.program && <BrandLogo brand={{ name: c.program }} name={c.program} size="sm" decorative />}
-              <Badge tone="brand">{CERT_LABEL[c.category]}</Badge>
-              <span className="font-medium">{c.name}</span>
-              <span className="text-slate-600">{c.member}{c.quantity > 1 ? ` · ×${c.quantity}` : ''}</span>
-              {c.pointCap != null && <span className="text-slate-600">cap {c.pointCap.toLocaleString('en-US')} pts</span>}
-              <Badge tone={c.view.state === 'EXPIRING' ? 'amber' : c.view.state === 'EXPIRED' ? 'red' : c.view.state === 'USED' ? 'slate' : 'green'}>
-                {c.view.state === 'USED' ? 'Used' : c.view.state === 'EXPIRED' ? 'Expired' : c.expiresAt ? `${c.view.state === 'EXPIRING' ? 'Expires in ' : 'Valid ~'}${daysLabel(c.view.daysLeft)}` : 'No expiry'}
-              </Badge>
-              {c.potentialValueCents > 0 && <span className="text-slate-600">{money(c.potentialValueCents)}</span>}
-              <span className="ml-auto flex gap-1">
-                {c.view.state !== 'USED' && c.view.state !== 'EXPIRED' && (
-                  <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => use.mutate(c.id)}>
-                    Mark used
-                  </Button>
-                )}
-                <Button variant="ghost" className="px-2 py-1 text-xs" onClick={() => remove.mutate(c.id)}>
-                  Remove
-                </Button>
-              </span>
-              {(c.restrictions || c.blackout || c.eligible.length > 0) && (
-                <p className="basis-full text-xs text-slate-600">
-                  {c.eligible.length > 0 && `Eligible: ${c.eligible.join(', ')}. `}
-                  {c.blackout && `Blackout: ${c.blackout}. `}
-                  {c.restrictions}
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-// ───────────── status & memberships ─────────────
 
 function StatusAndMemberships() {
   const st = useAuthedQuery<StatusRow[]>(['loyalty', 'status'], '/loyalty/status');
@@ -623,7 +528,8 @@ function Expirations() {
 
 // ───────────── valuation & household ─────────────
 
-function ValuationTab() {
+/** Asset valuation; on the Overview (compact) without the tiles the Overview already shows. */
+function ValuationTab({ compact = false }: { compact?: boolean }) {
   const q = useAuthedQuery<Valuation>(['loyalty', 'valuation'], '/loyalty/valuation');
   if (q.isLoading) return <Spinner />;
   const v = q.data;
@@ -632,15 +538,17 @@ function ValuationTab() {
   const cats: Array<[string, number]> = [['Points and miles', v.byCategory.points], ['Program credits', v.byCategory.programCredits ?? 0], ['Certificates', v.byCategory.certificates], ['Elite status', v.byCategory.status], ['Memberships', v.byCategory.memberships], ['Card benefit credits', v.byCategory.credits]];
   return (
     <div className="space-y-5" data-testid="valuation">
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Current value" value={money(v.currentCents)} />
-        <Stat label="Potential value" value={money(v.potentialCents)} />
-        <Stat label="At-risk value" value={money(v.atRiskCents)} />
-        <Stat label="Expired value" value={money(v.expiredCents)} />
-        <Stat label="Recovered value" value={money(v.recoveredCents)} />
-        <Stat label="Net annual value" value={money(v.annualNetCents)} />
-      </dl>
-      <Panel title="By asset type">
+      {!compact && (
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <Stat label="Current value" value={money(v.currentCents)} />
+          <Stat label="Potential value" value={money(v.potentialCents)} />
+          <Stat label="At-risk value" value={money(v.atRiskCents)} />
+          <Stat label="Expired value" value={money(v.expiredCents)} />
+          <Stat label="Recovered value" value={money(v.recoveredCents)} />
+          <Stat label="Net annual value" value={money(v.annualNetCents)} />
+        </dl>
+      )}
+      <Panel title={compact ? `Asset valuation · net annual value ${money(v.annualNetCents)}` : 'By asset type'}>
         <ul className="space-y-1 text-sm" data-testid="valuation-categories">
           {cats.map(([label, cents]) => (
             <li key={label} className="flex justify-between"><span>{label}</span><span>{money(cents)}</span></li>
@@ -652,6 +560,7 @@ function ValuationTab() {
   );
 }
 
+/** Points per household member (the Household section is for the members themselves). */
 function HouseholdTab() {
   const q = useAuthedQuery<HouseholdView>(['loyalty', 'household'], '/loyalty/household');
   if (q.isLoading) return <Spinner />;
@@ -659,13 +568,7 @@ function HouseholdTab() {
   if (!h) return <ErrorText error={q.error} />;
   return (
     <div className="space-y-5" data-testid="household">
-      <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Combined value" value={money(h.combined.currentCents)} />
-        <Stat label="Combined points" value={h.combined.totalPoints.toLocaleString('en-US')} />
-        <Stat label="At risk" value={money(h.combined.atRiskCents)} />
-        <Stat label="Net annual value" value={money(h.combined.annualNetCents)} />
-      </dl>
-      <Panel title="By member">
+      <Panel title={`By member · ${h.combined.totalPoints.toLocaleString('en-US')} points combined`}>
         <table className="w-full text-sm" data-testid="household-members">
           <thead className="text-left text-xs text-slate-600"><tr><th className="py-1">Member</th><th>Points</th><th>Value</th><th>At Risk</th></tr></thead>
           <tbody>
@@ -806,34 +709,56 @@ export default function LoyaltyPage() {
 }
 
 function LoyaltyTabs() {
-  const [tab, setTab] = useTabParam<Tab>(TABS.map((t) => t.id), 'overview');
+  const [tab] = useTabParam<LoyaltyTab>(LOYALTY_TABS, 'overview');
+  const params = useSearchParams();
+  const router = useRouter();
+  const legacy = LEGACY_LOYALTY_TABS[params?.get('tab') ?? ''];
+  // an old address (a bookmark, a notification, the old second menu): go where that view lives now
+  useEffect(() => {
+    if (legacy) router.replace(legacy);
+  }, [legacy, router]);
+  // a #section on the Overview (#valuation, #expirations, #by-member): scroll to it once it has loaded
+  useEffect(() => {
+    const id = typeof window !== 'undefined' ? window.location.hash.slice(1) : '';
+    if (!id || tab !== 'overview') return;
+    const t = setTimeout(() => document.getElementById(id)?.scrollIntoView?.({ block: 'start' }), 300);
+    return () => clearTimeout(t);
+  }, [tab]);
+  if (legacy) return <Spinner label="Opening the new place for this page" />;
   return (
     <div className="space-y-6" data-testid="loyalty">
-      <PageHeader title="Loyalty assets" subtitle="Points, miles, program credits, certificates, status and memberships for your whole household — with every expiration watched." />
-      <div role="tablist" aria-label="Loyalty" className="flex flex-wrap gap-1 border-b border-slate-200">
-        {TABS.map((t) => (
-          <button key={t.id} role="tab" type="button" aria-selected={tab === t.id} onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`} className={`rounded-t-lg px-3 py-2 text-sm ${tab === t.id ? 'border-b-2 border-brand-600 font-semibold text-brand-800' : 'text-slate-700 hover:bg-slate-100'}`}>
-            {titleCase(t.label)}
-          </button>
-        ))}
+      {/* each view has its own header; nothing above the views is shared but the section tabs (lib/nav.ts) */}
+      <div data-testid={`loyalty-header-${tab}`}>
+        <PageHeader title={LOYALTY_HEADERS[tab].title} subtitle={LOYALTY_HEADERS[tab].subtitle} />
       </div>
       {tab === 'overview' && (
         <>
           <LoyaltySummaryView />
           <Overview />
+          <section id="valuation" aria-label="Asset valuation" className="scroll-mt-24">
+            <ValuationTab compact />
+          </section>
+          <section id="expirations" aria-label="Expirations" className="scroll-mt-24">
+            <Expirations />
+          </section>
+          <section id="by-member" aria-label="By member" className="scroll-mt-24">
+            <HouseholdTab />
+          </section>
+          <p className="text-sm text-slate-600">
+            Certificates are under <Link className="text-brand-700 underline" href="/certificates">Certificates</Link>; award searches under <Link className="text-brand-700 underline" href="/loyalty?tab=award">Planning → Award Planner</Link>; the people themselves under <Link className="text-brand-700 underline" href="/household">Household</Link>.
+          </p>
         </>
       )}
-      {tab === 'miles' && <Points only="miles" />}
-      {tab === 'points' && <Points only="points" />}
+      {tab === 'programs' && <Programs />}
       {tab === 'credits' && <ProgramCreditsTab />}
-      {tab === 'transfers' && <TransferBonuses />}
-      {tab === 'refresh' && <RefreshHealth />}
-      {tab === 'imports' && <ImportsAndConflicts />}
-      {tab === 'certificates' && <Certificates />}
       {tab === 'status' && <StatusAndMemberships />}
-      {tab === 'expirations' && <Expirations />}
-      {tab === 'valuation' && <ValuationTab />}
-      {tab === 'household' && <HouseholdTab />}
+      {tab === 'transfers' && <TransferBonuses />}
+      {tab === 'sync' && (
+        <>
+          <RefreshHealth />
+          <ImportsAndConflicts />
+        </>
+      )}
       {tab === 'award' && <AwardTravel />}
     </div>
   );

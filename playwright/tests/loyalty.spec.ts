@@ -19,7 +19,7 @@ test.describe('Loyalty assets', () => {
     await expect(page.getByTestId('loyalty')).toBeVisible();
     await expect(page.getByText('Nothing tracked yet')).toBeVisible();
 
-    await page.getByTestId('tab-points').click();
+    await page.goto('/loyalty?tab=programs');
     const form = page.getByTestId('add-account');
     await form.locator('#la-custom').fill('Corner Cafe Club');
     await form.locator('#la-balance').fill('5000');
@@ -37,33 +37,34 @@ test.describe('Loyalty assets', () => {
     await noSeriousA11y(page);
   });
 
-  test('LY-02 certificates: add, see "use first", mark used', async ({ page, request }) => {
+  test('LY-02 certificates (in the Certificates section): add, see "use first", mark used', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    await page.goto('/loyalty');
-    await page.getByTestId('tab-certificates').click();
-    await page.locator('#ct-name').fill('IHG free night');
-    await page.locator('#ct-exp').fill(ymd(45));
-    await page.locator('#ct-val').fill('480');
-    await page.getByTestId('save-cert').click();
-    const cert = page.getByTestId('cert').filter({ hasText: 'IHG free night' });
-    await expect(cert).toContainText('Free night');
+    await page.goto('/certificates/free-nights');
+    await page.locator('#cert-name').fill('IHG free night');
+    await page.locator('#cert-exp').fill(ymd(45));
+    await page.locator('#cert-value').fill('480');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    const cert = page.getByTestId('certificate-row').filter({ hasText: 'IHG free night' });
     await expect(cert).toContainText('$480');
+    await noSeriousA11y(page);
+    await page.goto('/certificates/opportunities');
     await expect(page.getByTestId('cert-opportunities')).toContainText('You have a IHG free night expiring in 4');
     await expect(page.getByTestId('cert-opportunities')).toContainText('Potential value: $480.');
-    await noSeriousA11y(page);
-    await cert.getByRole('button', { name: 'Mark used' }).click();
-    await expect(cert).toContainText('Used');
-    await page.getByTestId('tab-valuation').click();
-    await expect(page.getByTestId('valuation')).toContainText('Recovered Value');
-    await expect(page.getByTestId('valuation')).toContainText('$480');
+    await page.goto('/certificates/free-nights');
+    await page.getByTestId('certificate-row').filter({ hasText: 'IHG free night' }).getByRole('button', { name: 'Mark used' }).click();
+    await expect(page.getByTestId('certificate-row').filter({ hasText: 'IHG free night' })).toContainText('used');
+    // valuation is part of the Loyalty overview now
+    await page.goto('/loyalty#valuation');
+    await expect(page.getByTestId('loyalty-overview')).toContainText('Recovered');
+    await expect(page.getByTestId('loyalty-overview')).toContainText('$480');
+    await expect(page.getByTestId('valuation')).toBeVisible();
   });
 
   test('LY-03 status progress and memberships', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    await page.goto('/loyalty');
-    await page.getByTestId('tab-status').click();
+    await page.goto('/loyalty?tab=status');
     await page.locator('#st-prog').fill('Marriott');
     await page.locator('#st-level').fill('Platinum');
     await page.locator('#st-exp').fill(ymd(95));
@@ -90,8 +91,8 @@ test.describe('Loyalty assets', () => {
     const members = await (await request.get('/api/v1/household/members', { headers: H(u.token) })).json();
     const profileId = members[0].id;
     await request.post('/api/v1/loyalty/accounts', { headers: H(u.token), data: { profileId, customName: 'Sky Club Miles', customKind: 'AIRLINE', customCentsPerPoint: 1.5, balance: 90_000, expiresAt: new Date(Date.now() + 20 * DAY).toISOString() } });
-    await page.reload();
-    await page.getByTestId('tab-expirations').click();
+    // expirations are part of the Loyalty overview now
+    await page.goto('/loyalty#expirations');
     const item = page.getByTestId('expiration-item').filter({ hasText: 'Sky Club Miles' });
     await expect(item).toContainText('High risk');
     await expect(item).toContainText('expire in');
@@ -99,7 +100,8 @@ test.describe('Loyalty assets', () => {
     await expect(page.getByTestId('forecast-next30')).toContainText('Sky Club Miles');
     await noSeriousA11y(page);
 
-    await page.getByTestId('tab-award').click();
+    // award travel is Planning → Award Planner, at the same address
+    await page.goto('/loyalty?tab=award');
     await page.locator('#at-dest').fill('Tokyo');
     await page.locator('#at-from').fill(ymd(120));
     await page.locator('#at-to').fill(ymd(130));
@@ -109,8 +111,8 @@ test.describe('Loyalty assets', () => {
     await expect(page.getByTestId('award-travel')).toBeVisible();
     // a custom program has no transfer routes; the plan says so instead of inventing one
     await expect(page.getByText(/No program in reach|Best/i).first()).toBeVisible();
-    await page.getByTestId('tab-household').click();
-    await expect(page.getByTestId('household')).toContainText('Combined Points');
+    await page.goto('/loyalty#by-member');
+    await expect(page.getByTestId('household')).toContainText('Points Combined');
     await expect(page.getByTestId('household-members')).toContainText('90,000');
   });
 });

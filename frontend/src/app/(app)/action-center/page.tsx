@@ -9,8 +9,8 @@ import { useAuthedQuery } from '@/lib/queries';
 
 const SHORTCUTS: Array<[string, string, string]> = [
   ['/offers/expirations', 'Expiring offers', '🏷️'],
-  ['/loyalty?tab=certificates', 'Expiring certificates', '🎟️'],
-  ['/loyalty?tab=expirations', 'Expiring points', '⏳'],
+  ['/certificates/expirations', 'Expiring certificates', '🎟️'],
+  ['/loyalty#expirations', 'Expiring points', '⏳'],
   ['/benefits', 'Unused benefits', '🎁'],
   ['/next-card', 'Recommended applications', '💳'],
   ['/travel', 'Travel opportunities', '✈️'],

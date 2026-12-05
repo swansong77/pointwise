@@ -72,12 +72,11 @@ test.describe('Brand logos', () => {
       await expect(page.getByTestId('card-art').first()).toBeVisible();
       await noSeriousA11y(page);
     }
-    await page.goto('/loyalty');
-    await page.getByTestId('tab-miles').click();
-    await expect(page.getByTestId('miles-tab').getByTestId('brand-logo').first()).toBeVisible();
-    await page.getByTestId('tab-refresh').click();
+    await page.goto('/loyalty?tab=programs&type=airlines');
+    await expect(page.getByTestId('accounts-airlines').getByTestId('brand-logo').first()).toBeVisible();
+    await page.goto('/loyalty?tab=sync');
     await expect(page.getByTestId('refresh-account').getByTestId('brand-logo').first()).toBeVisible();
-    await page.getByTestId('tab-transfers').click();
+    await page.goto('/loyalty?tab=transfers');
     await expect(page.getByTestId('transfer-tab')).toBeVisible();
     await page.goto('/spending');
     await expect(page.getByTestId('mailbox-oauth').locator('[data-brand=gmail]')).toBeVisible();
