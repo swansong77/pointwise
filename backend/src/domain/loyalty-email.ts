@@ -43,6 +43,8 @@ export interface ProgramRule {
   refresh?: { url: string; auto: boolean; note?: string };
   /** how the program's own pages label a balance ("Membership Rewards points"), for page captures; checked after the generic rules */
   balanceLabels?: string[];
+  /** a generic rule for a catalog program with no tuned rules (program-catalog.ts ruleFor): its reads are reviewed */
+  generic?: true;
 }
 
 const T = (...t: string[]) => t;

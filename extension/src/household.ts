@@ -19,9 +19,29 @@ export interface HouseholdMember {
   isPrimary: boolean;
 }
 
+/** One account in the household, as GET /loyalty/ingest/context lists it (older servers send only the first three fields). */
+export interface HouseholdAccount {
+  memberId: string;
+  /** the catalog program (FRONTIER_MILES comes back as F9_FRONTIER); null for a custom program PointWise cannot name */
+  programCode: string | null;
+  accountLast4: string | null;
+  accountId?: string;
+  name?: string;
+  category?: 'AIRLINE' | 'HOTEL' | 'BANK' | 'OTHER';
+  unit?: 'miles' | 'points';
+  /** a program the member typed in PointWise (no registry code) */
+  custom?: boolean;
+  balance?: number;
+  /** when the balance was last read, and how (EXTENSION, EMAIL, MANUAL…) */
+  lastObservedAt?: string | null;
+  lastSource?: string | null;
+  /** readings that wait for the member's decision in PointWise */
+  needsReview?: number;
+}
+
 export interface HouseholdContext {
   members: HouseholdMember[];
-  accounts: Array<{ memberId: string; programCode: string; accountLast4: string | null }>;
+  accounts: HouseholdAccount[];
   loadedAt: string;
 }
 
@@ -45,11 +65,17 @@ export function defaultMember(ctx: HouseholdContext | null | undefined, savedId:
 /** Last 4 characters only, whatever the server sent. */
 const last4 = (s: string | null) => (s ? s.replace(/[^a-z0-9]/gi, '').slice(-4) || null : null);
 
+/** True when the account is of this program (its code or an alias). */
+export const isOf = (a: Pick<HouseholdAccount, 'programCode'>, program: Pick<ProgramInfo, 'code' | 'aliases'>) => !!a.programCode && (a.programCode === program.code || !!program.aliases?.includes(a.programCode));
+
+/** The chosen member's accounts of a program. */
+export const accountsOf = (ctx: HouseholdContext | null | undefined, member: HouseholdMember | null, program: Pick<ProgramInfo, 'code' | 'aliases'>) => (ctx && member ? ctx.accounts.filter((a) => a.memberId === member.id && isOf(a, program)) : []);
+
 /** One line about the chosen member's account of a program, for the popup. */
-export function accountNote(ctx: HouseholdContext | null | undefined, member: HouseholdMember | null, program: Pick<ProgramInfo, 'code' | 'name'>): string {
+export function accountNote(ctx: HouseholdContext | null | undefined, member: HouseholdMember | null, program: Pick<ProgramInfo, 'code' | 'name' | 'aliases'>): string {
   if (!ctx || !member) return '';
-  const mine = ctx.accounts.filter((a) => a.memberId === member.id && a.programCode === program.code);
-  const others = ctx.accounts.filter((a) => a.memberId !== member.id && a.programCode === program.code).map((a) => ctx.members.find((m) => m.id === a.memberId)?.name).filter((n): n is string => !!n);
+  const mine = accountsOf(ctx, member, program);
+  const others = ctx.accounts.filter((a) => a.memberId !== member.id && isOf(a, program)).map((a) => ctx.members.find((m) => m.id === a.memberId)?.name).filter((n): n is string => !!n);
   if (!mine.length) return `${member.name} has no ${program.name} account in PointWise yet${others.length ? ` (${[...new Set(others)].join(', ')} does)` : ''}. Add it in PointWise first.`;
   const shown = mine.map((a) => (last4(a.accountLast4) ? `…${last4(a.accountLast4)}` : 'no number')).join(', ');
   return mine.length === 1 ? `Updates ${member.name}'s account (${shown}).` : `${member.name} has ${mine.length} accounts (${shown}); the page's member number decides which.`;
@@ -76,6 +102,24 @@ export function detectMemberName(text: string): string | null {
 /** Where a refresh result is kept: per member and program. */
 export const statusKey = (memberId: string | null | undefined, code: string) => `${memberId ?? '-'}:${code}`;
 
+const CATEGORIES = new Set(['AIRLINE', 'HOTEL', 'BANK', 'OTHER']);
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+
+/** Keeps only the fields the extension uses, with sane types, and 4 characters of a number at most. */
+function cleanAccount(a: HouseholdAccount): HouseholdAccount {
+  const out: HouseholdAccount = { memberId: a.memberId, programCode: a.programCode, accountLast4: last4(a.accountLast4 ?? null) };
+  if (typeof a.accountId === 'string') out.accountId = a.accountId;
+  if (typeof a.name === 'string') out.name = a.name.slice(0, 80);
+  if (typeof a.category === 'string' && CATEGORIES.has(a.category)) out.category = a.category;
+  if (a.unit === 'miles' || a.unit === 'points') out.unit = a.unit;
+  if (typeof a.custom === 'boolean') out.custom = a.custom;
+  if (typeof a.balance === 'number' && Number.isFinite(a.balance)) out.balance = a.balance;
+  if (a.lastObservedAt !== undefined) out.lastObservedAt = str(a.lastObservedAt, 40) ?? null;
+  if (a.lastSource !== undefined) out.lastSource = str(a.lastSource, 20) ?? null;
+  if (typeof a.needsReview === 'number') out.needsReview = a.needsReview;
+  return out;
+}
+
 /** Reads the household from the member's PointWise server. */
 export async function fetchHousehold(server: string, token: string, now: Date, fetchFn: typeof fetch = fetch): Promise<HouseholdContext | { error: string }> {
   try {
@@ -88,8 +132,8 @@ export async function fetchHousehold(server: string, token: string, now: Date, f
       .filter((m): m is HouseholdMember => !!m && typeof m === 'object' && typeof (m as HouseholdMember).id === 'string' && typeof (m as HouseholdMember).name === 'string')
       .map((m) => ({ id: m.id, name: m.name.slice(0, 60), role: typeof m.role === 'string' ? m.role : 'Other', isPrimary: m.isPrimary === true }));
     const accounts = (Array.isArray(body.accounts) ? body.accounts : [])
-      .filter((a): a is HouseholdContext['accounts'][number] => !!a && typeof a === 'object' && typeof (a as { memberId?: unknown }).memberId === 'string' && typeof (a as { programCode?: unknown }).programCode === 'string')
-      .map((a) => ({ memberId: a.memberId, programCode: a.programCode, accountLast4: last4(a.accountLast4 ?? null) }));
+      .filter((a): a is HouseholdAccount => !!a && typeof a === 'object' && typeof (a as { memberId?: unknown }).memberId === 'string' && (typeof (a as { programCode?: unknown }).programCode === 'string' || (a as { programCode?: unknown }).programCode === null))
+      .map((a) => cleanAccount(a));
     if (!members.length) return { error: 'PointWise returned no household members.' };
     return { members, accounts, loadedAt: now.toISOString() };
   } catch {

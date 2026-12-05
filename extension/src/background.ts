@@ -17,7 +17,11 @@ declare const chrome: {
   scripting: { executeScript(o: { target: { tabId: number }; func: () => string }): Promise<Array<{ result?: string }>> };
   notifications: { create(id: string, o: { type: 'basic'; iconUrl: string; title: string; message: string; requireInteraction?: boolean }): Promise<string>; clear(id: string): Promise<boolean> };
   action: { setBadgeText(o: { text: string }): Promise<void>; setBadgeBackgroundColor(o: { color: string }): Promise<void> };
+  sidePanel?: { setPanelBehavior(o: { openPanelOnActionClick: boolean }): Promise<void> };
 };
+
+// the toolbar icon opens the popup (a card for the open tab); the popup opens the side panel
+void chrome.sidePanel?.setPanelBehavior({ openPanelOnActionClick: false }).catch(() => undefined);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let running = false;
@@ -119,7 +123,7 @@ async function refreshAll(codes: string[], member: CaptureFor | null) {
     const token = saved.token as string | undefined;
     const acked = new Set((saved.acked as string[]) ?? []);
     if (!server || !token) {
-      await setStatus({ code: '-', name: 'Refresh', memberId: member?.householdMemberId ?? null, state: 'failed', message: 'Enter your PointWise address and token in the popup first.', at: new Date().toISOString() });
+      await setStatus({ code: '-', name: 'Refresh', memberId: member?.householdMemberId ?? null, state: 'failed', message: 'Enter your PointWise address and token in the panel (Settings) first.', at: new Date().toISOString() });
       return;
     }
     const list = refreshable(PROGRAMS, codes).filter((p) => acked.has(p.code));

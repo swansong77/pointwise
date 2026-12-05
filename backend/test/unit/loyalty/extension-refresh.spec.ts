@@ -1,6 +1,7 @@
 import { existsSync } from "fs";
 import { join } from "path";
 import { PROGRAM_RULES, parseLoyaltyText, programByCode, programLabelBalance } from "../../../src/domain/loyalty-email";
+import { PROGRAM_CATALOG } from "../../../src/domain/program-catalog";
 
 /* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-explicit-any */
 // The extension lives outside backend/: this suite runs in a full checkout and skips inside the backend container.
@@ -87,8 +88,9 @@ maybe("extension refresh: which programs and which sites", () => {
       expect(r.domains.some((d) => u.hostname === d || u.hostname.endsWith(`.${d}`))).toBe(true);
     }
   });
-  it("the extension's program list matches the backend's", () => {
-    expect(PROGRAMS.filter((p) => p.refresh).map((p) => p.code).sort()).toEqual(PROGRAM_RULES.filter((r) => r.refresh).map((r) => r.programCode).sort());
+  it("the extension's program list matches the backend's: the tuned rules' settings, and the recipes' account pages", () => {
+    expect(PROGRAMS.filter((p) => p.refresh).map((p) => p.code).sort()).toEqual(PROGRAM_CATALOG.filter((p) => p.refresh).map((p) => p.code).sort());
+    for (const r of PROGRAM_RULES.filter((x) => x.refresh)) expect(PROGRAMS.find((p) => p.code === r.programCode)?.refresh).toEqual(r.refresh);
   });
 });
 

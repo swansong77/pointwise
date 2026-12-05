@@ -1,23 +1,5 @@
-body { font: 13px system-ui, sans-serif; width: 340px; margin: 12px; color: #0f172a; }
-h1 { font-size: 15px; margin: 0 0 6px; }
-.note { color: #334155; margin: 0 0 10px; }
-label { display: block; margin: 8px 0 2px; font-weight: 600; }
-.check { font-weight: 400; display: flex; gap: 6px; align-items: flex-start; }
-input[type=url], input[type=password], select { width: 100%; box-sizing: border-box; padding: 6px; border: 1px solid #94a3b8; border-radius: 6px; }
-button { margin-top: 10px; width: 100%; padding: 8px; border: 0; border-radius: 6px; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; }
-button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
-#status { min-height: 1.4em; margin: 8px 0 0; }
-#status.ok { color: #047857; } #status.error { color: #b91c1c; } #status.info { color: #334155; }
-h2 { font-size: 14px; margin: 16px 0 4px; border-top: 1px solid #e2e8f0; padding-top: 12px; }
-.note.muted { color: #64748b; }
-#refresh-status { list-style: none; padding: 0; margin: 8px 0 0; font-size: 12px; }
-#refresh-status li { margin: 4px 0; }
-#refresh-status li.ok { color: #047857; } #refresh-status li.error { color: #b91c1c; } #refresh-status li.info { color: #334155; }
-.row { display: flex; gap: 6px; align-items: center; }
-.row select { flex: 1; }
-button.small { width: auto; margin-top: 0; padding: 6px 10px; }
-button.secondary { background: #e2e8f0; color: #0f172a; }
-.mismatch { margin-top: 8px; padding: 8px; border: 1px solid #f59e0b; border-radius: 6px; background: #fffbeb; }
-.mismatch p { margin: 0 0 4px; color: #78350f; }
-.mismatch button { margin-top: 6px; }
-.acct { display: block; margin-left: 22px; font-size: 11px; color: #64748b; }
+/* The popup: one card for the open tab; everything else lives in the side panel (panel.css). */
+html, body { width: 320px; }
+main { display: grid; gap: 10px; }
+button.wide { width: 100%; }
+#who { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

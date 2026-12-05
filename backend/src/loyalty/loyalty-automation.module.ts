@@ -2,7 +2,8 @@ import { Body, Controller, Delete, Get, Headers, HttpCode, Injectable, Module, P
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { ObservationOutcome } from '@prisma/client';
-import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { PrismaService } from '../common/prisma.service';
 import { TokensService } from '../ai/ai.controller';
@@ -10,7 +11,8 @@ import { BenefitAuditModule, BenefitAuditService } from '../benefit-audit/benefi
 import { MailboxCoreModule } from '../mailbox/mailbox.module';
 import { MailboxService } from '../mailbox/mailbox.service';
 import { NotificationsModule, NotificationsService } from '../notifications/notifications.service';
-import { parseLoyaltyEmail, parseLoyaltyText, PROGRAM_RULES, programByCode, ParsedObservation } from '../domain/loyalty-email';
+import { parseLoyaltyEmail, parseLoyaltyText, programByCode, ParsedObservation, ProgramRule } from '../domain/loyalty-email';
+import { catalogByCode, catalogForName, genericRule, readFields, ruleFor } from '../domain/program-catalog';
 import { memberMismatch, memberRole } from '../domain/loyalty-member';
 import { parseLoyaltyStatement } from '../domain/loyalty-statement';
 import { extractPdfLines } from '../spend/pdf-extract';
@@ -21,6 +23,15 @@ import { creditsFor, LoyaltyCoreModule } from './loyalty.module';
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const week = (d: Date) => `${d.getUTCFullYear()}-W${String(Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86_400_000 + 1) / 7)).padStart(2, '0')}`;
+
+/** What the member confirmed or corrected in the extension's review form (a partial or generic reading). */
+export class ReviewFieldsDto {
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) balance?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) statusLevel?: string;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() statusDeadline?: string;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() expiresAt?: string;
+  @ApiPropertyOptional({ description: 'kept only when the account has no number yet; last 4 characters at most' }) @IsOptional() @IsString() @MaxLength(8) accountLast4?: string;
+}
 
 export class SnapshotDto {
   @ApiProperty({ description: 'registry program code, e.g. MAR_BONVOY' }) @IsString() @MinLength(2) @MaxLength(40) program: string;
@@ -35,6 +46,13 @@ export class SnapshotDto {
   @ApiPropertyOptional({ description: 'the role the extension showed for that member (Me, Spouse…): a hint for messages only' }) @IsOptional() @IsString() @MaxLength(30) householdMemberRole?: string;
   @ApiPropertyOptional({ description: 'a first name the page greets ("Hi, Sam"): checked against the chosen member' }) @IsOptional() @IsString() @MaxLength(60) detectedMemberName?: string;
   @ApiPropertyOptional({ description: 'save to the chosen member even though the page looks like another member\'s' }) @IsOptional() @IsBoolean() confirmMember?: boolean;
+  @ApiPropertyOptional({ description: 'update this account (GET /loyalty/ingest/context lists them): a custom program, or one of several accounts' }) @IsOptional() @IsUUID() accountId?: string;
+  @ApiPropertyOptional({ description: 'read the page and say what was found, without saving anything' }) @IsOptional() @IsBoolean() preview?: boolean;
+  @ApiPropertyOptional({ description: 'values the member confirmed or typed in the review form; saved as their own entry', type: () => ReviewFieldsDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ReviewFieldsDto)
+  fields?: ReviewFieldsDto;
 }
 
 export class EmailSampleDto {
@@ -62,6 +80,18 @@ interface Upload {
   buffer: Buffer;
   size: number;
   originalname: string;
+}
+
+/** The review form's values as observations (the account number is not one: it is kept separately, when missing). */
+function reviewObservations(f: ReviewFieldsDto | undefined, when: Date): ParsedObservation[] {
+  if (!f) return [];
+  const out: ParsedObservation[] = [];
+  const add = (field: string, value: unknown) => out.push({ entity: 'ACCOUNT', field, value, rule: 'review.member', ruleConfidence: 100, observedAt: when });
+  if (f.balance != null) add('balance', f.balance);
+  if (f.statusLevel?.trim()) add('statusLevel', f.statusLevel.trim());
+  if (f.statusDeadline) add('statusDeadline', new Date(f.statusDeadline));
+  if (f.expiresAt) add('expiresAt', new Date(f.expiresAt));
+  return out;
 }
 
 const preview = (obs: ParsedObservation[]) => obs.map((o) => ({ entity: o.entity, field: o.field, value: o.value, rule: o.rule, ruleConfidence: o.ruleConfidence }));
@@ -93,7 +123,7 @@ export class LoyaltyIngestController {
   @Public()
   @Get('ingest/context')
   async context(@Headers('authorization') auth: string | undefined) {
-    return this.auto.extensionContext(await this.extensionUser(auth), PROGRAM_RULES.map((r) => r.programCode));
+    return this.auto.extensionContext(await this.extensionUser(auth));
   }
 
   /**
@@ -109,27 +139,61 @@ export class LoyaltyIngestController {
   @HttpCode(200)
   async snapshot(@Headers('authorization') auth: string | undefined, @Body() dto: SnapshotDto) {
     const userId = await this.extensionUser(auth);
-    const program = programByCode(dto.program.toUpperCase());
-    if (!program) throw new BadRequestException(`Unknown program "${dto.program}"`);
+    // an account the extension chose (a custom program, or one of several): it must be this household's
+    const target = dto.accountId ? await this.auto.accountInHousehold(userId, dto.accountId) : null;
+    if (dto.accountId && !target) throw new BadRequestException('That account is not in your household. Reload the household in the extension.');
+    if (target && dto.householdMemberId && target.profileId !== dto.householdMemberId) throw new BadRequestException('That account belongs to another household member. Choose that member in the extension.');
+    const rule = this.ruleForCapture(dto.program, target);
+    if (!rule) throw new BadRequestException(`Unknown program "${dto.program}"`);
     const when = dto.capturedAt ? new Date(dto.capturedAt) : new Date();
-    const parsed = parseLoyaltyText(program, '', dto.text, when);
-    if (!parsed.observations.length) return { accepted: false, reason: 'Nothing recognisable on this page. Open the page that shows your balance and status, then capture again.', rules: [] as string[] };
+    const parsed = parseLoyaltyText(rule, '', dto.text, when);
     const digits = dto.memberDigits ?? parsed.memberDigits ?? null;
+    const read = readFields(rule, parsed.observations, digits);
+    const manual = reviewObservations(dto.fields, when);
+    const base = { programName: rule.name, program: rule.programCode, parsed: read.fields, complete: read.complete, generic: rule.generic === true, rules: parsed.rules, unverifiedParser: true };
+    if (dto.preview) return { accepted: false, preview: true, ...base };
+    if (!parsed.observations.length && !manual.length && !dto.fields?.accountLast4) return { accepted: false, review: true, reason: 'Nothing recognisable on this page. Open the page that shows your balance and status, then capture again; or enter what it shows and save.', ...base };
+    // a partial or generic reading waits for the member's review (the extension shows the form, then sends `fields`)
+    if (!read.complete && !dto.fields) return { accepted: false, review: true, reason: `Only part of the page could be read${rule.generic ? ` (no tuned rules for ${rule.name} yet)` : ''}. Check the values and save.`, ...base };
     let member: { id: string; nickname: string } | null = null;
-    if (dto.householdMemberId) {
-      const ctx = await this.auto.memberAndAccounts(userId, dto.householdMemberId, program.programCode);
+    const profileId = dto.householdMemberId ?? target?.profileId ?? null;
+    if (profileId) {
+      const ctx = await this.auto.memberAndAccounts(userId, profileId, rule.programCode);
       if (!ctx) throw new BadRequestException('That household member is not in your household. Reload the members in the extension.');
       member = ctx.member;
-      const mismatch = dto.confirmMember ? null : memberMismatch({ selected: ctx.member, members: ctx.members, accounts: ctx.accounts, programName: program.name, pageDigits: digits, detectedName: dto.detectedMemberName });
-      if (mismatch) return { accepted: false, mismatch: { memberId: mismatch.memberId, memberName: mismatch.memberName, memberRole: memberRole(ctx.members.find((m) => m.id === mismatch.memberId)!) }, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${ctx.member.nickname}.`, rules: parsed.rules };
+      const mismatch = dto.confirmMember ? null : memberMismatch({ selected: ctx.member, members: ctx.members, accounts: ctx.accounts, programName: rule.name, pageDigits: digits, detectedName: dto.detectedMemberName });
+      if (mismatch) return { accepted: false, mismatch: { memberId: mismatch.memberId, memberName: mismatch.memberName, memberRole: memberRole(ctx.members.find((m) => m.id === mismatch.memberId)!) }, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${ctx.member.nickname}.`, ...base };
     }
     // the member is part of the evidence: the same page text for two members is two captures
-    const evidenceHash = evidenceHashOf('ext', program.programCode, member?.id ?? '', dto.pageHash ?? evidenceHashOf(dto.text));
-    const r = await this.ingest.apply({ userId, programCode: program.programCode, sourceType: 'EXTENSION', method: 'extension', evidenceHash, memberDigits: digits, profileId: member?.id ?? null, now: new Date() }, parsed.observations);
-    let unmatched = r.unmatched;
-    if (unmatched && member && unmatched.startsWith('No ')) unmatched = `${member.nickname} has no ${program.name} account yet. Add it in PointWise (Loyalty → Add account), then try again.`;
-    if (unmatched && !member && unmatched.startsWith('More than one')) unmatched = `More than one household member has ${program.name}, and this page does not show whose it is. Choose the household member in the extension, then capture again.`;
-    return { accepted: true, ...r, unmatched, member: member ? { id: member.id, name: member.nickname } : null, programName: program.name, rules: parsed.rules, unverifiedParser: true };
+    const evidenceHash = evidenceHashOf('ext', rule.programCode, member?.id ?? '', target?.id ?? '', dto.pageHash ?? evidenceHashOf(dto.text));
+    // a field the member typed replaces what was read for it
+    const typed = new Set(manual.map((o) => o.field));
+    const observed = parsed.observations.filter((o) => !(o.entity === 'ACCOUNT' && typed.has(o.field)) && !(o.entity === 'STATUS' && typed.has('statusLevel')));
+    const ctx = { userId, programCode: rule.programCode, memberDigits: digits, profileId: member?.id ?? null, accountId: target?.id, now: new Date() };
+    const r = await this.ingest.apply({ ...ctx, sourceType: 'EXTENSION', method: 'extension', evidenceHash }, observed);
+    const accountId = r.accountId ?? target?.id ?? null;
+    let reviewed: typeof r | null = null;
+    if (manual.length) {
+      // the member's own values: saved as their entry (force), so they stand until a newer reading
+      reviewed = await this.ingest.apply({ ...ctx, accountId: accountId ?? undefined, sourceType: 'MANUAL', method: 'extension-review', evidenceHash: evidenceHashOf(evidenceHash, 'review', JSON.stringify(dto.fields)), force: true }, manual);
+    }
+    const last4Kept = dto.fields?.accountLast4 && (accountId ?? reviewed?.accountId) ? await this.auto.setLast4IfEmpty(userId, (accountId ?? reviewed?.accountId)!, dto.fields.accountLast4) : false;
+    let unmatched = r.unmatched && observed.length ? r.unmatched : (reviewed?.unmatched ?? null);
+    if (unmatched && member && unmatched.startsWith('No ')) unmatched = `${member.nickname} has no ${rule.name} account yet. Add it in PointWise (Loyalty → Add account), then try again.`;
+    if (unmatched && !member && unmatched.startsWith('More than one')) unmatched = `More than one household member has ${rule.name}, and this page does not show whose it is. Choose the household member in the extension, then capture again.`;
+    const sum = (k: 'applied' | 'confirmed' | 'kept' | 'conflicts') => r[k] + (reviewed?.[k] ?? 0);
+    return { accepted: true, ...r, accountId: accountId ?? reviewed?.accountId ?? null, applied: sum('applied'), confirmed: sum('confirmed'), kept: sum('kept'), conflicts: sum('conflicts'), reviewed: manual.length, last4Kept, unmatched, member: member ? { id: member.id, name: member.nickname } : null, ...base };
+  }
+
+  /** The parsing rules for a capture: the catalog program (code or alias), else the account's program, else a generic rule for a custom account. */
+  private ruleForCapture(code: string, target: { customName: string | null; program: { code: string; name: string } | null; currency: { code: string; name: string } | null } | null): ProgramRule | null {
+    const cat = catalogByCode(code) ?? (target ? (catalogByCode(target.program?.code ?? target.currency?.code) ?? catalogForName(target.customName)) : null);
+    if (cat) return ruleFor(cat);
+    const tuned = programByCode(code.toUpperCase());
+    if (tuned) return tuned;
+    if (!target) return null;
+    const name = target.program?.name ?? target.currency?.name ?? target.customName ?? 'Custom program';
+    return genericRule({ code: target.program?.code ?? target.currency?.code ?? 'CUSTOM', name, unit: /\bmiles?\b|skypass/i.test(name) ? 'miles' : 'points', domains: [], tiers: [] });
   }
 
   @ApiBearerAuth()
