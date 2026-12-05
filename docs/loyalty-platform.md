@@ -41,6 +41,7 @@ Output: expiry date, days left, points at risk, **risk score 0–100** (by days 
 | Memberships | same | expiry wording ("Global Entry expires in 6 months."), renewal window per kind, card credit that can pay for renewal |
 | Transfer bonuses | `transfer-bonus.ts` | history stats (count, average, max, interval, seasonality), advice: transfer now (at or above average) / wait (below average, or one is due) / none expected / no data; effective ¢ per point |
 | Valuation | `loyalty-valuation.ts` | **current, potential, at-risk, expired, recovered, net annual** by asset type and by member (definitions in the file header) |
+| Certificate value | `loyalty-assets.ts` `certWorth` | the value entered, else an **estimate** (a free night up to its point cap, from the cap field, "35K" in its name or "up to 40k points" in its restrictions, or a Hyatt "Cat 1-4" night at that category's standard price, at the program's ¢ per point), else **no value yet**. A certificate with no value is still counted; the Overview says how many have none. |
 | Forecast | same | next 30 / 90 / 180 days / year / two years across points, certificates, status, memberships, travel credits; past-due listed separately |
 | Award trip | `award-trip.ts` | coarse price estimate (flagged), ranking of programs by coverage, cost, expiring points used, preferences, active bonus, transfer time vs departure; certificate matching |
 
@@ -50,7 +51,13 @@ Output: expiry date, days left, points at risk, **risk score 0–100** (by days 
 
 ## 5. UI
 
-`/loyalty` with the eight dashboards as tabs: Loyalty dashboard, Points (accounts, history chart, activity), Certificates, Status & memberships, Expirations (risk, preservation, forecast), Asset valuation, Household, Award travel (trip evaluation, transfer bonuses).
+`/loyalty` has one level of navigation (docs/navigation-review.md): Overview, Programs & Balances, Program Credits, Status & Memberships, Transfer Bonuses, Sync & Imports. Certificates are their own section; award travel is under Planning.
+
+**The Overview's numbers and how they relate:**
+- **Tiles** (`loyalty-summary.ts`): bank programs, airlines, hotels, other programs, certificates (count, how many have no value yet, and how much is estimated), program credits, cash back (available + pending). **Everything** is those tiles added up, and equals the By member totals added up.
+- **Current value** (`loyalty-valuation.ts`) = Everything − pending cash back + elite status value + memberships (pro-rated) + unused card benefit credits. The Overview prints this line with your numbers.
+- **Potential value** = current + pending points + pending cash back + status value still within reach.
+- **At risk**: points expiring within 180 days, certificates within 90, statuses unlikely to renew, memberships within 90. **Expired**: points and certificates that lapsed. **Recovered**: certificates used and points redeemed in the last year.
 
 ## 6. Limits
 

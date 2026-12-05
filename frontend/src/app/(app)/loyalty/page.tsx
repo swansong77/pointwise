@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useTabParam } from '@/lib/use-tab-param';
 import { accountOfType, LEGACY_LOYALTY_TABS, LOYALTY_HEADERS, LOYALTY_TABS, PROGRAM_TYPES, programTypeOf, type LoyaltyTab, type ProgramType } from '@/lib/loyalty-nav';
 import { LoyaltySummaryView, ProgramDirectory } from '@/components/loyalty-tracker';
+import type { LoyaltySummary } from '@/lib/loyalty-tracker';
 import { ProgramCreditsTab } from '@/components/loyalty-credits';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { money, shortDate } from '@/lib/format';
@@ -76,6 +77,7 @@ function MemberSelect({ id, value, onChange }: { id: string; value: string; onCh
 
 function Overview() {
   const q = useAuthedQuery<Dashboard>(['loyalty', 'dashboard'], '/loyalty/dashboard');
+  const summary = useAuthedQuery<LoyaltySummary>(['loyalty', 'summary'], '/loyalty/summary');
   if (q.isLoading) return <Spinner />;
   const d = q.data;
   if (!d) return <ErrorText error={q.error} />;
@@ -90,6 +92,16 @@ function Overview() {
         <Stat label="Expired" value={money(v.expiredCents)} />
         <Stat label="Recovered" value={money(v.recoveredCents)} tone="text-emerald-700" />
       </dl>
+      {summary.data && (
+        <p className="text-xs text-slate-600" data-testid="value-reconciliation">
+          {/* how the two headline numbers relate (loyalty-valuation.ts): nothing unexplained between them */}
+          Current value {money(v.currentCents)} = Everything {money(summary.data.totals.totalCents)}
+          {summary.data.cashback.pendingCents ? ` − pending cash back ${money(summary.data.cashback.pendingCents)}` : ''}
+          {v.byCategory.status ? ` + elite status ${money(v.byCategory.status)}` : ''}
+          {v.byCategory.memberships ? ` + memberships ${money(v.byCategory.memberships)}` : ''}
+          {v.byCategory.credits ? ` + unused card credits ${money(v.byCategory.credits)}` : ''}. Potential value adds pending points and cash back, and status still within reach. Certificates with no value entered count at an estimate from their point cap when there is one.
+        </p>
+      )}
       <HealthPanel />
       {empty && <EmptyState title="Nothing tracked yet">Add your loyalty accounts on the Points tab, then certificates, status and memberships. PointWise will watch every expiration for you.</EmptyState>}
       {d.expiringAccounts.length > 0 && (
@@ -535,7 +547,7 @@ function ValuationTab({ compact = false }: { compact?: boolean }) {
   const v = q.data;
   if (!v) return <ErrorText error={q.error} />;
   // program credits are cash held with a program, apart from points (an estimate) and from card benefit credits
-  const cats: Array<[string, number]> = [['Points and miles', v.byCategory.points], ['Program credits', v.byCategory.programCredits ?? 0], ['Certificates', v.byCategory.certificates], ['Elite status', v.byCategory.status], ['Memberships', v.byCategory.memberships], ['Card benefit credits', v.byCategory.credits]];
+  const cats: Array<[string, number]> = [['Points and miles', v.byCategory.points], ['Program credits', v.byCategory.programCredits ?? 0], ['Certificates', v.byCategory.certificates], ['Cash back', v.byCategory.cashback ?? 0], ['Elite status', v.byCategory.status], ['Memberships', v.byCategory.memberships], ['Card benefit credits', v.byCategory.credits]];
   return (
     <div className="space-y-5" data-testid="valuation">
       {!compact && (

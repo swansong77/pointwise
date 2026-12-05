@@ -90,6 +90,27 @@ describe('household summary', () => {
     wrap(<LoyaltySummaryView only="airlines" />);
     expect((await screen.findByTestId('summary-airlines')).textContent).toContain('No airline programs recorded yet.');
   });
+
+  it('every line of Everything has a tile; certificates show their count and how many have no value yet', async () => {
+    const summary = {
+      ...SUMMARY,
+      certificates: { count: 9, valueCents: 158_600, estimatedCents: 158_600, unvaluedCount: 6, byCategory: [] },
+      byMember: [
+        { member: 'Alex', pointsValueCents: 1, certificatesValueCents: 0, certificatesCount: 5, certificatesUnvalued: 5, cashbackCents: 0, totalCents: 1 },
+        { member: 'Sam', pointsValueCents: 1, certificatesValueCents: 158_600, certificatesCount: 4, certificatesUnvalued: 1, cashbackCents: 0, totalCents: 1 },
+      ],
+      totals: { ...SUMMARY.totals, otherCents: 5_392, certificatesCents: 158_600, totalCents: 638_992 },
+    };
+    stub((u) => (u.includes('/loyalty/summary') ? ok(summary) : null));
+    wrap(<LoyaltySummaryView />);
+    await screen.findByTestId('loyalty-summary');
+    expect(screen.getByTestId('summary-tile-other-programs').textContent).toContain('$53.92');
+    expect(screen.getByTestId('summary-tile-certificates').textContent).toBe('Certificates$1,5869 certificates, 6 with no value yet · $1,586 estimated');
+    expect(screen.getByTestId('summary-tile-cash-back').textContent).toContain('$10 pending');
+    const byMember = screen.getByText('Alex').closest('li')!.textContent;
+    expect(byMember).toContain('certificates $0 (5 certificates, none valued yet)');
+    expect(screen.getByText('Sam').closest('li')!.textContent).toContain('certificates $1,586 (4 certificates, 1 with no value yet)');
+  });
 });
 
 describe('certificates by kind', () => {

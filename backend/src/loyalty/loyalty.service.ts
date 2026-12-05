@@ -8,7 +8,7 @@ import { refreshConfidence, SourceType } from '../domain/loyalty-provenance';
 import { decryptSecret, encryptSecret } from '../common/crypto';
 import { alertText, ExpiryPrediction, lotsFromEvents, predictExpiration, preservationAdvice } from '../domain/loyalty-expiration';
 import { growthSummary, monthlyHistory, trackingTotals } from '../domain/loyalty-tracking';
-import { Cert, certificateOpportunities, certState, certValueCents, isLive, checkFreeNight, Elite, eliteView, Member, membershipView, renewalCreditSuggestion, Stay } from '../domain/loyalty-assets';
+import { Cert, certificateEstimateCents, certificateOpportunities, certState, certValueCents, certWorth, isLive, checkFreeNight, Elite, eliteView, Member, membershipView, renewalCreditSuggestion, Stay } from '../domain/loyalty-assets';
 import { buildForecast, ForecastItem, valueAssets, ValuedAccount, ValuedCert, ValuedMembership, ValuedStatus } from '../domain/loyalty-valuation';
 import { bonusAdvice, bonusStats, BonusStats } from '../domain/transfer-bonus';
 import { AwardOption, estimateAwardPoints, matchCertificates, rankAwardOptions, Region, TripInput } from '../domain/award-trip';
@@ -330,12 +330,15 @@ export class LoyaltyService {
 
   // ───────────── certificates ─────────────
 
-  private certDomain(c: Prisma.LoyaltyCertificateGetPayload<{ include: { profile: { select: { nickname: true } }; program: { select: { name: true } } } }>): Cert & { memberId: string; usedAt: Date | null } {
-    return { id: c.id, category: c.category, name: c.name, program: c.program?.name ?? c.programName ?? null, member: c.profile.nickname, memberId: c.profileId, status: c.status, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, pointCap: c.pointCap, eligible: c.eligible, blackout: c.blackout, restrictions: c.restrictions, transferable: c.transferable, potentialValueCents: c.potentialValueCents, valueCents: c.valueCents, usedAt: c.usedAt };
+  private certDomain(c: Prisma.LoyaltyCertificateGetPayload<{ include: { profile: { select: { nickname: true } }; program: { select: { name: true; centsPerPoint: true } } } }>): Cert & { memberId: string; usedAt: Date | null } {
+    const cert: Cert & { memberId: string; usedAt: Date | null } = { id: c.id, category: c.category, name: c.name, program: c.program?.name ?? c.programName ?? null, member: c.profile.nickname, memberId: c.profileId, status: c.status, quantity: c.quantity, issuedAt: c.issuedAt, expiresAt: c.expiresAt, pointCap: c.pointCap, eligible: c.eligible, blackout: c.blackout, restrictions: c.restrictions, transferable: c.transferable, potentialValueCents: c.potentialValueCents, valueCents: c.valueCents, usedAt: c.usedAt };
+    // no value entered: what it is likely worth (a free night up to its point cap, at the program's ¢ per point)
+    cert.estimatedValueCents = certificateEstimateCents(cert, c.program ? Number(c.program.centsPerPoint) : null);
+    return cert;
   }
 
   private async certRows(userId: string) {
-    return this.prisma.loyaltyCertificate.findMany({ where: { userId }, include: { profile: { select: { nickname: true } }, program: { select: { name: true } } }, orderBy: [{ expiresAt: 'asc' }] });
+    return this.prisma.loyaltyCertificate.findMany({ where: { userId }, include: { profile: { select: { nickname: true } }, program: { select: { name: true, centsPerPoint: true } } }, orderBy: [{ expiresAt: 'asc' }] });
   }
 
   async certificates(userId: string, category?: string, now = new Date()) {
@@ -442,7 +445,7 @@ export class LoyaltyService {
   }
 
   private async ownedCert(userId: string, id: string) {
-    const c = await this.prisma.loyaltyCertificate.findFirst({ where: { id, userId }, include: { profile: { select: { nickname: true } }, program: { select: { name: true } } } });
+    const c = await this.prisma.loyaltyCertificate.findFirst({ where: { id, userId }, include: { profile: { select: { nickname: true } }, program: { select: { name: true, centsPerPoint: true } } } });
     if (!c) throw new NotFoundException('Certificate not found');
     return c;
   }
@@ -606,12 +609,12 @@ export class LoyaltyService {
   // ───────────── valuation, forecast, household ─────────────
 
   async valuation(userId: string, credits: CreditInfo[] = [], now = new Date()) {
-    const [accts, certRows, statusList, memberList] = await Promise.all([this.accounts(userId, now), this.certRows(userId), this.statuses(userId, now), this.memberships(userId, [], now)]);
+    const [accts, certRows, statusList, memberList, cashback] = await Promise.all([this.accounts(userId, now), this.certRows(userId), this.statuses(userId, now), this.memberships(userId, [], now), this.cashbackAccounts(userId)]);
     const valued: ValuedAccount[] = accts.filter((a) => a.active).map((a) => ({ id: a.id, member: a.member, memberId: a.profileId, program: a.programName, unit: a.unit, balance: a.balance, pending: a.pendingBalance, centsPerPoint: a.centsPerPoint, prediction: a.prediction, expiredPoints: a.expiredPoints, redeemedPoints: a.redeemedPoints }));
     const certs: ValuedCert[] = certRows.map((c) => this.certDomain(c));
     const statuses: ValuedStatus[] = statusList.filter((s) => s.current).map((s) => ({ id: s.id, program: s.program, level: s.level, member: s.member, memberId: s.memberId, periodStart: s.periodStart, expiresAt: s.expiresAt, metric: s.metric, progress: s.progress, required: s.required, maintained: s.maintained, valueCents: s.valueCents, view: s.view }));
     const memberships = memberList.map((m) => ({ id: m.id, kind: m.kind, name: m.name, member: m.member, memberId: m.memberId, expiresAt: m.expiresAt, renewalAt: m.renewalAt, renewalCostCents: m.renewalCostCents, autoRenew: m.autoRenew, annualValueCents: m.annualValueCents })) as ValuedMembership[];
-    return valueAssets({ now, accounts: valued, certificates: certs, statuses, memberships, unusedCreditsCents: credits.reduce((s, c) => s + c.remainingCents, 0) });
+    return valueAssets({ now, accounts: valued, certificates: certs, statuses, memberships, unusedCreditsCents: credits.reduce((s, c) => s + c.remainingCents, 0), cashback: cashback.map((c) => ({ memberId: c.memberId, member: c.member, balanceCents: c.balanceCents, pendingCents: c.pendingCents })) });
   }
 
   async forecast(userId: string, credits: CreditInfo[] = [], now = new Date()) {
@@ -644,7 +647,10 @@ export class LoyaltyService {
     const [accounts, certificates, cashback] = await Promise.all([this.accounts(userId, now), this.certificates(userId, undefined, now), this.cashbackAccounts(userId)]);
     return buildLoyaltySummary(
       accounts.filter((a) => a.active).map((a) => ({ program: a.programName, code: a.programCode, kind: a.kind, isBank: a.isBankCurrency, member: a.member, balance: a.balance, unit: a.unit, valueCents: a.valueCents })),
-      certificates.filter((c) => isLive(c.view)).map((c) => ({ category: c.category, member: c.member, quantity: c.quantity, valueCents: certValueCents(c), program: c.program })),
+      certificates.filter((c) => isLive(c.view)).map((c) => {
+        const w = c.category === 'TRAVEL_CREDIT' ? { cents: certValueCents(c), basis: 'ENTERED' as const } : certWorth(c);
+        return { category: c.category, member: c.member, quantity: c.quantity, valueCents: w.cents, basis: w.basis, program: c.program };
+      }),
       cashback.map((c) => ({ site: c.site, member: c.member, balanceCents: c.balanceCents, pendingCents: c.pendingCents })),
     );
   }

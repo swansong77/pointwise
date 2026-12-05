@@ -14,6 +14,7 @@ import {
   BAND_LABEL,
   BUCKET_LABEL,
   CashbackRow,
+  certificateCountLine,
   daysText,
   ExpiryDashboard,
   ExpiryItem,
@@ -166,22 +167,26 @@ export function LoyaltySummaryView({ only }: { only?: 'bank' | 'hotels' | 'airli
   if (only === 'bank') return <Panel title="Bank rewards" data-testid="summary-bank"><ProgramTable rows={s.bank} empty="No transferable bank points recorded yet." /></Panel>;
   if (only === 'hotels') return <Panel title="Hotel points" data-testid="summary-hotels"><ProgramTable rows={s.hotels} empty="No hotel programs recorded yet." /></Panel>;
   if (only === 'airlines') return <Panel title="Airline miles" data-testid="summary-airlines"><ProgramTable rows={s.airlines} empty="No airline programs recorded yet." /></Panel>;
-  const tiles: Array<[string, number]> = [
+  // every line of Everything has a tile, so the tiles add up to it (other programs included)
+  const c = s.certificates;
+  const tiles: Array<[string, number, string?]> = [
     ['Bank programs', s.totals.bankCents],
     ['Airlines', s.totals.airlinesCents],
     ['Hotels', s.totals.hotelsCents],
-    ['Certificates', s.totals.certificatesCents],
+    ['Other programs', s.totals.otherCents],
+    ['Certificates', s.totals.certificatesCents, `${certificateCountLine(c.count, c.unvaluedCount)}${c.estimatedCents ? ` · ${money(c.estimatedCents)} estimated` : ''}`],
     ['Program credits', s.totals.creditsCents ?? 0],
-    ['Cash back', s.totals.cashbackCents],
-    ['Everything', s.totals.totalCents],
+    ['Cash back', s.totals.cashbackCents, s.cashback.pendingCents ? `${money(s.cashback.pendingCents)} pending` : undefined],
+    ['Everything', s.totals.totalCents, 'the tiles added up'],
   ];
   return (
     <div className="space-y-4" data-testid="loyalty-summary">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
-        {tiles.map(([label, cents]) => (
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-8">
+        {tiles.map(([label, cents, note]) => (
           <div key={label} className="rounded-xl border border-slate-200 bg-white p-3" data-testid={`summary-tile-${label.toLowerCase().replace(/ /g, '-')}`}>
             <p className="text-xs text-slate-600">{label}</p>
             <p className="mt-1 text-lg font-semibold tabular-nums">{money(cents)}</p>
+            {note && <p className="mt-0.5 text-xs text-slate-500">{note}</p>}
           </div>
         ))}
       </div>
@@ -196,7 +201,8 @@ export function LoyaltySummaryView({ only }: { only?: 'bank' | 'hotels' | 'airli
             <li key={m.member} className="flex flex-wrap justify-between gap-2 py-2">
               <span className="font-medium">{m.member}</span>
               <span className="text-slate-700">
-                points {money(m.pointsValueCents)} · credits {money(m.creditsCents ?? 0)} · certificates {money(m.certificatesValueCents)} · cash back {money(m.cashbackCents)} · <strong>{money(m.totalCents)}</strong>
+                points {money(m.pointsValueCents)} · credits {money(m.creditsCents ?? 0)} · certificates {money(m.certificatesValueCents)}
+                {m.certificatesCount ? ` (${certificateCountLine(m.certificatesCount, m.certificatesUnvalued)})` : ''} · cash back {money(m.cashbackCents)} · <strong>{money(m.totalCents)}</strong>
               </span>
             </li>
           ))}
