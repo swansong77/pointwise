@@ -18,7 +18,7 @@ test.describe('Loyalty automation', () => {
     await request.post('/api/v1/loyalty/accounts', { headers: H(u.token), data: { profileId: members[0].id, customName: 'Auto Miles', customKind: 'AIRLINE', balance: 50_000 } });
     await page.reload();
     await expect(page.getByTestId('health-score')).toBeVisible();
-    await page.getByTestId('tab-refresh').click();
+    await page.goto('/loyalty?tab=sync');
     const row = page.getByTestId('refresh-account').filter({ hasText: 'Auto Miles' });
     await expect(row).toContainText('Manual entry · 25');
     await expect(row).toContainText('Confidence');
@@ -26,15 +26,14 @@ test.describe('Loyalty automation', () => {
     await expect(page.getByTestId('audit')).toContainText('What loyalty assets are expiring next?');
     await expect(page.getByTestId('health-programs')).toBeVisible();
     await noSeriousA11y(page);
-    await page.getByTestId('tab-miles').click();
-    await expect(page.getByTestId('miles-tab')).toContainText('Auto Miles');
+    await page.goto('/loyalty?tab=programs&type=airlines');
+    await expect(page.getByTestId('accounts-airlines')).toContainText('Auto Miles');
   });
 
   test('LA-02 email tester previews what would be read, without saving; unknown senders say so', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    await page.goto('/loyalty');
-    await page.getByTestId('tab-imports').click();
+    await page.goto('/loyalty?tab=sync');
     await expect(page.getByTestId('no-conflicts')).toBeVisible();
     await page.locator('#es-from').fill('e.marriott.com');
     await page.locator('#es-text').fill('Your current points balance is 85,400. Your Platinum Elite status is valid through February 28, 2027.');
@@ -52,8 +51,7 @@ test.describe('Loyalty automation', () => {
   test('LA-03 extension token: shown once, listed, revoked', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    await page.goto('/loyalty');
-    await page.getByTestId('tab-imports').click();
+    await page.goto('/loyalty?tab=sync');
     await page.getByTestId('create-token').click();
     await expect(page.getByTestId('new-token')).toContainText('pw_pat_');
     const item = page.getByTestId('token-list').locator('li').first();

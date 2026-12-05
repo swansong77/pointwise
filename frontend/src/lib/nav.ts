@@ -95,16 +95,15 @@ export const SECTIONS: NavSection[] = [
     label: 'Loyalty',
     icon: '✈️',
     href: '/loyalty',
+    // one level only: the Loyalty page has no tab bar of its own (docs/navigation-review.md, "Loyalty")
     tabs: [
       { href: '/loyalty', label: 'Overview', searchLabel: 'Loyalty Assets' },
-      { href: '/loyalty?tab=miles', label: 'Airlines', searchLabel: 'Airline Miles' },
-      { href: '/loyalty/hotels', label: 'Hotels', searchLabel: 'Hotel Programs' },
-      { href: '/loyalty/bank-rewards', label: 'Bank Rewards' },
-      { href: '/loyalty?tab=points', label: 'Points Balances' },
-      { href: '/loyalty?tab=status', label: 'Elite Status' },
+      // the old Hotels, Bank Rewards and Directory pages redirect here; Shopping Programs (/cashback) is its own page
+      { href: '/loyalty?tab=programs', label: 'Programs & Balances', match: ['/loyalty/hotels', '/loyalty/bank-rewards', '/loyalty/directory', '/cashback'] },
+      { href: '/loyalty?tab=credits', label: 'Program Credits' },
+      { href: '/loyalty?tab=status', label: 'Status & Memberships', searchLabel: 'Elite Status & Memberships' },
       { href: '/loyalty?tab=transfers', label: 'Transfer Bonuses' },
-      { href: '/cashback', label: 'Shopping Programs', searchLabel: 'Cash-back sites' },
-      { href: '/loyalty/directory', label: 'Program Directory' },
+      { href: '/loyalty?tab=sync', label: 'Sync & Imports', searchLabel: 'Loyalty Sync & Imports' },
     ],
   },
   {
@@ -200,6 +199,21 @@ export const SECTIONS: NavSection[] = [
   },
 ];
 
+/**
+ * Search-only names for pages that are now a filter or a part of another page, so "hotels" or "refresh health" still
+ * finds them. They are not tabs.
+ */
+export const SEARCH_ALIASES: Array<NavItem & { section: string }> = [
+  { href: '/loyalty?tab=programs&type=airlines', label: 'Airline Miles', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty?tab=programs&type=hotels', label: 'Hotel Programs', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty?tab=programs&type=bank', label: 'Bank Rewards', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty?tab=programs&type=directory', label: 'Program Directory', icon: '✈️', section: 'loyalty' },
+  { href: '/cashback', label: 'Shopping Programs (cash-back sites)', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty#valuation', label: 'Asset Valuation', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty#expirations', label: 'Points Expirations', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty#by-member', label: 'Household Points', icon: '✈️', section: 'loyalty' },
+];
+
 /** The phone's bottom bar; "More" opens the full section list. */
 export const BOTTOM_NAV: NavItem[] = [
   { href: '/dashboard', label: 'Home', icon: '🏠' },
@@ -220,13 +234,15 @@ function visibleTabs(tabs: NavTab[], isAdmin: boolean): NavTab[] {
   return tabs.filter((t) => isAdmin || !t.adminOnly).map((t) => (t.children ? { ...t, children: visibleTabs(t.children, isAdmin) } : t));
 }
 
-/** How well a tab matches the current address: longer path wins; a matching ?tab= beats none; a different ?tab= never matches. */
+/**
+ * How well a tab matches the current address: longer path wins; a matching ?tab= beats none; a different ?tab= never
+ * matches the tab's own address. Its `match` prefixes are other pages, so they match whatever their ?tab= is.
+ */
 function score(t: NavTab, path: string, tab: string | null): number {
   const want = tabParam(t.href);
-  if (want && want !== tab) return -1;
-  const prefixes = [pathOf(t.href), ...(t.match ?? [])];
-  const best = Math.max(...prefixes.map((p) => (under(path, p) ? p.length * 2 : -1)));
-  return best < 0 ? -1 : best + (want ? 1 : 0);
+  const own = under(path, pathOf(t.href)) && (!want || want === tab) ? pathOf(t.href).length * 2 + (want ? 1 : 0) : -1;
+  const other = Math.max(-1, ...(t.match ?? []).map((p) => (under(path, p) && path !== pathOf(t.href) ? p.length * 2 : -1)));
+  return Math.max(own, other);
 }
 
 export interface Located {
@@ -270,12 +286,17 @@ export function allPages(isAdmin: boolean): NavItem[] {
       t.children?.forEach((c) => add(c, s.icon));
     }
   }
+  for (const a of SEARCH_ALIASES) {
+    if (seen.has(a.href)) continue;
+    seen.add(a.href);
+    out.push({ href: a.href, label: a.label, icon: a.icon });
+  }
   return out;
 }
 
 /** The section a search result's page lives in, for the badge next to it. */
 export function sectionLabel(href: string): string | undefined {
-  const [p, q] = href.split('?');
+  const [p, q] = href.split('#')[0].split('?');
   return locate(p, q ?? '')?.section.label;
 }
 

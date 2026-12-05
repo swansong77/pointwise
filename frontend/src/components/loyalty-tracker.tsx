@@ -307,6 +307,7 @@ export function CertificateList({ category, title }: { category: string; title: 
     REFRESH,
   );
   const setStatus = useApiMutation<{ id: string; status: string }>(({ id, status }) => ({ path: `/loyalty/certificates/${id}`, method: 'PATCH', body: { status } }), REFRESH);
+  const remove = useApiMutation<string>((id) => ({ path: `/loyalty/certificates/${id}`, method: 'DELETE' }), REFRESH);
   const rows = q.data ?? [];
   return (
     <div className="space-y-4">
@@ -351,6 +352,9 @@ export function CertificateList({ category, title }: { category: string; title: 
                         </Button>
                       </>
                     )}
+                    <Button variant="ghost" className="px-2 py-1 text-xs" aria-label={`Delete ${c.name}`} onClick={() => window.confirm(`Delete ${c.name}?`) && remove.mutate(c.id)}>
+                      Delete
+                    </Button>
                   </div>
                 </li>
               );

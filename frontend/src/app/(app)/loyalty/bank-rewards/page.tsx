@@ -1,14 +1,7 @@
-'use client';
+import { redirect } from 'next/navigation';
+import { LEGACY_LOYALTY_PAGES } from '@/lib/loyalty-nav';
 
-import { PageHeader } from '@/components/ui';
-import { LoyaltySummaryView } from '@/components/loyalty-tracker';
-
-/** Transferable bank points (Membership Rewards, Ultimate Rewards, ThankYou, Capital One, Bilt) across the household. */
-export default function BankRewardsPage() {
-  return (
-    <div className="space-y-6">
-      <PageHeader title="Bank rewards" subtitle="Transferable bank points for the whole household; see Transfer Bonuses for where they can go." />
-      <LoyaltySummaryView only="bank" />
-    </div>
-  );
+/** Now a filter on Loyalty → Programs & Balances; the old address keeps working. */
+export default function LegacyPage() {
+  redirect(LEGACY_LOYALTY_PAGES['/loyalty/bank-rewards']);
 }

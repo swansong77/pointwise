@@ -32,7 +32,7 @@ export const STUBS: Record<string, StubInfo> = {
   '/analytics/household': {
     title: 'Household performance',
     description: 'Value captured and missed by each household member.',
-    related: [{ href: '/offers/household', label: 'Household offers' }, { href: '/loyalty?tab=household', label: 'Household points' }],
+    related: [{ href: '/offers/household', label: 'Household offers' }, { href: '/loyalty#by-member', label: 'Household points' }],
   },
   '/analytics/offers': {
     title: 'Offer analytics',
@@ -42,7 +42,7 @@ export const STUBS: Record<string, StubInfo> = {
   '/analytics/rewards': {
     title: 'Rewards analytics',
     description: 'Points earned and redeemed over time, and the cents-per-point you achieved.',
-    related: [{ href: '/loyalty?tab=valuation', label: 'Asset valuation' }],
+    related: [{ href: '/loyalty#valuation', label: 'Asset valuation' }],
   },
   '/analytics/spending': {
     title: 'Spending analytics',
@@ -52,7 +52,7 @@ export const STUBS: Record<string, StubInfo> = {
   '/analytics/forecasting': {
     title: 'Forecasting',
     description: 'Expected points, credits and fees over the next twelve months.',
-    related: [{ href: '/loyalty?tab=expirations', label: 'Expiration forecast' }],
+    related: [{ href: '/loyalty#expirations', label: 'Expiration forecast' }],
   },
   '/copilot/recommendations': {
     title: 'Recommendations',
@@ -67,12 +67,12 @@ export const STUBS: Record<string, StubInfo> = {
   '/copilot/agents': {
     title: 'Agent center',
     description: 'The background agents watching your offers, points and certificates, and what each one found.',
-    related: [{ href: '/offers/automation', label: 'Offer automation' }, { href: '/loyalty?tab=refresh', label: 'Refresh health' }],
+    related: [{ href: '/offers/automation', label: 'Offer automation' }, { href: '/loyalty?tab=sync', label: 'Sync & imports' }],
   },
   '/household/dashboard': {
     title: 'Family dashboard',
     description: 'The whole household at a glance: cards, points, certificates and what each person should do next.',
-    related: [{ href: '/chief-of-staff#household', label: 'Chief of Staff household' }, { href: '/loyalty?tab=household', label: 'Household points' }],
+    related: [{ href: '/chief-of-staff#household', label: 'Chief of Staff household' }, { href: '/loyalty#by-member', label: 'Household points' }],
   },
   '/household/permissions': {
     title: 'Household permissions',

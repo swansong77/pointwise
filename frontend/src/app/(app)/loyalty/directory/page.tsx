@@ -1,13 +1,7 @@
-'use client';
+import { redirect } from 'next/navigation';
+import { LEGACY_LOYALTY_PAGES } from '@/lib/loyalty-nav';
 
-import { PageHeader } from '@/components/ui';
-import { ProgramDirectory } from '@/components/loyalty-tracker';
-
-export default function DirectoryPage() {
-  return (
-    <div className="space-y-6">
-      <PageHeader title="Program directory" subtitle="Every loyalty program and bank currency PointWise knows: how its points expire and what a point is worth for planning." />
-      <ProgramDirectory />
-    </div>
-  );
+/** Now a filter on Loyalty → Programs & Balances; the old address keeps working. */
+export default function LegacyPage() {
+  redirect(LEGACY_LOYALTY_PAGES['/loyalty/directory']);
 }

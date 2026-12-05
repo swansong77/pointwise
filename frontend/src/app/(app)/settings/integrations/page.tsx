@@ -25,7 +25,7 @@ export default function IntegrationsPage() {
             — offer sources and mailboxes
           </li>
           <li>
-            <Link className="text-brand-700 underline" href="/loyalty?tab=refresh">
+            <Link className="text-brand-700 underline" href="/loyalty?tab=sync">
               Loyalty refresh
             </Link>{' '}
             — forwarded emails, statements and the browser extension

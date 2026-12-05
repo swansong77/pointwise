@@ -61,7 +61,7 @@ describe('section navigation', () => {
   });
 
   it('uses ?tab= to tell apart pages that share an address', () => {
-    expect(locate('/loyalty', 'tab=status')?.tab?.label).toBe('Elite Status');
+    expect(locate('/loyalty', 'tab=status')?.tab?.label).toBe('Status & Memberships');
     expect(locate('/loyalty', 'tab=award')?.section.id).toBe('planning');
     expect(locate('/loyalty', '')?.tab?.label).toBe('Overview');
     expect(locate('/loyalty', 'tab=valuation')?.tab?.label).toBe('Overview');

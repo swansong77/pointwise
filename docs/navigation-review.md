@@ -51,26 +51,49 @@ What we looked at and the pattern we took from each. Sources checked in this rev
 |---|---|---|---|
 | 1 | 🏠 **Home** | `/dashboard` | Today · Action Center · Chief of Staff · Notifications |
 | 2 | 💳 **Cards & Benefits** | `/cards` (hub) | Overview · Wallet · Portfolio · Benefits (All · Audit · Reconcile) · Offers (My offers · Inventory · Expirations · Savings · Automation · Market · Intelligence · Merchants) · Credits* · Annual Fees* · Applications · 5/24 · Spending |
-| 3 | ✈️ **Loyalty** | `/loyalty` | Overview · Airlines · Hotels · Bank Rewards · Points Balances · Elite Status · Transfer Bonuses · Shopping Programs · Program Directory |
+| 3 | ✈️ **Loyalty** | `/loyalty` | Overview · Programs & Balances · Program Credits · Status & Memberships · Transfer Bonuses · Sync & Imports (see [Loyalty](#loyalty-one-level)) |
 | 4 | 🎟️ **Certificates** | `/certificates` (hub) | Overview · Free Nights · Companion · Upgrades · Travel Credits · Expirations · Redemption Opportunities |
 | 5 | 🗺️ **Planning** | `/planning` (hub) | Overview · Shopping Planner · Travel Planner · Award Planner · Goals* · Opportunities* · Nearby · Calculator |
 | 6 | 📈 **Analytics** | `/analytics` (hub) | Overview · Value Created · Household* · Offers* · Rewards* · Spending* · Forecasting* |
 | 7 | 🧭 **AI Copilot** | `/copilot` | Copilot · AI Chat · Recommendations* · Reports* · Agent Center* · Search History |
 | 8 | 👪 **Household** | `/household` | Members · Shared Offers · Family Dashboard* · Permissions* |
-| 9 | ⚙️ **Settings** | `/settings` | Settings · Import · Integrations* · Sync Status · Brand Logos · _admins also see:_ Admin · AI & MCP · Card Data · Cash-back Admin · System Health · Backup |
+| 9 | ⚙️ **Settings** (pinned to the bottom of the sidebar) | `/settings` | Settings · Import · Integrations* · Sync Status · Brand Logos · _admins also see:_ Admin · AI & MCP · Card Data · Cash-back Admin · System Health · Backup |
 
 \* A coming-soon page. It says what it will do and links to the existing pages that already cover part of it, so it's never a dead end. Tabs for these pages carry a small "soon" marker.
 
 **How the proposed layout was adjusted**
 - *Chief of Staff* and *Action Center* were proposed under both Home and AI Copilot. They live **only in Home**: ClickUp users complained about exactly this kind of repetition, and Home is where "what do I do next" belongs.
 - *Admin* became **Settings** in the sidebar, because most people only need settings. The admin pages appear as extra Settings tabs for administrators only. *Audit Logs* is a panel on `/admin`, and *System Health* is `/admin/ops`.
-- *Loyalty → Airlines / Points Balances / Elite Status / Transfer Bonuses* open the existing Loyalty tabs through `?tab=`. The Loyalty page keeps its own full tab row for its 12 views (valuation, award travel, refresh health and so on).
 - *Applications* is the existing Next Card page.
 - *Merchants* moved under Offers.
 - *Nearby* and *Calculator* went to Planning, because they help decide what to use for a purchase.
 
+### Settings at the foot of the sidebar
+On wide screens the sidebar is sticky and as tall as the window: the eight working sections are at the top (scrolling on their own if the window is short) and **Settings** sits at the bottom under a divider (`SectionSidebar`, `FOOTER_SECTIONS`). The same applies to a household member's own sidebar (My settings at the bottom). The phone keeps its bottom bar and More sheet unchanged.
+
+<a id="loyalty-one-level"></a>
+### Loyalty: one level (December 2026)
+Loyalty used to show two menus at once: the section tabs and, under them, the Loyalty page's own 13-tab row. Seven of those overlapped: Overview and Loyalty dashboard, Airlines/Points Balances and Miles/Points, Elite Status and Status & memberships, Transfer Bonuses twice, and Certificates, Household and Award travel, which are other sections. Now the section tabs are the only menu, and the page shows the view `?tab=` names (`lib/loyalty-nav.ts`).
+
+| Old (menu) | Old address | Now |
+|---|---|---|
+| Overview · Loyalty dashboard | `/loyalty` | **Overview**: summary, health, valuation (`#valuation`), expirations (`#expirations`) and points per member (`#by-member`) on one page |
+| Asset valuation · Expirations · Household | `?tab=valuation` / `expirations` / `household` | Overview, at that part |
+| Points Balances · Points | `?tab=points` | **Programs & Balances** `?tab=programs` |
+| Airlines · Miles | `?tab=miles` | Programs & Balances, `&type=airlines` |
+| Hotels · Bank Rewards · Program Directory | `/loyalty/hotels`, `/bank-rewards`, `/directory` | Programs & Balances, `&type=hotels` / `bank` / `directory` (server redirect) |
+| Shopping Programs | `/cashback` | its own page, under Programs & Balances (and linked from its filter) |
+| Program credits | `?tab=credits` | **Program Credits** |
+| Elite Status · Status & memberships | `?tab=status` | **Status & Memberships** |
+| Transfer Bonuses (twice) | `?tab=transfers` | **Transfer Bonuses** |
+| Refresh health · Imports & conflicts | `?tab=refresh` / `imports` | **Sync & Imports** `?tab=sync` |
+| Certificates | `?tab=certificates` | the **Certificates** section (`/certificates`); its lists can now delete a certificate too |
+| Award travel | `?tab=award` | unchanged address, reached from **Planning → Award Planner** |
+
+Each view has its own header (`LOYALTY_HEADERS` in `lib/loyalty-nav.ts`: Loyalty Overview, Programs & Balances, Program Credits, Status & Memberships, Transfer Bonuses, Sync & Imports, Award Planner); nothing above the views is shared except the section tabs. The type filter (All · Airlines · Hotels · Bank rewards · Other programs · Program directory · Shopping programs ↗) is part of Programs & Balances only: a filter on one list, not a second menu. Old `?tab=` values are sent to their new place by the page; the three old sub-pages redirect on the server. Search still finds "Hotel programs", "Bank rewards", "Asset valuation" and the rest (`SEARCH_ALIASES` in `lib/nav.ts`), and backend search links go straight to the new addresses.
+
 ### Addresses did not change
-Sections group existing routes in `lib/nav.ts`; no page moved. Backend notification and search links (for example `/loyalty`, `/offers/inventory`, `/chief-of-staff#fees`), bookmarks and test visits all still work. `?tab=` is new and optional; it was added to `/loyalty` and `/offers/automation` so they can be linked to directly.
+Sections group existing routes in `lib/nav.ts`; no page moved (Loyalty's old sub-pages and `?tab=` values redirect, above). Backend notification and search links (for example `/loyalty`, `/offers/inventory`, `/chief-of-staff#fees`), bookmarks and test visits all still work. `?tab=` is new and optional; it was added to `/loyalty` and `/offers/automation` so they can be linked to directly.
 
 ### Mobile
 - **Bottom bar** (`md:hidden`): 🏠 Home · 🔍 Search · ⚡ Actions · 🧭 Copilot · ☰ More. More opens a sheet with all 9 sections; Esc or a tap outside closes it.

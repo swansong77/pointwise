@@ -1,14 +1,7 @@
-'use client';
+import { redirect } from 'next/navigation';
+import { LEGACY_LOYALTY_PAGES } from '@/lib/loyalty-nav';
 
-import { PageHeader } from '@/components/ui';
-import { LoyaltySummaryView } from '@/components/loyalty-tracker';
-
-/** Hotel points across the household, by program, with each member's share. */
-export default function HotelsPage() {
-  return (
-    <div className="space-y-6">
-      <PageHeader title="Hotel programs" subtitle="Hotel points by program for the whole household. Free night certificates are under Certificates." />
-      <LoyaltySummaryView only="hotels" />
-    </div>
-  );
+/** Now a filter on Loyalty → Programs & Balances; the old address keeps working. */
+export default function LegacyPage() {
+  redirect(LEGACY_LOYALTY_PAGES['/loyalty/hotels']);
 }
