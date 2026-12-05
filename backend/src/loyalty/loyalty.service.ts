@@ -9,6 +9,7 @@ import { refreshConfidence, SourceType } from '../domain/loyalty-provenance';
 import { decryptSecret, encryptSecret } from '../common/crypto';
 import { alertText, ExpiryPrediction, lotsFromEvents, predictExpiration, preservationAdvice } from '../domain/loyalty-expiration';
 import { growthSummary, monthlyHistory, trackingTotals } from '../domain/loyalty-tracking';
+import { certificateMetrics, type CertWorthRow } from '../domain/certificate-metrics';
 import { Cert, certificateEstimateCents, certificateOpportunities, certState, certValueCents, certWorth, isLive, checkFreeNight, Elite, eliteView, Member, membershipView, renewalCreditSuggestion, Stay } from '../domain/loyalty-assets';
 import { buildForecast, ForecastItem, valueAssets, ValuedAccount, ValuedCert, ValuedMembership, ValuedStatus } from '../domain/loyalty-valuation';
 import { bonusAdvice, bonusStats, BonusStats } from '../domain/transfer-bonus';
@@ -350,7 +351,25 @@ export class LoyaltyService {
 
   async certificates(userId: string, category?: string, now = new Date()) {
     const rows = (await this.certRows(userId)).filter((c) => !category || c.category === category);
-    return rows.map((c) => ({ ...this.certDomain(c), subtype: c.subtype, number: c.number, fareClasses: c.fareClasses, usageNote: c.usageNote, accountId: c.accountId, view: certState(c, now) }));
+    return rows.map((c) => {
+      const cert = this.certDomain(c);
+      // what it counts for in every total (entered, else estimated, else none); a travel credit is its cash value
+      const worth = c.category === 'TRAVEL_CREDIT' ? { cents: certValueCents(cert), basis: 'ENTERED' as const } : certWorth(cert);
+      return { ...cert, subtype: c.subtype, number: c.number, fareClasses: c.fareClasses, usageNote: c.usageNote, accountId: c.accountId, view: certState(c, now), worth };
+    });
+  }
+
+  /** Live certificates as the totals see them: the one input to Loyalty Overview and the Certificates hub. */
+  private liveCertWorths(certs: Awaited<ReturnType<LoyaltyService['certificates']>>): CertWorthRow[] {
+    return certs.filter((c) => isLive(c.view)).map((c) => ({ category: c.category, member: c.member, quantity: c.quantity, valueCents: c.worth.cents, basis: c.worth.basis, program: c.program }));
+  }
+
+  /** Certificate counts and value, the same numbers the Loyalty Overview's Certificates tile shows; travel credits beside them. */
+  async certificateSummary(userId: string, now = new Date()) {
+    const certs = await this.certificates(userId, undefined, now);
+    const live = this.liveCertWorths(certs);
+    const credits = live.filter((c) => c.category === 'TRAVEL_CREDIT');
+    return { ...certificateMetrics(live), travelCredits: { count: credits.length, valueCents: credits.reduce((s, c) => s + c.valueCents, 0) } };
   }
 
   // ───────────── program credits ─────────────
@@ -654,10 +673,7 @@ export class LoyaltyService {
     const [accounts, certificates, cashback] = await Promise.all([this.accounts(userId, now), this.certificates(userId, undefined, now), this.cashbackAccounts(userId)]);
     return buildLoyaltySummary(
       accounts.filter((a) => a.active).map((a) => ({ program: a.programName, code: a.programCode, kind: a.kind, isBank: a.isBankCurrency, member: a.member, balance: a.balance, unit: a.unit, valueCents: a.valueCents })),
-      certificates.filter((c) => isLive(c.view)).map((c) => {
-        const w = c.category === 'TRAVEL_CREDIT' ? { cents: certValueCents(c), basis: 'ENTERED' as const } : certWorth(c);
-        return { category: c.category, member: c.member, quantity: c.quantity, valueCents: w.cents, basis: w.basis, program: c.program };
-      }),
+      this.liveCertWorths(certificates),
       cashback.map((c) => ({ site: c.site, member: c.member, balanceCents: c.balanceCents, pendingCents: c.pendingCents })),
     );
   }

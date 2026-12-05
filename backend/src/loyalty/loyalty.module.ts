@@ -80,6 +80,9 @@ export class LoyaltyController {
   @Post('certificates') createCert(@CurrentUser() u: AuthUser, @Body() dto: CertificateDto) {
     return this.svc.createCertificate(u.sub, dto);
   }
+  @Get('certificates/summary') certSummary(@CurrentUser() u: AuthUser) {
+    return this.svc.certificateSummary(u.sub);
+  }
   @Get('certificates/opportunities') certOps(@CurrentUser() u: AuthUser) {
     return this.svc.certificateIntelligence(u.sub);
   }

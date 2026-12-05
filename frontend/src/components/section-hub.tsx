@@ -9,6 +9,8 @@ export interface HubStat {
   label: string;
   value: string;
   href?: string;
+  /** one short line under the value */
+  note?: string;
 }
 
 export interface HubHealth {
@@ -57,6 +59,7 @@ export function SectionHub({
               <>
                 <p className="text-xs uppercase tracking-wide text-slate-500">{x.label}</p>
                 <p className="mt-1 text-2xl font-semibold text-slate-900">{x.value}</p>
+                {x.note && <p className="mt-0.5 text-xs text-slate-500">{x.note}</p>}
               </>
             );
             return x.href ? (

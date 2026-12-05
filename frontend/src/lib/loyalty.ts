@@ -95,6 +95,22 @@ export interface CertificateView {
   /** cash value of a travel credit */
   valueCents?: number | null;
   view: { state: 'AVAILABLE' | 'EXPIRING' | 'EXPIRED' | 'USED' | 'CANCELLED'; daysLeft: number | null; effectiveStatus?: string };
+  /** what it counts for in every total, for its whole quantity: entered, else estimated, else no value yet (older servers send none) */
+  worth?: { cents: number; basis: 'ENTERED' | 'ESTIMATED' | 'NONE' };
+}
+
+/** GET /loyalty/certificates/summary: the numbers the Loyalty Overview's Certificates tile shows, by category; travel credits beside them. */
+export interface CertTotals {
+  count: number;
+  valueCents: number;
+  estimatedCents: number;
+  unvaluedCount: number;
+}
+export interface CertificateSummary extends CertTotals {
+  programs: number;
+  byCategory: Array<CertTotals & { category: CertificateView['category'] }>;
+  byMember: Array<CertTotals & { member: string }>;
+  travelCredits: { count: number; valueCents: number };
 }
 
 export interface CertOpportunity {

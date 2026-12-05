@@ -343,7 +343,8 @@ export function CertificateList({ category, title }: { category: string; title: 
         ) : (
           <ul className="divide-y divide-slate-100 text-sm">
             {rows.map((c) => {
-              const value = (c.valueCents ?? c.potentialValueCents) * Math.max(1, c.quantity);
+              // the same figure the Overview and the Certificates hub add up
+              const worth = c.worth ?? { cents: (c.valueCents ?? c.potentialValueCents) * Math.max(1, c.quantity), basis: 'ENTERED' as const };
               const live = c.status === 'AVAILABLE' || c.status === 'RESERVED';
               return (
                 <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="certificate-row">
@@ -358,7 +359,14 @@ export function CertificateList({ category, title }: { category: string; title: 
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="tabular-nums font-semibold">{money(value)}</span>
+                    {worth.basis === 'NONE' ? (
+                      <span className="text-xs text-slate-500">no value yet</span>
+                    ) : (
+                      <span className="tabular-nums font-semibold">
+                        {money(worth.cents)}
+                        {worth.basis === 'ESTIMATED' && <span className="ml-1 text-xs font-normal text-slate-500">est.</span>}
+                      </span>
+                    )}
                     <Badge tone={c.status === 'RESERVED' ? 'brand' : live ? 'green' : 'slate'}>{c.status.toLowerCase()}</Badge>
                     {live && (
                       <>
