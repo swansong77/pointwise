@@ -656,3 +656,49 @@ describe('TC-LTI-MEM: memberships from the tracker', () => {
     expect(back.summary).toMatchObject({ programs: { NEW: 0, ERROR: 0 }, memberships: { NEW: 0, UPDATE: 0, DUPLICATE: 7, ERROR: 0 } });
   });
 });
+
+/**
+ * The Loyalty Overview's certificate numbers: every live certificate counted (no status given means Available), the
+ * value entered or an estimate from its point cap, the rest "no value yet"; per member; and the summary's Everything
+ * reconciled with the valuation's Current value. Synthetic data only.
+ */
+describe('TC-LTI-CERT: certificates on the Loyalty Overview', () => {
+  let t: string;
+  let alex: { id: string; nickname: string };
+  let sam: { id: string };
+  beforeAll(async () => {
+    t = (await register(app)).token;
+    await post('/subscription/checkout', { interval: 'month' }, t).expect(201);
+    alex = (await get('/household/members', t).expect(200)).body.find((m: { isPrimary: boolean }) => m.isPrimary);
+    sam = (await post('/household/members', { nickname: 'Sam', relationship: 'SPOUSE' }, t).expect(201)).body;
+    const cert = (profileId: string, b: object) => post('/loyalty/certificates', { profileId, category: 'FREE_NIGHT', ...b }, t).expect(201);
+    // Hilton is in the test registry at 0.5¢; no status given
+    await cert(alex.id, { name: 'Hilton Free Night Award 50K', programCode: 'HH_HONORS', expiresAt: inDays(200) });
+    await cert(alex.id, { name: 'Free Night Reward', programCode: 'HH_HONORS', restrictions: 'more after $30k spend', expiresAt: inDays(250) });
+    await cert(sam.id, { name: 'Anniversary free night', programName: 'Some Hotel', potentialValueCents: 30_000, expiresAt: inDays(150), status: 'AVAILABLE' });
+    await post('/loyalty/certificates', { profileId: sam.id, category: 'OTHER', name: 'Lounge Pass', programName: 'Some Airline', quantity: 4, expiresAt: inDays(27) }, t).expect(201);
+    await api(app).put(`${V}/loyalty/cashback`).set(bearer(t)).send({ profileId: sam.id, siteCode: 'rakuten', balanceCents: 1_000, pendingCents: 500 }).expect(200);
+    // points with an odd balance (rounding), and an "other" program, so every line of Everything is in play
+    await post('/loyalty/accounts', { profileId: alex.id, programCode: 'HH_HONORS', balance: 12_345 }, t).expect(201);
+    await post('/loyalty/accounts', { profileId: sam.id, customName: 'Corner Bakery', customKind: 'DINING', customCentsPerPoint: 1, balance: 5_392 }, t).expect(201);
+  });
+
+  it('counts every certificate, values what it can, and says how many have no value yet, per member', async () => {
+    const s = (await get('/loyalty/summary', t).expect(200)).body;
+    // 50K × 0.5¢ = $250 estimated; $300 entered; the Hilton reward (no cap) and the 4 lounge passes have no value
+    expect(s.certificates).toMatchObject({ count: 7, valueCents: 55_000, estimatedCents: 25_000, unvaluedCount: 5 });
+    expect(s.totals.certificatesCents).toBe(55_000);
+    expect(s.byMember.find((m: { member: string }) => m.member === alex.nickname)).toMatchObject({ certificatesCount: 2, certificatesUnvalued: 1, certificatesValueCents: 25_000 });
+    expect(s.byMember.find((m: { member: string }) => m.member === 'Sam')).toMatchObject({ certificatesCount: 5, certificatesUnvalued: 4, certificatesValueCents: 30_000, cashbackCents: 1_500 });
+    expect(s.byMember.reduce((n: number, m: { totalCents: number }) => n + m.totalCents, 0)).toBe(s.totals.totalCents);
+  });
+
+  it('Current value = Everything − pending cash back + status + memberships + card credits', async () => {
+    const s = (await get('/loyalty/summary', t).expect(200)).body;
+    const v = (await get('/loyalty/valuation', t).expect(200)).body;
+    expect(v.byCategory).toMatchObject({ certificates: 55_000, cashback: 1_000 });
+    expect(v.currentCents).toBe(s.totals.totalCents - s.cashback.pendingCents + v.byCategory.status + v.byCategory.memberships + v.byCategory.credits);
+    expect(v.potentialCents).toBe(v.currentCents + 500);
+  });
+});
+

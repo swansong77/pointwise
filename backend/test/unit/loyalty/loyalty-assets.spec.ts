@@ -1,4 +1,4 @@
-import { Cert, certificateOpportunities, certState, checkFreeNight, Elite, eliteView, Member, membershipView, parseBlackout, renewalCreditSuggestion, Stay } from "../../../src/domain/loyalty-assets";
+import { Cert, certificateEstimateCents, certificateOpportunities, certState, certWorth, checkFreeNight, Elite, eliteView, Member, membershipView, parseBlackout, renewalCreditSuggestion, Stay } from "../../../src/domain/loyalty-assets";
 import { predictExpiration } from "../../../src/domain/loyalty-expiration";
 import { buildForecast, ForecastItem, ValuationInput, valueAssets, ValuedAccount, ValuedCert } from "../../../src/domain/loyalty-valuation";
 import { AwardOption, estimateAwardPoints, matchCertificates, rankAwardOptions, TripInput } from "../../../src/domain/award-trip";
@@ -120,7 +120,39 @@ const acct = (o: Partial<ValuedAccount> = {}): ValuedAccount => ({ id: "a1", mem
 const vcert = (o: Partial<ValuedCert> = {}): ValuedCert => ({ ...cert({ expiresAt: d("2027-06-01") }), memberId: "p1", usedAt: null, ...o });
 const vin = (o: Partial<ValuationInput> = {}): ValuationInput => ({ now: NOW, accounts: [], certificates: [], statuses: [], memberships: [], unusedCreditsCents: 0, ...o });
 
+describe("certificate value: entered, estimated or none", () => {
+  const night = (o: Partial<Cert> = {}): Cert => ({ ...cert(), potentialValueCents: 0, valueCents: null, pointCap: null, ...o });
+  it("estimates a free night from its point cap at the program's ¢ per point", () => {
+    expect(certificateEstimateCents(night({ name: "Anniversary free night", program: "IHG One Rewards", restrictions: "IHG Premier; up to 40k points (50k from 2027)" }), 0.6)).toBe(24_000);
+    expect(certificateEstimateCents(night({ name: "Anniversary free night", program: "Marriott Bonvoy", restrictions: "Boundless; up to 35k points", quantity: 2 }), 0.8)).toBe(56_000);
+    expect(certificateEstimateCents(night({ name: "Marriott Free Night Award 50K", program: "Marriott Bonvoy" }), 0.8)).toBe(40_000);
+    expect(certificateEstimateCents(night({ name: "Night", pointCap: 30_000 }), 1)).toBe(30_000);
+    expect(certificateEstimateCents(night({ name: "Anniversary free night (Cat 1-4)", program: "World of Hyatt", restrictions: "No top-ups" }), 1.7)).toBe(25_500);
+  });
+  it("leaves it unvalued when there is nothing to go on", () => {
+    expect(certificateEstimateCents(night({ name: "Free Night Reward", program: "Hilton Honors", restrictions: "Hilton Aspire; more after $30k / $60k spend" }), 0.5)).toBe(0);
+    expect(certificateEstimateCents(night({ category: "OTHER", name: "Lounge Pass", program: "American Airlines AAdvantage" }), 1.5)).toBe(0);
+    expect(certificateEstimateCents(night({ name: "Anniversary free night", restrictions: "up to 40k points" }), null)).toBe(0);
+  });
+  it("an entered value wins; then the estimate; else none", () => {
+    expect(certWorth({ potentialValueCents: 30_000, valueCents: null, quantity: 2, estimatedValueCents: 99 })).toEqual({ cents: 60_000, basis: "ENTERED" });
+    expect(certWorth({ potentialValueCents: 0, valueCents: null, quantity: 1, estimatedValueCents: 24_000 })).toEqual({ cents: 24_000, basis: "ESTIMATED" });
+    expect(certWorth({ potentialValueCents: 0, valueCents: null, quantity: 4 })).toEqual({ cents: 0, basis: "NONE" });
+  });
+});
+
 describe("TC-VAL: asset valuation", () => {
+  it("estimated certificates count in current value; cash back is current, pending cash back potential", () => {
+    const v = valueAssets(vin({
+      certificates: [vcert({ potentialValueCents: 0, valueCents: null, estimatedValueCents: 24_000 }), vcert({ id: "none", potentialValueCents: 0, valueCents: null })],
+      cashback: [{ memberId: "p2", member: "Sam", balanceCents: 1_000, pendingCents: 500 }],
+    }));
+    expect(v.byCategory).toMatchObject({ certificates: 24_000, cashback: 1_000 });
+    expect(v.currentCents).toBe(25_000);
+    expect(v.potentialCents).toBe(25_500);
+    expect(v.members.find((m) => m.member === "Sam")).toMatchObject({ currentCents: 1_000 });
+  });
+
   it("points are valued at ¢/pt; pending points are potential, not current", () => {
     const v = valueAssets(vin({ accounts: [acct()] }));
     expect(v).toMatchObject({ currentCents: 80_000, potentialCents: 84_000, atRiskCents: 0, totalPoints: 100_000 });
