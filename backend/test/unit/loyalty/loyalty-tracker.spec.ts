@@ -110,7 +110,7 @@ describe('household loyalty summary', () => {
     expect(s.airlines.map((a) => a.code)).toEqual(['AA_AADVANTAGE']);
     expect(s.other).toEqual([expect.objectContaining({ program: 'Corner Bakery', points: 15, members: [{ member: 'Jo', points: 15, valueCents: 15 }] })]);
     // program credits are their own line, never certificates
-    expect(s.certificates).toEqual({ count: 2, valueCents: 60_000, estimatedCents: 0, unvaluedCount: 0, byCategory: [{ category: 'FREE_NIGHT', count: 2, valueCents: 60_000 }] });
+    expect(s.certificates).toMatchObject({ count: 2, valueCents: 60_000, estimatedCents: 0, unvaluedCount: 0, byCategory: [{ category: 'FREE_NIGHT', count: 2, valueCents: 60_000, estimatedCents: 0, unvaluedCount: 0 }] });
     expect(s.credits).toEqual({ count: 3, valueCents: 33_798, byProgram: [{ program: 'United MileagePlus', count: 2, valueCents: 17_500 }, { program: 'Southwest Rapid Rewards', count: 1, valueCents: 16_298 }] });
     expect(s.cashback).toMatchObject({ balanceCents: 4_000, pendingCents: 1_000 });
     expect(s.totals).toEqual({ bankCents: 320_000, airlinesCents: 120_000, hotelsCents: 150_000, otherCents: 15, certificatesCents: 60_000, creditsCents: 33_798, cashbackCents: 5_000, totalCents: 688_813 });

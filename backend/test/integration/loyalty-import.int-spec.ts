@@ -700,6 +700,29 @@ describe('TC-LTI-CERT: certificates on the Loyalty Overview', () => {
     expect(v.currentCents).toBe(s.totals.totalCents - s.cashback.pendingCents + v.byCategory.status + v.byCategory.memberships + v.byCategory.credits);
     expect(v.potentialCents).toBe(v.currentCents + 500);
   });
+
+  it('the Certificates hub shows the same counts and value as the Overview, by category, with travel credits beside them', async () => {
+    // a companion pair worth $100 each (entered value × quantity), a used night (never counted), and a travel credit
+    // with a "potential value" (cash: Program credits, never certificates; the old hub added it as certificate value)
+    await post('/loyalty/certificates', { profileId: sam.id, category: 'COMPANION', name: 'Companion Fare', programName: 'Some Airline', quantity: 2, potentialValueCents: 10_000, expiresAt: inDays(300) }, t).expect(201);
+    await post('/loyalty/certificates', { profileId: alex.id, category: 'FREE_NIGHT', name: 'Old night', programName: 'Some Hotel', potentialValueCents: 99_999, status: 'USED' }, t).expect(201);
+    await post('/loyalty/certificates', { profileId: alex.id, category: 'TRAVEL_CREDIT', name: 'Travel credit', programName: 'Some Airline', potentialValueCents: 30_000, valueCents: 30_000, expiresAt: inDays(90) }, t).expect(201);
+
+    const overview = (await get('/loyalty/summary', t).expect(200)).body.certificates;
+    const hub = (await get('/loyalty/certificates/summary', t).expect(200)).body;
+    expect(overview).toMatchObject({ count: 9, valueCents: 75_000, estimatedCents: 25_000, unvaluedCount: 5, programs: 3 });
+    expect(hub).toMatchObject({ count: overview.count, valueCents: overview.valueCents, estimatedCents: overview.estimatedCents, unvaluedCount: overview.unvaluedCount, programs: overview.programs, byCategory: overview.byCategory });
+    expect(hub.travelCredits).toEqual({ count: 1, valueCents: 30_000 });
+    const by = (k: string) => hub.byCategory.find((c: { category: string }) => c.category === k);
+    expect(by('FREE_NIGHT')).toMatchObject({ count: 3, valueCents: 55_000, estimatedCents: 25_000, unvaluedCount: 1 });
+    expect(by('COMPANION')).toMatchObject({ count: 2, valueCents: 20_000, unvaluedCount: 0 });
+    expect(by('OTHER')).toMatchObject({ count: 4, valueCents: 0, unvaluedCount: 4 });
+    expect(hub.byCategory.reduce((n: number, c: { count: number }) => n + c.count, 0)).toBe(hub.count);
+    // every certificate row carries the figure the totals add up
+    const rows = (await get('/loyalty/certificates', t).expect(200)).body as Array<{ category: string; view: { effectiveStatus: string }; worth: { cents: number } }>;
+    const live = rows.filter((r) => r.category !== 'TRAVEL_CREDIT' && ['AVAILABLE', 'RESERVED'].includes(r.view.effectiveStatus));
+    expect(live.reduce((n, r) => n + r.worth.cents, 0)).toBe(hub.valueCents);
+  });
 });
 
 /**

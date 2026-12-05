@@ -11,6 +11,8 @@
  * credits + cash back (available and pending) = the sum of byMember totals.
  */
 
+import { certificateMetrics, type CertWorthRow } from './certificate-metrics';
+
 export interface SummaryAccount {
   program: string;
   code: string | null;
@@ -38,7 +40,7 @@ export interface LoyaltySummary {
   hotels: ProgramTotal[];
   other: ProgramTotal[];
   /** count is by quantity; estimatedCents is the part of valueCents that is an estimate; unvaluedCount have no value yet */
-  certificates: { count: number; valueCents: number; estimatedCents: number; unvaluedCount: number; byCategory: Array<{ category: string; count: number; valueCents: number }> };
+  certificates: { count: number; valueCents: number; estimatedCents: number; unvaluedCount: number; programs: number; byCategory: Array<{ category: string; count: number; valueCents: number; estimatedCents: number; unvaluedCount: number }> };
   /** live program credits, by program */
   credits: { count: number; valueCents: number; byProgram: Array<{ program: string; count: number; valueCents: number }> };
   cashback: { balanceCents: number; pendingCents: number; sites: Array<{ site: string; member: string; balanceCents: number; pendingCents: number }> };
@@ -67,7 +69,7 @@ const sum = (xs: ProgramTotal[]) => xs.reduce((s, x) => s + x.valueCents, 0);
 
 export function buildLoyaltySummary(
   accounts: SummaryAccount[],
-  allCertificates: Array<{ category: string; member: string; quantity: number; valueCents: number; program?: string | null; basis?: 'ENTERED' | 'ESTIMATED' | 'NONE' }>,
+  allCertificates: CertWorthRow[],
   cashback: Array<{ site: string; member: string; balanceCents: number; pendingCents: number }>,
 ): LoyaltySummary {
   const certificates = allCertificates.filter((c) => c.category !== 'TRAVEL_CREDIT');
@@ -85,19 +87,9 @@ export function buildLoyaltySummary(
   const airlines = group(accounts.filter((a) => !a.isBank && a.kind === 'AIRLINE'));
   const hotels = group(accounts.filter((a) => !a.isBank && a.kind === 'HOTEL'));
   const other = group(accounts.filter((a) => !a.isBank && a.kind !== 'AIRLINE' && a.kind !== 'HOTEL'));
-  const byCat = new Map<string, { category: string; count: number; valueCents: number }>();
-  for (const c of certificates) {
-    const t = byCat.get(c.category) ?? { category: c.category, count: 0, valueCents: 0 };
-    t.count += Math.max(1, c.quantity);
-    t.valueCents += c.valueCents;
-    byCat.set(c.category, t);
-  }
-  const qty = (c: { quantity: number }) => Math.max(1, c.quantity);
-  const unvalued = (c: { valueCents: number; basis?: string }) => c.basis === 'NONE' || (!c.basis && c.valueCents <= 0);
-  const certCount = certificates.reduce((s, c) => s + qty(c), 0);
-  const certValue = certificates.reduce((s, c) => s + c.valueCents, 0);
-  const certEstimated = certificates.filter((c) => c.basis === 'ESTIMATED').reduce((s, c) => s + c.valueCents, 0);
-  const certUnvalued = certificates.filter(unvalued).reduce((s, c) => s + qty(c), 0);
+  // the same totals the Certificates hub shows (certificate-metrics.ts), so the two cannot drift apart
+  const cm = certificateMetrics(certificates);
+  const certValue = cm.valueCents;
   const cashBal = cashback.reduce((s, c) => s + c.balanceCents, 0);
   const cashPend = cashback.reduce((s, c) => s + c.pendingCents, 0);
 
@@ -108,11 +100,11 @@ export function buildLoyaltySummary(
     return m;
   };
   for (const a of accounts) mem(a.member).pointsValueCents += a.valueCents;
-  for (const c of certificates) {
+  for (const c of cm.byMember) {
     const m = mem(c.member);
-    m.certificatesValueCents += c.valueCents;
-    m.certificatesCount += qty(c);
-    if (unvalued(c)) m.certificatesUnvalued += qty(c);
+    m.certificatesValueCents = c.valueCents;
+    m.certificatesCount = c.count;
+    m.certificatesUnvalued = c.unvaluedCount;
   }
   for (const c of credits) mem(c.member).creditsCents += c.valueCents;
   for (const c of cashback) mem(c.member).cashbackCents += c.balanceCents + c.pendingCents;
@@ -125,7 +117,7 @@ export function buildLoyaltySummary(
     airlines,
     hotels,
     other,
-    certificates: { count: certCount, valueCents: certValue, estimatedCents: certEstimated, unvaluedCount: certUnvalued, byCategory: [...byCat.values()].sort((a, b) => b.valueCents - a.valueCents) },
+    certificates: { count: cm.count, valueCents: cm.valueCents, estimatedCents: cm.estimatedCents, unvaluedCount: cm.unvaluedCount, programs: cm.programs, byCategory: cm.byCategory },
     credits: { count: credits.length, valueCents: creditValue, byProgram: [...byProgram.values()].sort((a, b) => b.valueCents - a.valueCents || a.program.localeCompare(b.program)) },
     cashback: { balanceCents: cashBal, pendingCents: cashPend, sites: [...cashback].sort((a, b) => b.balanceCents - a.balanceCents) },
     byMember: [...members.values()].sort((a, b) => b.totalCents - a.totalCents),

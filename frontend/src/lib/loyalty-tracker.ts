@@ -1,5 +1,7 @@
 /** Types and helpers for the Loyalty Membership Tracker: summary, expiration dashboard, cash back, import, redemption plan, value created. */
 
+import { money } from './format';
+
 export type Band = 'EXPIRED' | 'RED' | 'ORANGE' | 'YELLOW' | 'GREEN';
 export type Bucket = 'D30' | 'D60' | 'D90' | 'D180' | 'LATER' | 'PAST';
 
@@ -61,6 +63,15 @@ export function certificateCountLine(count: number, unvalued = 0): string {
   if (!count) return 'none';
   const n = `${count} certificate${count === 1 ? '' : 's'}`;
   return unvalued ? `${n}, ${unvalued === count ? (count === 1 ? 'no value yet' : 'none valued yet') : `${unvalued} with no value yet`}` : n;
+}
+
+/** "$1,535.00 estimated · 2 with no value yet" for one category (Certificates hub); "none" when there are none. */
+export function categoryNote(t: { count: number; valueCents: number; estimatedCents: number; unvaluedCount: number } | undefined): string {
+  if (!t?.count) return 'none';
+  if (t.unvaluedCount === t.count) return 'no value yet';
+  const fx = (c: number) => money(c, { fixed: true });
+  const est = !t.estimatedCents ? '' : t.estimatedCents === t.valueCents ? ' estimated' : ` (${fx(t.estimatedCents)} estimated)`;
+  return `${fx(t.valueCents)}${est}${t.unvaluedCount ? ` · ${t.unvaluedCount} with no value yet` : ''}`;
 }
 
 export interface CashbackRow {
