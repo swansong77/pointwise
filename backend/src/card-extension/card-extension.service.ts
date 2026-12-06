@@ -14,9 +14,9 @@ import { extractPdfLines } from '../spend/pdf-extract';
 import { statementDigits } from '../domain/email-alerts';
 import { issuerByCode, issuerForName, type CatalogIssuer } from '../domain/issuer-catalog';
 import { memberRole, type HouseholdMemberRef } from '../domain/loyalty-member';
-import { parseCreditPage, smallestCap, usedFromTracker } from '../domain/benefit-tracker';
+import { parseCreditPage, usedFromTracker, type TrackerItem } from '../domain/benefit-tracker';
+import { matchBenefit, type BenefitPeriodName } from '../domain/benefit-match';
 import { creditsHint } from '../domain/capture-hints';
-import { matchUserBenefit } from '../domain/benefitsync-events';
 import { periodContaining } from '../domain/benefits';
 import { norm } from '../domain/import';
 
@@ -258,9 +258,16 @@ export class CardExtensionService {
   }
 
   /**
-   * An issuer's benefit tracker page: credit progress items, matched to the card's benefits. With `preview`, nothing is
-   * saved. Otherwise each matched credit's usage this period is topped up to what the issuer shows (only the
-   * difference is recorded, source EXTENSION); usage is never lowered, so a hand entry or a statement credit stays.
+   * An issuer's benefit tracker page, item by item, with what saving would do:
+   *  - a credit PointWise has: UPDATE (+ the difference this period) or UP_TO_DATE; NOT_SAVED when the page counts a
+   *    different period than PointWise (quarters for a monthly credit);
+   *  - a credit PointWise does not have: CREATE (a new benefit on the card, from the page's cap and period), or
+   *    NOT_SAVED when the page shows no amount;
+   *  - an elite status (SAVE_STATUS → Loyalty · Status, for the member; one already tracked is never changed), lounge
+   *    visits (SAVE_VISITS → a lounge membership linked to the card) and a spend threshold (SAVE_SPEND → an access
+   *    benefit on the card whose note holds the progress).
+   * With `preview`, nothing is saved. Otherwise everything not in `skip` is saved in one transaction, and the reply
+   * counts each kind. Usage is only ever topped up, never lowered.
    */
   async benefitSnapshot(userId: string, dto: BenefitSnapshotInput, now = new Date()) {
     const h = await this.household(userId, dto.householdMemberId);
@@ -276,35 +283,152 @@ export class CardExtensionService {
     if (!pick.card) return { accepted: false, status: 'NEEDS_CARD' as const, reason: `Choose which of ${h.member.nickname}'s cards this page is for.`, ...base };
     if (!items.length) return { accepted: false, status: 'NOTHING_READ' as const, reason: hint ?? 'No credit progress was found on this page.', card: CardExtensionService.view(pick.card), ...base };
     const card = pick.card;
-    const benefits = await this.prisma.userBenefit.findMany({
-      where: { walletCardId: card.id, enabled: true, kind: { in: ['CREDIT', 'MEMBERSHIP'] }, amountPerPeriodCents: { gt: 0 } },
-      select: { id: true, name: true, period: true, periodMonths: true, basis: true, windowStart: true, windowEnd: true, expiresOn: true, amountPerPeriodCents: true, category: { select: { slug: true } }, usages: { where: { status: 'CONFIRMED' }, select: { periodStart: true, amountCents: true } } },
-    });
-    const cands = benefits.map((b) => ({ ...b, categorySlug: b.category?.slug ?? null }));
-    const taken = new Set<string>();
-    const rows = items.map((it) => {
-      const shown = { name: it.name, kind: it.kind, status: it.status, usedCents: it.usedCents, totalCents: it.totalCents, remainingCents: it.remainingCents, periodUsedCents: it.periodUsedCents, periodLabel: it.periodLabel, yearUsedCents: it.yearUsedCents, periodCapCents: it.periodCapCents, annualCapCents: it.annualCapCents, visitsLeft: it.visitsLeft ?? null, visitsTotal: it.visitsTotal ?? null, line: it.line };
-      // spend trackers, lounge visits and status are shown, never saved
-      const b = it.kind === 'CREDIT' ? matchUserBenefit({ name: it.name, category: '', valueCents: smallestCap(it) }, cands.filter((c) => !taken.has(c.id))) : null;
-      if (!b) return { ...shown, benefit: null, recordedCents: null, addCents: 0 };
-      taken.add(b.id);
-      const w = periodContaining(b, card.approvedAt, now);
-      const recorded = b.usages.filter((u) => u.periodStart.getTime() === w.start.getTime()).reduce((n, u) => n + u.amountCents, 0);
-      const used = usedFromTracker(it, b.amountPerPeriodCents, b.period);
-      return { ...shown, usedCents: used, totalCents: b.amountPerPeriodCents, benefit: { id: b.id, name: b.name, periodStart: w.start, period: b.period }, recordedCents: recorded, addCents: used != null ? Math.max(0, used - recorded) : 0, ...(used == null ? { note: `The page counts ${it.periodUnit?.toLowerCase() ?? 'a different period'}s; PointWise tracks this credit ${b.period.toLowerCase()}. Not saved.` } : {}) };
-    });
-    const result = { card: CardExtensionService.view(card), items: rows.map(({ line, ...r }) => (dto.preview ? { ...r, line } : r)), matched: rows.filter((r) => r.benefit).length, ...base };
+    const plan = await this.creditPlan(userId, h.member.id, card, items, now);
+    const shownItems = plan.map(({ line, op: _op, ...r }) => (dto.preview ? { ...r, line } : r));
+    const result = { card: CardExtensionService.view(card), items: shownItems, matched: plan.filter((r) => r.benefit).length, ...base };
     if (dto.preview) return { accepted: false, preview: true, status: 'PREVIEW' as const, ...result };
-    let added = 0;
-    for (const r of rows) {
-      if (!r.benefit || r.addCents <= 0) continue;
-      await this.prisma.benefitUsage.create({
-        data: { userBenefitId: r.benefit.id, periodStart: r.benefit.periodStart, amountCents: r.addCents, usedOn: now, source: 'EXTENSION', status: 'CONFIRMED', verification: 'VERIFIED', detectionMethod: 'EXT', confidence: 85, note: `Issuer tracker (Cards extension): ${r.name}`.slice(0, 200), evidence: { pageHash: dto.pageHash ?? null, line: r.line } },
-      });
-      added++;
-    }
-    return { accepted: true, status: 'SAVED' as const, updated: added, ...result };
+
+    const skip = new Set(dto.skip ?? []);
+    const counts = { created: 0, updated: 0, upToDate: 0, statuses: 0, memberships: 0, trackers: 0, notSaved: 0, skipped: 0 };
+    await this.prisma.$transaction(async (tx) => {
+      for (const r of plan) {
+        if (skip.has(r.key) && r.action !== 'UP_TO_DATE' && r.action !== 'NOT_SAVED') {
+          counts.skipped++;
+          continue;
+        }
+        const evidence = { pageHash: dto.pageHash ?? null, line: r.line };
+        const op = r.op;
+        if (r.action === 'UP_TO_DATE') counts.upToDate++;
+        else if (r.action === 'NOT_SAVED') counts.notSaved++;
+        else if (op.t === 'usage') {
+          await tx.benefitUsage.create({ data: { userBenefitId: op.benefitId, periodStart: op.periodStart, amountCents: op.cents, usedOn: now, source: 'EXTENSION', status: 'CONFIRMED', verification: 'VERIFIED', detectionMethod: 'EXT', confidence: 85, note: `Issuer tracker (Cards extension): ${r.name}`.slice(0, 200), evidence } });
+          counts.updated++;
+        } else if (op.t === 'create') {
+          const ub = await tx.userBenefit.create({ data: { walletCardId: card.id, name: r.name.slice(0, 120), kind: 'CREDIT', period: op.period, periodMonths: op.periodMonths, basis: 'CALENDAR', amountPerPeriodCents: op.amountCents, howIssued: 'Statement credit', notes: `Added from ${issuer?.name ?? 'the issuer'}'s benefits page (Cards extension).` } });
+          if (op.usedCents) {
+            const w = periodContaining(ub, card.approvedAt, now);
+            await tx.benefitUsage.create({ data: { userBenefitId: ub.id, periodStart: w.start, amountCents: op.usedCents, usedOn: now, source: 'EXTENSION', status: 'CONFIRMED', verification: 'VERIFIED', detectionMethod: 'EXT', confidence: 85, note: `Issuer tracker (Cards extension): ${r.name}`.slice(0, 200), evidence } });
+          }
+          counts.created++;
+        } else if (op.t === 'status') {
+          await tx.eliteStatus.create({ data: { userId, profileId: h.member.id, programId: op.programId, programName: op.program, level: op.level, kind: op.kind, maintained: true, source: 'EXTENSION', reliability: 85, observedAt: now, benefits: [`Through ${card.card.name}`.slice(0, 120)] } });
+          counts.statuses++;
+        } else if (op.t === 'membership') {
+          const data = { notes: op.notes, expiresAt: op.until, observedAt: now, source: 'EXTENSION' as const, reliability: 85, linkedWalletCardId: card.id };
+          if (op.id) await tx.membership.update({ where: { id: op.id }, data });
+          else await tx.membership.create({ data: { userId, profileId: h.member.id, kind: 'AIRLINE_CLUB', name: r.name.slice(0, 120), ...data } });
+          counts.memberships++;
+        } else if (op.t === 'tracker') {
+          if (op.id) await tx.userBenefit.update({ where: { id: op.id }, data: { notes: op.notes } });
+          else await tx.userBenefit.create({ data: { walletCardId: card.id, name: r.name.slice(0, 120), kind: 'ACCESS', period: 'ANNUAL', basis: 'CALENDAR', amountPerPeriodCents: 0, autoTrack: false, notes: op.notes } });
+          counts.trackers++;
+        }
+      }
+    });
+    return { accepted: true, status: 'SAVED' as const, ...counts, ...result };
   }
+
+  /** What saving each page item would do (see benefitSnapshot). Reads only. */
+  private async creditPlan(userId: string, memberId: string, card: CardRow, items: TrackerItem[], now: Date) {
+    const benefits = await this.prisma.userBenefit.findMany({
+      where: { walletCardId: card.id },
+      select: { id: true, name: true, kind: true, enabled: true, period: true, periodMonths: true, basis: true, windowStart: true, windowEnd: true, expiresOn: true, amountPerPeriodCents: true, notes: true, usages: { where: { status: 'CONFIRMED' }, select: { periodStart: true, amountCents: true } } },
+    });
+    const credits = benefits.filter((b) => b.enabled && (b.kind === 'CREDIT' || b.kind === 'MEMBERSHIP') && b.amountPerPeriodCents > 0);
+    const statuses = await this.prisma.eliteStatus.findMany({ where: { userId, profileId: memberId }, select: { programName: true, level: true } });
+    const clubs = await this.prisma.membership.findMany({ where: { userId, profileId: memberId, kind: 'AIRLINE_CLUB' }, select: { id: true, name: true, notes: true, expiresAt: true } });
+    const taken = new Set<string>();
+    const money = (c: number) => `$${(c / 100).toLocaleString('en-US', { minimumFractionDigits: c % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+    const keyOf = (it: TrackerItem) => `${it.kind}:${it.name.toLowerCase().replace(/[^a-z0-9+]+/g, '-')}`.slice(0, 100);
+    type Op =
+      | { t: 'none' }
+      | { t: 'usage'; benefitId: string; periodStart: Date; cents: number }
+      | { t: 'create'; period: BenefitPeriodName; periodMonths: number; amountCents: number; usedCents: number }
+      | { t: 'status'; program: string; programId: string | null; level: string; kind: 'AIRLINE' | 'HOTEL' | 'RENTAL_CAR' | 'CRUISE' | 'CARD' }
+      | { t: 'membership'; id: string | null; notes: string; until: Date | null }
+      | { t: 'tracker'; id: string | null; notes: string };
+    type Action = 'UPDATE' | 'UP_TO_DATE' | 'CREATE' | 'NOT_SAVED' | 'SAVE_STATUS' | 'SAVE_VISITS' | 'SAVE_SPEND';
+    const out: Array<ReturnType<typeof shown> & { key: string; action: Action; note: string | null; target: string | null; benefit: { id: string; name: string; periodStart?: Date; period?: string } | null; recordedCents: number | null; addCents: number; op: Op }> = [];
+    function shown(it: TrackerItem) {
+      return { name: it.name, kind: it.kind, status: it.status, usedCents: it.usedCents, totalCents: it.totalCents, remainingCents: it.remainingCents, periodUsedCents: it.periodUsedCents, periodLabel: it.periodLabel, yearUsedCents: it.yearUsedCents, periodCapCents: it.periodCapCents, annualCapCents: it.annualCapCents, visitsLeft: it.visitsLeft ?? null, visitsTotal: it.visitsTotal ?? null, untilDate: it.untilDate ?? null, statusProgram: it.statusProgram ?? null, statusLevel: it.statusLevel ?? null, line: it.line };
+    }
+    const push = (it: TrackerItem, action: Action, op: Op, extra: Partial<{ note: string | null; target: string | null; benefit: { id: string; name: string; periodStart?: Date; period?: string } | null; recordedCents: number | null; addCents: number; usedCents: number | null; totalCents: number | null }> = {}) =>
+      out.push({ ...shown(it), key: keyOf(it), action, op, note: null, target: null, benefit: null, recordedCents: null, addCents: 0, ...extra });
+
+    for (const it of items) {
+      if (it.kind === 'STATUS') {
+        if (!it.statusProgram || !it.statusLevel) {
+          push(it, 'NOT_SAVED', { t: 'none' }, { note: 'The program and level could not be told apart.' });
+          continue;
+        }
+        const first = it.statusProgram.split(/\s+/)[0].toLowerCase();
+        const have = statuses.find((x) => x.programName.toLowerCase().includes(first));
+        if (have) {
+          push(it, 'UP_TO_DATE', { t: 'none' }, { note: `Already tracked in Loyalty · Status: ${have.programName} ${have.level}.`, target: 'Loyalty · Status' });
+          continue;
+        }
+        const program = await this.prisma.loyaltyProgram.findFirst({ where: { name: { contains: it.statusProgram.split(/\s+/)[0], mode: 'insensitive' } }, select: { id: true, name: true, kind: true } });
+        const kind = statusKind(program?.kind ?? null, it.statusProgram);
+        push(it, 'SAVE_STATUS', { t: 'status', program: program?.name ?? it.statusProgram, programId: program?.id ?? null, level: it.statusLevel, kind }, { target: 'Loyalty · Status', note: `${program?.name ?? it.statusProgram} ${it.statusLevel}` });
+        continue;
+      }
+      if (it.kind === 'VISITS') {
+        const notes = `${it.visitsLeft ?? '?'} of ${it.visitsTotal ?? '?'} visits left${it.untilDate ? ` through ${it.untilDate}` : ''} (from the card's benefits page)`;
+        const until = it.untilDate ? new Date(`${it.untilDate}T00:00:00Z`) : null;
+        const have = clubs.find((c) => c.name.toLowerCase() === it.name.toLowerCase());
+        if (have && have.notes === notes && (have.expiresAt?.getTime() ?? null) === (until?.getTime() ?? null)) push(it, 'UP_TO_DATE', { t: 'none' }, { target: 'Memberships · Lounge', note: notes });
+        else push(it, 'SAVE_VISITS', { t: 'membership', id: have?.id ?? null, notes, until }, { target: 'Memberships · Lounge', note: notes });
+        continue;
+      }
+      if (it.kind === 'SPEND_THRESHOLD') {
+        const notes = `Spend progress: ${money(it.usedCents ?? 0)} of ${it.spendTargetCents != null ? money(it.spendTargetCents) : '?'} spent${it.untilDate ? ` by ${it.untilDate}` : ''} (from the card's benefits page)`;
+        const have = benefits.find((b) => b.name.toLowerCase() === it.name.toLowerCase());
+        if (have && have.notes === notes) push(it, 'UP_TO_DATE', { t: 'none' }, { target: 'Card benefit', note: notes });
+        else push(it, 'SAVE_SPEND', { t: 'tracker', id: have?.id ?? null, notes }, { target: 'Card benefit', note: notes });
+        continue;
+      }
+      // a credit
+      const b = matchBenefit(it, credits.filter((c) => !taken.has(c.id)));
+      if (b) {
+        taken.add(b.id);
+        const w = periodContaining(b, card.approvedAt, now);
+        const recorded = b.usages.filter((u) => u.periodStart.getTime() === w.start.getTime()).reduce((n, u) => n + u.amountCents, 0);
+        const used = usedFromTracker(it, b.amountPerPeriodCents, b.period);
+        const benefit = { id: b.id, name: b.name, periodStart: w.start, period: b.period };
+        if (used == null) push(it, 'NOT_SAVED', { t: 'none' }, { benefit, usedCents: null, totalCents: b.amountPerPeriodCents, recordedCents: recorded, note: `The page counts ${it.periodUnit ? `${it.periodUnit.toLowerCase()}s` : 'a different period'}; PointWise tracks this credit ${b.period.toLowerCase()}.` });
+        else if (used > recorded) push(it, 'UPDATE', { t: 'usage', benefitId: b.id, periodStart: w.start, cents: used - recorded }, { benefit, usedCents: used, totalCents: b.amountPerPeriodCents, recordedCents: recorded, addCents: used - recorded });
+        else push(it, 'UP_TO_DATE', { t: 'none' }, { benefit, usedCents: used, totalCents: b.amountPerPeriodCents, recordedCents: recorded });
+        continue;
+      }
+      // not in PointWise: a new benefit from the page's cap and period
+      const sameName = benefits.find((x) => x.name.toLowerCase() === it.name.toLowerCase());
+      if (sameName) {
+        push(it, 'NOT_SAVED', { t: 'none' }, { note: `${sameName.name} is turned off for this card in PointWise.` });
+        continue;
+      }
+      const unit = it.periodCapCents && it.periodUnit && it.periodUnit !== 'YEAR' ? it.periodUnit : null;
+      const period: BenefitPeriodName | null = unit ? ({ MONTH: 'MONTHLY', QUARTER: 'QUARTERLY', HALF: 'SEMIANNUAL' } as const)[unit] : it.annualCapCents ? 'ANNUAL' : null;
+      const amountCents = unit ? it.periodCapCents! : (it.annualCapCents ?? 0);
+      if (!period || !amountCents) {
+        push(it, 'NOT_SAVED', { t: 'none' }, { note: 'The page shows no amount for this credit, so it cannot be added.' });
+        continue;
+      }
+      const usedNow = usedFromTracker(it, amountCents, period) ?? 0;
+      push(it, 'CREATE', { t: 'create', period, periodMonths: { MONTHLY: 1, QUARTERLY: 3, SEMIANNUAL: 6, ANNUAL: 12 }[period as 'MONTHLY'] ?? 12, amountCents, usedCents: usedNow }, { note: `New benefit: ${money(amountCents)} ${period.toLowerCase()}`, target: 'Card benefit', usedCents: usedNow, totalCents: amountCents, addCents: usedNow });
+    }
+    return out;
+  }
+}
+
+/** The kind of an elite status: the loyalty program's kind, else from its name. */
+function statusKind(kind: string | null, program: string): 'AIRLINE' | 'HOTEL' | 'RENTAL_CAR' | 'CRUISE' | 'CARD' {
+  if (kind === 'HOTEL' || kind === 'AIRLINE' || kind === 'RENTAL_CAR' || kind === 'CRUISE') return kind;
+  const p = program.toLowerCase();
+  if (/marriott|bonvoy|hilton|hyatt|ihg|wyndham|choice|accor|radisson|best western|leaders club/.test(p)) return 'HOTEL';
+  if (/hertz|avis|national|enterprise|sixt|budget|alamo/.test(p)) return 'RENTAL_CAR';
+  if (/delta|united|american airlines|aadvantage|alaska|southwest|jetblue|air canada|british airways|flying blue|skymiles/.test(p)) return 'AIRLINE';
+  if (/cruise|carnival|royal caribbean|norwegian/.test(p)) return 'CRUISE';
+  return 'CARD';
 }
 
 export interface StatementInput {
@@ -328,4 +452,6 @@ export interface BenefitSnapshotInput {
   pagePath?: string;
   /** what the extension read: frames, shadow roots, collapsed sections (counts only) */
   pageFacts?: Record<string, number>;
+  /** item keys the member unticked in the preview: not saved */
+  skip?: string[];
 }

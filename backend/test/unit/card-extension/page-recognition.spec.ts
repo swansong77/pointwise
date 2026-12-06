@@ -1,7 +1,9 @@
 import { parseCreditPage, usedFromTracker } from "../../../src/domain/benefit-tracker";
 import { statementDigits } from "../../../src/domain/email-alerts";
 import { parseOfferPage } from "../../../src/domain/offer-page";
-import { AMEX_BENEFITS, AMEX_OFFERS } from "./fixtures/amex";
+import { AMEX_BENEFITS, AMEX_BENEFITS_GLUED, AMEX_OFFERS } from "./fixtures/amex";
+import { unglue } from "../../../src/domain/page-blocks";
+import { statusParts } from "../../../src/domain/benefit-tracker";
 
 const NOW = new Date("2026-12-06T12:00:00Z");
 
@@ -42,7 +44,10 @@ describe("American Express benefits page (Spend Progress, Credit Earned, Complet
   it("reports spend trackers, lounge visits and status without treating them as credits", () => {
     expect(by("Centurion Lounge Complimentary Guest Access")).toMatchObject({ kind: "SPEND_THRESHOLD", usedCents: 3_150_00, remainingCents: 71_850_00, totalCents: 75_000_00 });
     expect(by("Unlimited Delta Sky Club Access")).toMatchObject({ kind: "VISITS", visitsLeft: 10, visitsTotal: 10 });
-    expect(by("Marriott Bonvoy Gold Elite Status")).toMatchObject({ kind: "STATUS", status: "COMPLETED" });
+    expect(by("Marriott Bonvoy Gold Elite Status")).toMatchObject({ kind: "STATUS", status: "COMPLETED", statusProgram: "Marriott Bonvoy", statusLevel: "Gold Elite" });
+    expect(by("Hertz Gold+ President’s Circle Status")).toMatchObject({ kind: "STATUS", statusProgram: "Hertz Gold+", statusLevel: "President's Circle" });
+    expect(by("Unlimited Delta Sky Club Access")).toMatchObject({ untilDate: "2027-01-31" });
+    expect(by("Centurion Lounge Complimentary Guest Access")).toMatchObject({ spendTargetCents: 75_000_00, untilDate: "2026-12-31" });
   });
 
   it("uses the figure that fits the benefit's period", () => {
@@ -62,6 +67,37 @@ describe("American Express benefits page (Spend Progress, Credit Earned, Complet
 
   it("never returns the card number or the points balance", () => {
     expect(JSON.stringify(items)).not.toMatch(/31009|123,456/);
+  });
+});
+
+describe("glued Amex text ($0EarnedDec, $25To Go, $3,150spent): what a real capture gave", () => {
+  it("puts the spaces back around amounts and progress words only", () => {
+    expect(unglue("$0EarnedDec")).toBe("$0 Earned Dec");
+    expect(unglue("$0EarnedOct - Dec")).toBe("$0 Earned Oct - Dec");
+    expect(unglue("$25To Go")).toBe("$25 To Go");
+    expect(unglue("$3,150spent")).toBe("$3,150 spent");
+    expect(unglue("Earned this Year:$250")).toBe("Earned this Year: $250");
+    expect(unglue("DoorDash Credit")).toBe("DoorDash Credit");
+    expect(unglue("Marriott Bonvoy")).toBe("Marriott Bonvoy");
+  });
+
+  it("reads the same items as the clean page, and never a fragment as a credit", () => {
+    expect(AMEX_BENEFITS_GLUED).toContain("$0EarnedDec");
+    const clean = parseCreditPage(AMEX_BENEFITS, { issuerCode: "AMEX" }).items;
+    const glued = parseCreditPage(AMEX_BENEFITS_GLUED, { issuerCode: "AMEX" }).items;
+    expect(glued.map((i) => [i.name, i.kind, i.usedCents, i.periodUsedCents, i.periodLabel, i.remainingCents])).toEqual(clean.map((i) => [i.name, i.kind, i.usedCents, i.periodUsedCents, i.periodLabel, i.remainingCents]));
+    expect(glued.map((i) => i.name).join("|")).not.toMatch(/(^|\|)(Earned|spent|To Go|Earned ?Dec|Earned ?Oct|Earned ?Jul)/i);
+  });
+
+  it("drops a progress piece that has no credit above it", () => {
+    const items = parseCreditPage("Credit Earned (1)\n$0EarnedDec\n$25To Go\n$300 Digital Entertainment Credit\nEarned this Year:$250\n$0EarnedDec\n$25To Go", { issuerCode: "AMEX" }).items;
+    expect(items.map((i) => i.name)).toEqual(["Digital Entertainment Credit"]);
+  });
+
+  it("splits a status into program and level", () => {
+    expect(statusParts("Marriott Bonvoy® Gold Elite Status")).toEqual({ program: "Marriott Bonvoy", level: "Gold Elite" });
+    expect(statusParts("Hilton Honors Gold Status")).toEqual({ program: "Hilton Honors", level: "Gold" });
+    expect(statusParts("Some Perk")).toBeNull();
   });
 });
 

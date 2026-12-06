@@ -17,6 +17,7 @@ import { cardsOf, fetchContext, memberLabel, pickMember, type CardsContext, type
 import { ISSUERS } from './issuers.generated.js';
 import { cleanServers } from './common/servers.js';
 import { base64ToBytes, canRefetch, fileNameFor, pendingKey, rankStatementLinks, statementFormat, WATCH_MS, watchActive, MAX_FILE_BYTES, type Caught, type RankedLink, type Watch } from './statements.js';
+import { savedMessage, type SaveCounts } from './view-model.js';
 import { cardRows, CATEGORIES, CATEGORY_LABEL, creditsLine, detectIssuer, money, periodText, statusBadge, type CategoryFilter, type LastOutcome, type Row, type TabMatch } from './view-model.js';
 
 type View = 'bank' | 'cards' | 'activity' | 'settings';
@@ -67,8 +68,19 @@ interface CreditItem {
   benefit: { id: string; name: string; period?: string } | null;
   recordedCents: number | null;
   addCents: number;
-  note?: string;
+  note?: string | null;
+  /** stable id of the item, sent back in `skip` when unticked */
+  key?: string;
+  /** what saving does with it */
+  action?: 'UPDATE' | 'UP_TO_DATE' | 'CREATE' | 'NOT_SAVED' | 'SAVE_STATUS' | 'SAVE_VISITS' | 'SAVE_SPEND';
+  /** where it goes in PointWise ("Loyalty · Status", "Card benefit") */
+  target?: string | null;
+  untilDate?: string | null;
 }
+
+const SAVES = new Set(['UPDATE', 'CREATE', 'SAVE_STATUS', 'SAVE_VISITS', 'SAVE_SPEND']);
+const willSave = (x: CreditItem) => SAVES.has(x.action ?? '');
+
 
 /** What PointWise saw on the page when it found nothing (or nothing to save): never the page text. */
 interface Diagnostics {
@@ -97,6 +109,8 @@ interface CreditsHeld {
   pagePath?: string;
   pageFacts?: PageFacts;
   diagnostics?: Diagnostics;
+  /** keys left out of the last save */
+  skipped?: string[];
 }
 
 /** The last offers capture per member and bank (counts and the hint only). */
@@ -314,44 +328,75 @@ function diagHtml(d: Diagnostics | null, facts?: PageFacts): string {
 
 const isCredit = (x: CreditItem) => (x.kind ?? 'CREDIT') === 'CREDIT';
 
-function creditRow(x: CreditItem): string {
+/** The badge saying what saving does (or, once saved, did) with the item. */
+function actionBadge(x: CreditItem, saved = false, skipped = false): string {
+  if (saved && skipped && willSave(x)) return '<span class="badge">Skipped</span>';
+  switch (x.action) {
+    case 'UPDATE':
+      return `<span class="badge imported">${saved ? 'Saved ' : ''}+${esc(money(x.addCents))}</span>`;
+    case 'CREATE':
+      return `<span class="badge detected">${saved ? 'Added' : 'Will be added'}</span>`;
+    case 'UP_TO_DATE':
+      return '<span class="badge">Up to date</span>';
+    case 'NOT_SAVED':
+      return '<span class="badge review">Not saved</span>';
+    case 'SAVE_STATUS':
+    case 'SAVE_VISITS':
+    case 'SAVE_SPEND':
+      return `<span class="badge detected">${saved ? 'Saved' : 'Will be saved'}</span>`;
+    default:
+      return x.benefit ? '' : '<span class="badge never">Not in PointWise</span>';
+  }
+}
+
+/** A tick box for an item saving would change (on by default; unticked items are sent as `skip`). */
+function pick(x: CreditItem, preview: boolean): string {
+  if (!preview || !willSave(x) || !x.key) return '';
+  return `<input type="checkbox" class="save-pick" data-key="${esc(x.key)}" checked aria-label="Save ${esc(x.name)}">`;
+}
+
+function creditRow(x: CreditItem, preview: boolean, saved = false, skipped = false): string {
   const total = x.totalCents ?? 0;
   const used = x.usedCents ?? 0;
   const amounts = [
-    x.usedCents != null ? `${money(used)}${total ? ` of ${money(total)}` : ''}` : '?',
-    x.periodLabel ? esc(x.periodLabel) : '',
+    x.usedCents != null ? `${money(used)}${total ? ` of ${money(total)}` : ''}` : '—',
+    x.periodLabel ?? '',
     x.yearUsedCents != null && x.yearUsedCents !== x.usedCents ? `${money(x.yearUsedCents)} this year` : '',
-    x.addCents ? `+${money(x.addCents)}` : '',
   ].filter(Boolean);
-  const badges = `${x.status === 'COMPLETED' ? ' <span class="badge imported">Completed</span>' : ''}${x.benefit ? '' : ' <span class="badge never">not in PointWise</span>'}`;
-  return `<li><span title="${esc(x.name)}">${esc(x.benefit?.name ?? x.name)}${badges}</span><span class="small">${amounts.map(esc).join(' · ')}</span>${total ? `<span class="meter"><i style="width:${Math.min(100, Math.round((used / total) * 100))}%"></i></span>` : ''}${x.note ? `<span class="small muted">${esc(x.note)}</span>` : ''}</li>`;
+  const done = x.status === 'COMPLETED' ? ' <span class="badge imported">Completed</span>' : '';
+  const shownName = x.benefit && x.benefit.name.toLowerCase() !== x.name.toLowerCase() ? `${x.benefit.name}` : x.name;
+  return `<li><label class="credit-head">${pick(x, preview)}<span class="credit-name" title="${esc(x.name)}">${esc(shownName)}</span></label><span class="badges">${done} ${actionBadge(x, saved, skipped)}</span><span class="small">${amounts.map(esc).join(' · ')}</span>${total ? `<span class="meter"><i style="width:${Math.min(100, Math.round((used / total) * 100))}%"></i></span>` : ''}${x.note ? `<span class="small muted">${esc(x.note)}</span>` : ''}</li>`;
 }
 
-function infoRow(x: CreditItem): string {
+function infoRow(x: CreditItem, preview: boolean, saved = false, skipped = false): string {
   const what =
     x.kind === 'VISITS'
-      ? `${x.visitsLeft ?? '?'} of ${x.visitsTotal ?? '?'} visits left`
+      ? `${x.visitsLeft ?? '—'} of ${x.visitsTotal ?? '—'} visits left${x.untilDate ? ` · through ${x.untilDate}` : ''}`
       : x.kind === 'SPEND_THRESHOLD'
         ? `${money(x.usedCents ?? 0)} spent${x.remainingCents != null ? ` · ${money(x.remainingCents)} to go` : ''}`
         : x.status === 'COMPLETED'
           ? 'status earned'
           : 'status';
-  return `<li><span title="${esc(x.name)}">${esc(x.name)}</span><span class="small muted">${esc(what)}</span></li>`;
+  const where = x.target ? ` → ${x.target}` : '';
+  return `<li><label class="credit-head">${pick(x, preview)}<span class="credit-name" title="${esc(x.name)}">${esc(x.name)}</span></label><span class="badges">${actionBadge(x, saved, skipped)}</span><span class="small muted">${esc(what + where)}</span>${x.note && x.action !== 'SAVE_VISITS' && x.action !== 'SAVE_SPEND' ? `<span class="small muted">${esc(x.note)}</span>` : ''}</li>`;
 }
 
 function creditsHtml(c: CreditsHeld): string {
   if (c.status === 'NEEDS_CARD' && c.candidates?.length)
     return `<div class="card warn"><p>${esc(c.reason ?? 'Choose the card.')}</p><div class="field"><label for="credit-card">Card</label><select id="credit-card">${c.candidates.map((x) => `<option value="${esc(x.walletCardId)}">${cardLine(x)}</option>`).join('')}</select></div><button class="primary" data-action="credits-card">Read for this card</button></div>`;
-  if (!c.items.length) return c.reason ? `<p class="small warn-text">${esc(c.reason)}</p>${diagHtml(c.diagnostics ?? null, c.pageFacts)}` : '';
+  if (!c.items.length) return c.reason ? (c.status === 'SAVED' ? `<p class="small">${esc(c.reason)}</p>` : `<p class="small warn-text">${esc(c.reason)}</p>${diagHtml(c.diagnostics ?? null, c.pageFacts)}`) : '';
+  const preview = c.status === 'PREVIEW';
+  const saved = c.status === 'SAVED';
+  const skipped = new Set(c.skipped ?? []);
   const credit = c.items.filter(isCredit);
   const going = credit.filter((x) => x.status !== 'COMPLETED');
   const done = credit.filter((x) => x.status === 'COMPLETED');
   const info = c.items.filter((x) => !isCredit(x));
-  const unmatched = credit.filter((x) => !x.benefit).length;
+  const toSave = c.items.filter(willSave).length;
   const list = (title: string, rows: string[]) => (rows.length ? `<div class="small muted">${esc(title)}</div><ul class="credits">${rows.join('')}</ul>` : '');
-  return `${list('Credits', going.map(creditRow))}${list('Completed', done.map(creditRow))}${list('Spend progress, visits and status (shown, not saved)', info.map(infoRow))}
-    ${!credit.length ? `<p class="small">${esc(c.diagnostics?.hint ?? 'No credits to save on this page.')}</p>` : ''}
-    ${c.status === 'PREVIEW' && credit.length ? `<p class="small muted">${unmatched ? `${unmatched} credit(s) do not match a benefit of this card and are skipped. ` : ''}Saving records only what PointWise does not have yet; it never lowers what you entered.</p><div class="row-actions"><button class="primary" data-action="credits-save">Save</button><button class="secondary" data-action="credits-discard">Discard</button></div>` : c.reason ? `<p class="small">${esc(c.reason)}</p>` : ''}`;
+  const row = (x: CreditItem) => (isCredit(x) ? creditRow : infoRow)(x, preview, saved, skipped.has(x.key ?? ''));
+  return `${list('Credits', going.map(row))}${list('Completed', done.map(row))}${list('Status, lounge visits and spend progress', info.map(row))}
+    ${preview ? (toSave ? `<p class="small muted">${toSave} item(s) will be saved; untick any you want to leave out. Saving only adds what PointWise does not have yet; it never lowers what you entered, and a status PointWise already tracks is left as it is.</p><div class="row-actions"><button class="primary" data-action="credits-save">Save</button><button class="secondary" data-action="credits-discard">Discard</button></div>` : '<p class="small">PointWise is already up to date with this page.</p>') : c.reason ? `<p class="small">${esc(c.reason)}</p>` : ''}`;
 }
 
 /** Site access for the bank (and the server) on this click; also records that the terms note was read. */
@@ -517,10 +562,10 @@ async function readCredits(walletCardId?: string) {
   await sendCredits({ memberId: member.id, issuer: i, text, pageHash, walletCardId, items: [], status: '', pagePath: read.path || undefined, pageFacts: read.facts }, true);
 }
 
-async function sendCredits(h: CreditsHeld, preview: boolean) {
+async function sendCredits(h: CreditsHeld, preview: boolean, skip: string[] = []) {
   if (!server) return;
   if (h.memberId !== member?.id) return say('These credits were read for another member. Switch back to save them.', 'error');
-  const r = await postJson<{ accepted: boolean; status: string; reason?: string; items?: CreditItem[]; updated?: number; candidates?: CreditsHeld['candidates']; card?: { walletCardId: string }; diagnostics?: Diagnostics }>(server, token, 'card-extension/benefits/snapshot', {
+  const r = await postJson<SaveCounts & { accepted: boolean; status: string; reason?: string; items?: CreditItem[]; candidates?: CreditsHeld['candidates']; card?: { walletCardId: string }; diagnostics?: Diagnostics }>(server, token, 'card-extension/benefits/snapshot', {
     householdMemberId: h.memberId,
     issuerCode: h.issuer.code,
     ...(h.walletCardId ? { walletCardId: h.walletCardId } : {}),
@@ -529,24 +574,27 @@ async function sendCredits(h: CreditsHeld, preview: boolean) {
     preview,
     ...(h.pagePath ? { pagePath: h.pagePath } : {}),
     ...(h.pageFacts ? { pageFacts: h.pageFacts } : {}),
+    ...(skip.length ? { skip } : {}),
   });
   const k = pendingKey(h.memberId, h.issuer.code);
   if (!r.ok) return say(r.message, 'error');
   const b = r.body;
   const held: CreditsHeld = { ...h, items: b.items ?? [], status: b.status, reason: b.reason, candidates: b.candidates, walletCardId: h.walletCardId ?? b.card?.walletCardId, diagnostics: b.diagnostics };
   if (b.status === 'SAVED') {
-    credits.set(k, { ...held, reason: b.updated ? `Saved: ${b.updated} credit(s) updated.` : 'PointWise already had these amounts.' });
-    void note({ issuer: h.issuer, kind: 'credits', outcome: 'SAVED', message: `${h.issuer.name} credits: ${b.updated ?? 0} updated.`, walletCardId: held.walletCardId });
-    say(b.updated ? `${b.updated} credit(s) updated.` : 'Nothing new: PointWise already had these amounts.', 'ok');
+    const msg = savedMessage(b);
+    credits.set(k, { ...held, reason: msg, skipped: skip });
+    void note({ issuer: h.issuer, kind: 'credits', outcome: 'SAVED', message: `${h.issuer.name} credits: ${msg}`, walletCardId: held.walletCardId });
+    say(msg, 'ok');
     void connect(false);
   } else {
     credits.set(k, held);
     // everything matched and there is something to add: no need to review
-    const cr = held.items.filter(isCredit);
-    if (b.status === 'PREVIEW' && cr.length && cr.every((x) => x.benefit) && cr.some((x) => x.addCents > 0)) return sendCredits(held, false);
-    if (b.status === 'PREVIEW' && cr.length && !cr.some((x) => x.addCents > 0)) {
+    // only updates to credits PointWise has, nothing to add or route elsewhere: no need to review
+    const changes = held.items.filter(willSave);
+    if (b.status === 'PREVIEW' && changes.length && changes.every((x) => x.action === 'UPDATE')) return sendCredits(held, false);
+    if (b.status === 'PREVIEW' && held.items.length && !changes.length) {
       held.status = 'DONE';
-      held.reason = 'PointWise already has these amounts.';
+      held.reason = 'PointWise is already up to date with this page.';
     }
     if (b.status === 'NOTHING_READ') void note({ issuer: h.issuer, kind: 'credits', outcome: 'NOTHING', message: b.reason ?? 'No credits read.' });
     say(held.reason ?? 'Check the credits, then Save.', b.status === 'NOTHING_READ' ? 'error' : 'info');
@@ -740,7 +788,8 @@ $('view-bank').addEventListener('click', (e) => {
   else if (a === 'credits-card') void readCredits(($<HTMLSelectElement>('credit-card')).value);
   else if (a === 'credits-save') {
     const h = credits.get(k);
-    if (h) void sendCredits(h, false);
+    const skip = Array.from(document.querySelectorAll<HTMLInputElement>('#view-bank .save-pick')).filter((b) => !b.checked).map((b) => b.dataset.key ?? '').filter(Boolean);
+    if (h) void sendCredits(h, false, skip);
   } else if (a === 'credits-discard') {
     credits.delete(k);
     render();

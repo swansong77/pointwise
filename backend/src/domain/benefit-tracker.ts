@@ -16,6 +16,7 @@
  */
 import { pageHintsFor, type PageHints } from './issuer-page-hints';
 import { amountsIn, hasWords, headerOf, isNoise, isSentence, maskLine, MONEY, pageLines, toCents } from './page-blocks';
+import { parseOfferDate } from './offer-import';
 
 export type TrackerKind = 'CREDIT' | 'SPEND_THRESHOLD' | 'VISITS' | 'STATUS';
 export type PeriodUnit = 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR';
@@ -42,6 +43,13 @@ export interface TrackerItem {
   /** lounge visits: "10 of 10 Visits available" */
   visitsLeft?: number | null;
   visitsTotal?: number | null;
+  /** visits or spend: "through Jan 31, 2027" / "by Dec 31, 2026" (YYYY-MM-DD) */
+  untilDate?: string | null;
+  /** spend threshold: "Spend $75,000.00 … by …" */
+  spendTargetCents?: number | null;
+  /** status: "Marriott Bonvoy Gold Elite Status" → program "Marriott Bonvoy", level "Gold Elite" */
+  statusProgram?: string | null;
+  statusLevel?: string | null;
   /** the page section it was under ("credit earned", "completed benefits") */
   section: string | null;
   /** the line it was read from (masked: digits runs longer than 5 are removed) */
@@ -168,6 +176,26 @@ interface Block {
   idx: number[];
 }
 
+const MON = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
+/** "$0 Earned Dec", "Earned", "spent", "$25 To Go": progress pieces, never a credit's title or name */
+const FRAGMENT = new RegExp(`^(?:\\$\\s?[\\d,.]+\\s*)?(?:earned|spent|used|to\\s?go|remaining|left|available)\\b(?:\\s*(?:this\\s+year|${MON}(?:\\s*[-–]\\s*${MON})?))?[.:!]?$`, 'i');
+const FRAGMENT_NAME = new RegExp(`^(?:\\s|[-–?]|earned|spent|used|to|go|remaining|left|available|this|year|${MON})*$`, 'i');
+export const isFragmentName = (n: string) => !n.trim() || FRAGMENT_NAME.test(n.trim());
+
+/** Elite status levels, longest first, for "<program> <level> Status". */
+const LEVELS = ["president's circle", 'five star', 'gold elite', 'platinum elite', 'silver elite', 'titanium elite', 'ambassador elite', 'diamond elite', 'platinum medallion', 'gold medallion', 'silver medallion', 'diamond medallion', 'executive platinum', 'globalist', 'explorist', 'discoverist', 'diamond', 'platinum', 'titanium', 'gold', 'silver', 'elite', 'emerald', 'sapphire', 'ruby'];
+export function statusParts(title: string): { program: string; level: string } | null {
+  const t = title.replace(/[®™℠]/g, '').replace(/[’`]/g, "'").replace(/\s+status\s*$/i, '').replace(/\s+/g, ' ').trim();
+  const low = t.toLowerCase();
+  for (const lv of LEVELS) {
+    if (low.endsWith(' ' + lv)) {
+      const program = t.slice(0, t.length - lv.length).trim();
+      if (hasWords(program)) return { program: program.slice(0, 60), level: t.slice(t.length - lv.length).trim() };
+    }
+  }
+  return null;
+}
+
 const isProgressLine = (l: string) => RX.year.test(l) || RX.period.test(l) || RX.toGo.test(l) || RX.spent.test(l) || RX.visits.test(l) || RX.congrats.test(l);
 
 function readBlock(b: Block): TrackerItem | null {
@@ -181,7 +209,13 @@ function readBlock(b: Block): TrackerItem | null {
   let legacy: LineRead | null = null;
   let descCap: { cents: number; unit: PeriodUnit | null } | null = null;
   let firstProgress = '';
+  let until: Date | null = null;
+  let spendTarget: number | null = null;
   for (const l of b.lines) {
+    const by = /\b(?:through|by|until)\s+([A-Za-z]{3}[a-z]*\.?\s+\d{1,2},?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{2,4})/i.exec(l);
+    if (by && !until) until = parseOfferDate(by[1]);
+    const target = /^spend\s+\$\s?([\d,]+(?:\.\d{2})?)/i.exec(l);
+    if (target && spendTarget == null) spendTarget = cents(target[1]);
     let m: RegExpExecArray | null;
     let hit = true;
     if ((m = RX.year.exec(l))) year = cents(m[1]);
@@ -205,15 +239,19 @@ function readBlock(b: Block): TrackerItem | null {
   if (!any && !statusTitle) return null;
 
   const name = cleanName(b.title) || (congrats ? cleanName(RX.congrats.exec(b.lines.find((l) => RX.congrats.test(l))!)![2]) : '');
-  if (!hasWords(name)) return null;
+  if (!hasWords(name) || isFragmentName(name)) return null;
+  const untilDate = until ? until.toISOString().slice(0, 10) : null;
   const completed = !!congrats || /\bcompleted?\b/.test(b.section ?? '');
   const base = { name, section: b.section, line: maskLine(firstProgress || b.title), visitsLeft: null as number | null, visitsTotal: null as number | null };
   const blank = { usedCents: null, totalCents: null, remainingCents: null, periodUsedCents: null, periodLabel: null, periodUnit: null, yearUsedCents: null, periodCapCents: null, annualCapCents: null };
 
-  if (visits) return { ...base, ...blank, kind: 'VISITS', status: visits[0] === 0 ? 'COMPLETED' : 'IN_PROGRESS', visitsLeft: visits[0], visitsTotal: visits[1], usedCents: spent, remainingCents: toGo };
+  if (visits) return { ...base, ...blank, kind: 'VISITS', status: visits[0] === 0 ? 'COMPLETED' : 'IN_PROGRESS', visitsLeft: visits[0], visitsTotal: visits[1], usedCents: spent, remainingCents: toGo, untilDate };
   if (spent != null && year == null && period == null)
-    return { ...base, ...blank, kind: 'SPEND_THRESHOLD', status: toGo === 0 ? 'COMPLETED' : 'IN_PROGRESS', usedCents: spent, remainingCents: toGo, totalCents: toGo != null ? spent + toGo : null };
-  if (!any) return { ...base, ...blank, kind: 'STATUS', status: completed ? 'COMPLETED' : 'IN_PROGRESS' };
+    return { ...base, ...blank, kind: 'SPEND_THRESHOLD', status: toGo === 0 ? 'COMPLETED' : 'IN_PROGRESS', usedCents: spent, remainingCents: toGo, totalCents: spendTarget ?? (toGo != null ? spent + toGo : null), spendTargetCents: spendTarget ?? (toGo != null ? spent + toGo : null), untilDate };
+  if (!any) {
+    const sp = statusParts(b.title);
+    return { ...base, ...blank, kind: 'STATUS', status: completed ? 'COMPLETED' : 'IN_PROGRESS', statusProgram: sp?.program ?? null, statusLevel: sp?.level ?? null };
+  }
 
   const titleCap = amountsIn(b.title)[0] ?? null;
   const unit: PeriodUnit | null = label ? unitOfLabel(label) : (congrats?.unit ?? descCap?.unit ?? null);
@@ -263,8 +301,8 @@ export function parseCreditPage(text: string, opts: { hints?: PageHints; issuerC
     }
     if (isNoise(l, hints)) continue;
     const legacy = readLine(l);
-    const named = legacy && hasWords(nameFrom(l)) && !isProgressLine(l);
-    if (isProgressLine(l) || (legacy && !named)) {
+    const named = legacy && hasWords(nameFrom(l)) && !isFragmentName(nameFrom(l)) && !isProgressLine(l);
+    if (isProgressLine(l) || FRAGMENT.test(l) || (legacy && !named)) {
       if (cur) {
         cur.lines.push(l);
         cur.idx.push(i);
@@ -320,7 +358,7 @@ export function parseCreditPage(text: string, opts: { hints?: PageHints; issuerC
         }
       }
     }
-    if (!hasWords(name)) continue;
+    if (!hasWords(name) || isFragmentName(name) || FRAGMENT.test(lines[i])) continue;
     used.add(i);
     push({ name: name.slice(0, 80), kind: 'CREDIT', status: 'IN_PROGRESS', ...read, periodUsedCents: null, periodLabel: null, periodUnit: null, yearUsedCents: null, periodCapCents: null, annualCapCents: read.totalCents, section, line: maskLine(lines[i]) });
   }

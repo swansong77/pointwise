@@ -18,7 +18,17 @@ Everything happens in the bank tab you signed in to yourself, and only when you 
      - *Needs card*: no card matched, or several did. You choose from the selected member's cards only.
      - *Another member?*: the statement shows another member's card digits, or only their name. You switch to that member, or confirm.
    - **Import automatically** (per bank, in Settings) skips the preview only when exactly one of the member's cards matches, nothing points to another member, and the statement is not a duplicate.
-3. **Benefit credits.** **Read credits on this page** reads the bank's credit tracker and matches each credit to the card's benefits (see *How pages are read* below). The preview groups them into *Credits*, *Completed*, and *Spend progress, visits and status*, which are shown but never saved. Saving records only what PointWise does not have yet (source *Extension*, verified). It never lowers usage you entered or that a statement credit recorded.
+3. **Benefit credits.** **Read credits on this page** reads the bank's credit tracker and matches each credit to the card's benefits (see *How pages are read* below). The preview groups the items into *Credits*, *Completed*, and *Status, lounge visits and spend progress*. Each item has a badge for what Save will do:
+   - **+$X**: usage to record for a credit PointWise has.
+   - **Will be added**: a credit PointWise does not have yet. It becomes a new benefit on the card, using the amount and period the page shows.
+   - **Will be saved**:
+     - an elite status goes to *Loyalty · Status* for the member (a status PointWise already tracks for that program is never changed);
+     - lounge visits go to a lounge membership linked to the card;
+     - spend progress goes to an access benefit on the card, whose note holds the progress.
+   - **Up to date**: nothing to save.
+   - **Not saved**, with the reason: for example, the page counts quarters while PointWise tracks the credit monthly, or the page shows no amount.
+
+   Each item that will be saved has a tick box; untick it to leave it out. Save writes everything in one transaction and reports each count, for example "Saved: 1 credit added, 3 credits updated, 1 status, 1 lounge membership, 1 spend tracker, 3 already up to date". Usage is recorded with source *Extension*, verified, and only ever topped up: it never lowers usage you entered or that a statement credit recorded.
 4. **Offers.** **Read offers on this page** reads the offers, each marked as already on the card or available to add. The result line says how many of each, and how many of the bank's own product banners were skipped. **Enroll selected** works as before. The member and the bank replace the account id you used to paste; the member's own offer account for that bank is used, or created, and it covers cards the member added later.
 5. **When nothing is found**, the panel says why instead of stopping:
    - the page looks like the other kind (offers instead of credits, or the reverse);
@@ -29,7 +39,7 @@ Everything happens in the bank tab you signed in to yourself, and only when you 
    It also names the bank's credits or offers page and the page the tab is on. **What was read** lists the section headings seen and how many frames, shadow roots and collapsed sections were read, never the page text.
 
 ## How pages are read
-1. **In the tab.** The extension reads each frame of the tab that is on the bank's own sites, top frame first. It walks open shadow roots (web components) and the panels of collapsed accordions (a closed `<details>`, or a panel whose toggle says `aria-expanded="false"`), one element per line. Anything else that is hidden is skipped, and form fields and passwords are never read.
+1. **In the tab.** The extension reads each frame of the tab that is on the bank's own sites, top frame first. Amounts and words laid out as separate boxes (`$0` `Earned` `Dec`) are read as separate words. The server also puts the spaces back in text that arrives glued (`$0EarnedDec`, `$25To Go`, `$3,150spent`), so a progress piece is never taken for a credit's name. It walks open shadow roots (web components) and the panels of collapsed accordions (a closed `<details>`, or a panel whose toggle says `aria-expanded="false"`), one element per line. Anything else that is hidden is skipped, and form fields and passwords are never read.
 2. **Lines into blocks** (`backend/src/domain/page-blocks.ts`). Each line is a section header (`Credit Earned (6)`, `Added to Card (20)`, `Recommended Offers`), a button or badge (ignored), an amount line, a sentence, or a title. A credit or an offer is a title and the lines after it. Per-bank words (Amex, Chase, Capital One, Citi, Bank of America, Wells Fargo, U.S. Bank, Barclays, PenFed) live in `issuer-page-hints.ts`. Every other bank uses the generic words.
 3. **Credits** (`benefit-tracker.ts`) understand:
 
@@ -41,9 +51,13 @@ Everything happens in the bank tab you signed in to yourself, and only when you 
    | `$25 To Go` | left |
    | `Congratulations, you've received $200 of your … benefit this year` | completed |
    | `$300 Digital Entertainment Credit` (title), `up to $25 back each month` | yearly and monthly caps |
-   | `$3,150 spent` + `$71,850 To Go` | spend threshold (shown only) |
-   | `10 of 10 Visits available` | lounge visits (shown only) |
-   | `… Elite Status` | status (shown only) |
+   | `$3,150 spent` + `$71,850 To Go`, `Spend $75,000 … by Dec 31, 2026` | spend threshold, saved as a note on an access benefit |
+   | `10 of 10 Visits available through Jan 31, 2027` | lounge visits, saved as a lounge membership |
+   | `Marriott Bonvoy® Gold Elite Status` | elite status (program and level), saved to Loyalty · Status |
+
+   **Matching** (`benefit-match.ts`). A page credit is matched to a benefit on the card by name and by value:
+   - **Names** are compared without filler words or parenthetical text. Synonyms apply, for example *Lodging* = *Hotel* (Fine Hotels + Resorts / Hotel Collection) and *Airline Fee* = *Airline incidental fee*. Every significant word of the shorter name must be in the longer one, so *Uber One* never matches *Uber Cash*.
+   - **Values** are compared per year (monthly ×12, quarterly ×4, half-yearly ×2), within 35%.
 
    The amount saved is the one for the benefit's own period in PointWise:
    - a monthly credit takes this month's figure;

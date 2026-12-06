@@ -179,3 +179,11 @@ maybe("Cards extension: the card list (40 cards, 2 members)", () => {
     expect(vm.periodText({ end: "2026-11-30T00:00:00Z" })).toBe("to Nov 30, 2026");
   });
 });
+
+maybe("Cards panel: what a credits save reports", () => {
+  it("counts every kind of change, not just credit updates", () => {
+    expect(vm.savedMessage({ created: 1, updated: 4, upToDate: 3, statuses: 1, memberships: 1, trackers: 1, skipped: 1 })).toBe("Saved: 1 credit added, 4 credits updated, 1 status, 1 lounge membership, 1 spend tracker, 3 already up to date, 1 skipped.");
+    expect(vm.savedMessage({ upToDate: 13 })).toBe("Nothing new to save (13 already up to date).");
+    expect(vm.savedMessage({})).toBe("Nothing new to save.");
+  });
+});

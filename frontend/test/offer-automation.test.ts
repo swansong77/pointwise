@@ -123,6 +123,11 @@ describe('Cards extension helpers (offers, statements)', () => {
     expect(r).toMatchObject({ shadowRoots: 1, collapsed: 1 });
   });
 
+  it('reads amounts and words laid out as separate boxes as separate words', () => {
+    document.body.innerHTML = '<div><span style="display:inline-block">$0</span><span style="display:inline-block">Earned</span><span style="display:inline-block">Dec</span></div><div><span style="display:inline-flex">$25</span><span style="display:inline-flex">To Go</span></div><div><b>Door</b>Dash</div>';
+    expect(pageTextScript().text.split('\n')).toEqual(['$0 Earned Dec', '$25 To Go', 'DoorDash']);
+  });
+
   it("keeps only frames on the bank's own domains, top frame first", () => {
     const f = (host: string, text: string) => ({ text, host, path: '/benefits', shadowRoots: 0, collapsed: 1 });
     const j = joinFrames([f('global.americanexpress.com', 'top'), f('ads.example.com', 'ad'), undefined, f('www.americanexpress.com', 'tracker')], ['americanexpress.com']);

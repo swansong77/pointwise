@@ -53,7 +53,7 @@ $95 Earned
 $25 To Go
 Receive up to $120 in statement credits each calendar year when you pay for an auto-renewing Uber One membership.
 View Details
-Completed Benefits (5)
+Completed Benefits (6)
 Airline Fee credit
 Congratulations, you’ve received $200 of your Airline Fee credit benefit this year!
 View Details
@@ -67,6 +67,8 @@ Congratulations, you've received $200 of your Oura Ring credit benefit this year
 View Details
 Marriott Bonvoy® Gold Elite Status
 Marriott Bonvoy Number: - 1111
+View Details
+Hertz Gold+ President’s Circle Status
 View Details
 `;
 
@@ -126,3 +128,6 @@ Earn 15% back on purchases
 Expires 2/28/27
 Add to Card
 `;
+
+/** The same page as Amex's inline elements give it when nothing separates them ("$0" "Earned" "Dec" → "$0EarnedDec"). */
+export const AMEX_BENEFITS_GLUED = AMEX_BENEFITS.replace(/^\$([\d,.]+) (Earned|spent|To Go)(?: (.+))?$/gm, (_m, a: string, w: string, rest?: string) => `$${a}${w}${rest ?? ""}`).replace(/Earned this Year: \$/g, "Earned this Year:$");
