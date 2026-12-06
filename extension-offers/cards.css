@@ -1,0 +1,27 @@
+/* Cards extension additions to the shared panel styles (panel.css, copied from the loyalty extension by build.sh). */
+.logo { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: var(--brand); color: var(--brand-fg); font-size: 9px; font-weight: 800; }
+.section-title { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 700; }
+.stack { display: grid; gap: 6px; }
+.drop { border: 1.5px dashed var(--line); border-radius: 10px; padding: 12px; text-align: center; color: var(--muted); cursor: pointer; }
+.drop.over { border-color: var(--brand); background: var(--info-bg); color: var(--fg); }
+.drop input { display: none; }
+.badge.detected { background: var(--info-bg); color: var(--brand); }
+.badge.imported { background: var(--ok-bg); color: var(--ok); }
+.badge.duplicate, .badge.mismatch { background: var(--err-bg); color: var(--err); }
+.badge.never { color: var(--muted); }
+.links { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.links label { display: grid; grid-template-columns: auto 1fr; gap: 6px; font-weight: 400; min-width: 0; }
+.links span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.credits { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.credits li { display: grid; grid-template-columns: 1fr auto; gap: 6px; min-width: 0; }
+.credits li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meter { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; grid-column: 1 / -1; }
+.meter > i { display: block; height: 100%; background: var(--ok); }
+.toggle { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 400; }
+.toggle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wide { width: 100%; }
+/* card rows: the name gets the room (two lines at most), the badge stays on the right */
+.list li { grid-template-columns: minmax(0, 1fr) auto; }
+.list .name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.list .badge { max-width: 9.5em; white-space: normal; text-align: center; }
+.nw { white-space: nowrap; }

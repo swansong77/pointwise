@@ -195,7 +195,7 @@ Open **Loyalty**. You will see your balances, what expires in the next 30 days, 
 
 ## Step 5: Offers
 
-If you track card-linked offers, the **offers extension** (`docs/offer-automation-extension.md`) reads your issuer's offers page on your click and brings them into **Offers**. After you approve offers in PointWise it can press the issuer's own "Add" button for exactly the ones you chose. Without it, add offers by hand in **Offers**.
+The **PointWise Cards extension** (`docs/cards-extension.md`) works in your own signed-in bank tab, on your click. It imports the latest statement (the one you download, a statement link you choose, or a file you drop), reads the bank's benefit credits page, and reads card-linked offers. After you approve offers in PointWise, it can press the bank's own "Add" button for exactly the ones you chose. Without it, upload statements under **Spending** and add offers by hand in **Offers**.
 
 ## Step 5b: Cash-back sites (optional)
 

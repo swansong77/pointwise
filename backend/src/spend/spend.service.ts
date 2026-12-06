@@ -35,6 +35,7 @@ import { validateStatement } from "../domain/statement-validate";
 import { statementDigits } from "../domain/email-alerts";
 import { createHash } from "crypto";
 import { extractPdfLines } from "./pdf-extract";
+import { looksLikeOfx, parseStatementOfx } from "../domain/spend-ofx";
 
 const DAY = 86_400_000;
 const CREDIT_LOOKBACK_DAYS = 60;
@@ -716,8 +717,8 @@ export class SpendService {
 
   // ───────── statements ─────────
 
-  /** CSV or PDF statement → rows. PDFs are read by a sandboxed extractor (no AI — statements are card data). */
-  private async parse(
+  /** CSV, OFX/QFX or PDF statement → rows. PDFs are read by a sandboxed extractor (no AI — statements are card data). */
+  async parse(
     file: { buffer: Buffer; originalname: string; size: number } | undefined,
     walletCardId: string,
     purchasesAre?: "positive" | "negative",
@@ -757,9 +758,25 @@ export class SpendService {
       }
       if (file.size > MAX_STATEMENT_BYTES)
         throw new BadRequestException("Statement file is larger than 2 MB");
+      if (looksLikeOfx(file.originalname, file.buffer.subarray(0, 4000).toString("latin1"))) {
+        const ofx = parseStatementOfx(file.buffer.toString("latin1"), walletCardId);
+        if (!ofx.rows.length && !ofx.errors.length)
+          throw new BadRequestException("This OFX / QFX file has no transactions for the dates it covers.");
+        return {
+          ...ofx,
+          format: "ofx" as const,
+          source: "CSV" as const,
+          scan: {
+            count: ofx.rows.length + ofx.errors.length,
+            cents: ofx.rows.reduce((n, r) => n + r.amountCents, 0),
+          },
+          noActivity: false,
+          printed: null,
+        };
+      }
       if (!/\.(csv|txt)$/i.test(file.originalname))
         throw new BadRequestException(
-          "Upload the statement as a .pdf or .csv file",
+          "Upload the statement as a .pdf, .csv, .ofx or .qfx file",
         );
       const csv = parseStatement(file.buffer.toString("utf8"), walletCardId, {
         purchasesAre,
@@ -891,10 +908,34 @@ export class SpendService {
     walletCardId: string,
     file: Parameters<SpendService["parse"]>[0],
     purchasesAre?: "positive" | "negative",
+    channel: "UPLOAD" | "EXT" = "UPLOAD",
   ) {
     await this.ownedCard(userId, walletCardId);
     const p = await this.parse(file, walletCardId, purchasesAre);
-    return this.store(userId, walletCardId, p, file!.buffer, "UPLOAD");
+    return this.store(userId, walletCardId, p, file!.buffer, channel);
+  }
+
+  /**
+   * An earlier import of the same statement for this card: the same file, or (for the browser extension, whose
+   * re-downloaded PDF can differ byte for byte) a file covering exactly the same period. Null when there is none.
+   */
+  async priorImport(
+    walletCardId: string,
+    buffer: Buffer,
+    period: { start: Date | null; end: Date | null } | null,
+  ): Promise<{ by: "FILE" | "PERIOD"; at: Date } | null> {
+    const fileSha256 = createHash("sha256").update(buffer).digest("hex");
+    const same = await this.prisma.statementImport.findUnique({
+      where: { walletCardId_fileSha256: { walletCardId, fileSha256 } },
+      select: { createdAt: true },
+    });
+    if (same) return { by: "FILE", at: same.createdAt };
+    if (!period?.start || !period.end) return null;
+    const covered = await this.prisma.statementImport.findFirst({
+      where: { walletCardId, periodStart: period.start, periodEnd: period.end },
+      select: { createdAt: true },
+    });
+    return covered ? { by: "PERIOD", at: covered.createdAt } : null;
   }
 
   /**
@@ -906,7 +947,7 @@ export class SpendService {
     walletCardId: string,
     p: Awaited<ReturnType<SpendService["parse"]>>,
     buffer: Buffer,
-    channel: "UPLOAD" | "BULK" | "EMAIL",
+    channel: "UPLOAD" | "BULK" | "EMAIL" | "EXT",
   ) {
     const fileSha256 = createHash("sha256").update(buffer).digest("hex");
     const seen = await this.prisma.statementImport.findUnique({
@@ -1087,14 +1128,21 @@ export class SpendService {
     return hits.length === 1 ? hits[0].id : null;
   }
 
-  /** Account digits printed in a statement PDF, or in a CSV file name ("Chase1234_Activity.csv"). */
-  private async detectDigits(file: {
+  /** Account digits printed in a statement PDF, in an OFX file's ACCTID, or in a CSV file name ("Chase1234_Activity.csv"). */
+  async detectDigits(file: {
     buffer: Buffer;
     originalname: string;
   }): Promise<string | null> {
     const isPdf = file.buffer.subarray(0, 5).toString("latin1") === "%PDF-";
     if (isPdf)
       return statementDigits((await extractPdfLines(file.buffer)).flat());
+    if (looksLikeOfx(file.originalname, file.buffer.subarray(0, 4000).toString("latin1"))) {
+      try {
+        return parseStatementOfx(file.buffer.toString("latin1"), "").accountDigits;
+      } catch {
+        return null;
+      }
+    }
     const fromName = /(?:^|[^0-9])(\d{4,5})(?:[^0-9]|$)/.exec(
       file.originalname.replace(/(19|20)\d{6}/g, ""),
     );

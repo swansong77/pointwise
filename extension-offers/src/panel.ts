@@ -1,0 +1,720 @@
+/**
+ * The Cards side panel: open beside the bank's site while the member signs in and works.
+ *
+ *  This bank  the bank of the open tab and the member's cards there, then three things to do, each on a click:
+ *             the latest statement (watch my download / import latest / drop a file), benefit credits (read this
+ *             page) and offers (read this page, enroll the approved ones).
+ *  Cards      every card of the member, by bank, with search, bank-kind chips and a status badge.
+ *  Activity   this member's statement imports, credit captures and offer runs.
+ *  Settings   addresses (Tailscale https first, then LAN http), the token, per-bank automatic import, debug.
+ *
+ * Previews (and the statement file behind them) stay in this panel's memory, per member and bank; they are never
+ * written to storage and never sent for another member.
+ */
+import { esc, isPlainHttp, normalizeServer, sha256Hex, tokenLooksValid, trimText, type AddRequest, type IssuerInfo } from './capture.js';
+import { activeServer, askAccess, bankOrigins, chromeApi, currentTab, fetchInTab, loadSaved, logActivity, postFile, postJson, pressAdd, readPage, serverOrigins, statementLinks, type ActivityEntry, type Tab } from './actions.js';
+import { cardsOf, fetchContext, memberLabel, pickMember, type CardsContext, type HouseholdMember } from './household.js';
+import { ISSUERS } from './issuers.generated.js';
+import { cleanServers } from './common/servers.js';
+import { base64ToBytes, canRefetch, fileNameFor, pendingKey, rankStatementLinks, statementFormat, WATCH_MS, watchActive, MAX_FILE_BYTES, type Caught, type RankedLink, type Watch } from './statements.js';
+import { cardRows, CATEGORIES, CATEGORY_LABEL, creditsLine, detectIssuer, money, periodText, statusBadge, type CategoryFilter, type LastOutcome, type Row, type TabMatch } from './view-model.js';
+
+type View = 'bank' | 'cards' | 'activity' | 'settings';
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const say = (text: string, kind: 'ok' | 'error' | 'info' = 'info') => {
+  const el = $('status');
+  el.textContent = text;
+  el.className = kind;
+};
+
+interface StatementPreview {
+  status: 'READY' | 'DUPLICATE' | 'MEMBER_MISMATCH' | 'NEEDS_CARD';
+  reason?: string;
+  card?: { walletCardId: string; name: string; lastFour: string | null };
+  candidates?: Array<{ walletCardId: string; name: string; lastFour: string | null }>;
+  period?: { start: string | null; end: string | null } | null;
+  totals?: { rows: number; new: number; duplicates: number; purchasesCents: number };
+  credits?: { count: number; cents: number };
+  benefitMatches?: number;
+  validation?: { status: string; confidence: number; notes: string[] };
+  duplicate?: { by: 'FILE' | 'PERIOD'; at: string } | null;
+  memberMismatch?: { memberId: string; memberName: string; reason: string; by: string } | null;
+  format?: string;
+}
+
+interface Pending {
+  memberId: string;
+  issuer: IssuerInfo | null;
+  file: { bytes: Uint8Array; name: string; mime: string };
+  source: 'download' | 'link' | 'drop';
+  preview: StatementPreview;
+  chosenCard?: string;
+}
+
+interface CreditItem {
+  name: string;
+  usedCents: number | null;
+  totalCents: number | null;
+  benefit: { id: string; name: string } | null;
+  recordedCents: number | null;
+  addCents: number;
+}
+interface CreditsHeld {
+  memberId: string;
+  issuer: IssuerInfo;
+  text: string;
+  pageHash: string;
+  walletCardId?: string;
+  items: CreditItem[];
+  reason?: string;
+  status: string;
+  candidates?: Array<{ walletCardId: string; name: string; lastFour: string | null }>;
+}
+
+let servers: string[] = [];
+let server: string | null = null;
+let token = '';
+let household: CardsContext | null = null;
+let member: HouseholdMember | null = null;
+let acked: string[] = [];
+let autoImport: Record<string, boolean> = {};
+let activity: ActivityEntry[] = [];
+let watch: Watch | null = null;
+let tab: Tab | undefined;
+let match: TabMatch = { kind: 'none' };
+let view: View = 'bank';
+let filter: { category: CategoryFilter; query: string } = { category: 'ALL', query: '' };
+const pending = new Map<string, Pending>();
+const credits = new Map<string, CreditsHeld>();
+let links: RankedLink[] | null = null;
+let queue: Array<{ externalId: string; cardKey: string; merchantText: string }> = [];
+let offerAccountId: string | null = null;
+let lastPreview: StatementPreview | null = null;
+
+const issuerKey = () => (match.kind === 'issuer' ? match.issuer.code : 'ANY');
+const key = () => pendingKey(member?.id, issuerKey());
+const issuerOf = (): IssuerInfo | null => (match.kind === 'issuer' ? match.issuer : null);
+
+// ── loading ─────────────────────────────────────────────────────────────────────
+async function load() {
+  const s = await loadSaved();
+  servers = s.servers;
+  token = s.token;
+  household = s.household;
+  acked = s.acked;
+  autoImport = s.autoImport;
+  activity = s.activity;
+  watch = s.watch;
+  member = pickMember(household?.members, s.memberId);
+  renderMembers();
+  await onTabChange();
+  if (!servers.length || !tokenLooksValid(token)) {
+    setView('settings');
+    say('Add your PointWise address and extension token to start.', 'info');
+    return;
+  }
+  await connect(false);
+  if (s.caught) void onCaught(s.caught);
+}
+
+async function connect(loud: boolean) {
+  $('conn').className = 'conn';
+  $('conn').title = 'Connecting…';
+  server = await activeServer(servers);
+  if (!server) {
+    $('conn').className = 'conn err';
+    $('conn').title = 'None of your PointWise addresses answered';
+    if (loud) say('None of your PointWise addresses answered. Check that you are on the home network or Tailscale, and that the server is running.', 'error');
+    return;
+  }
+  $('conn').className = 'conn ok';
+  $('conn').title = `Connected: ${server}${isPlainHttp(server) ? ' (http on the home network)' : ''}`;
+  const ctx = await fetchContext(server, token, new Date());
+  if ('error' in ctx) {
+    if (loud) say(ctx.error, 'error');
+    return;
+  }
+  household = ctx;
+  member = pickMember(household.members, member?.id);
+  await chromeApi().storage.local.set({ household, memberId: member?.id ?? null });
+  renderMembers();
+  render();
+  if (loud) say(`Connected to ${server}. Household: ${household.members.map(memberLabel).join(', ')}.`, 'ok');
+}
+
+async function onTabChange() {
+  const before = tab?.url;
+  tab = await currentTab();
+  match = detectIssuer(tab?.url, ISSUERS);
+  if (before !== tab?.url) links = null;
+  render();
+}
+
+// ── header ──────────────────────────────────────────────────────────────────────
+function renderMembers() {
+  const sel = $<HTMLSelectElement>('member');
+  sel.innerHTML = household?.members.length ? household.members.map((m) => `<option value="${esc(m.id)}">${esc(memberLabel(m))}</option>`).join('') : '<option value="">No household loaded</option>';
+  sel.value = member?.id ?? '';
+  sel.disabled = !household?.members.length;
+}
+
+function chooseMember(id: string) {
+  member = household?.members.find((m) => m.id === id) ?? member;
+  links = null;
+  queue = [];
+  offerAccountId = null;
+  void chromeApi().storage.local.set({ memberId: member?.id ?? null });
+  render();
+}
+
+function setView(v: View) {
+  view = v;
+  for (const id of ['bank', 'cards', 'activity', 'settings'] as View[]) {
+    $(`view-${id}`).hidden = id !== v;
+    $(`tab-${id}`).setAttribute('aria-selected', String(id === v));
+  }
+  render();
+}
+
+function render() {
+  if (view === 'bank') renderBank();
+  else if (view === 'cards') renderCards();
+  else if (view === 'activity') renderActivity();
+  else renderSettings();
+}
+
+const outcomes = (): Record<string, LastOutcome> => {
+  const out: Record<string, LastOutcome> = {};
+  for (const a of activity) if (a.kind === 'statement' && a.walletCardId && !(a.walletCardId in out) && a.memberId === member?.id) out[a.walletCardId] = a.outcome as LastOutcome;
+  return out;
+};
+const cardLine = (c: { name: string; lastFour: string | null }) => `${esc(c.name)}${c.lastFour ? ` <span class="nw">…${esc(c.lastFour)}</span>` : ''}`;
+
+// ── This bank ───────────────────────────────────────────────────────────────────
+function renderBank() {
+  const el = $('view-bank');
+  const p = pending.get(key());
+  const drop = `<label class="drop" id="drop" for="file">Drop a statement file here, or choose one<br/><span class="small">PDF, CSV, OFX or QFX, up to 10 MB</span><input id="file" type="file" accept=".pdf,.csv,.ofx,.qfx,application/pdf,text/csv"/></label>`;
+  if (match.kind !== 'issuer') {
+    el.innerHTML = `<div class="card"><p>${match.kind === 'unknown' ? `PointWise does not know <b>${esc(match.host)}</b> as a bank site.` : 'Open your bank’s website in this tab.'}</p><p class="muted small">${ISSUERS.length} banks and card issuers are recognised. From any bank, you can drop a statement file you downloaded: PointWise finds ${esc(member?.name ?? 'the member')}'s card by the last digits it shows.</p></div>
+      ${p ? previewHtml(p) : ''}<div class="card"><div class="section-title">Statement</div>${drop}</div>`;
+    return;
+  }
+  const i = match.issuer;
+  const mine = cardsOf(household, member, i.code);
+  const now = new Date();
+  const ack = acked.includes(i.code);
+  const watching = watchActive(watch, Date.now()) && watch!.issuerCode === i.code && watch!.memberId === (member?.id ?? null);
+  const cr = credits.get(key());
+  el.innerHTML = `<div class="card">
+      <div class="title">${esc(i.name)} <span class="badge">${esc(CATEGORY_LABEL[i.category])}</span></div>
+      ${!member ? '<p class="muted small">Load your household in Settings to choose whose cards these are.</p>' : mine.length ? `<ul class="list">${mine.map((c) => { const b = statusBadge(c, now, false, outcomes()[c.walletCardId]); const cl = creditsLine(c); return `<li><div class="main"><div class="name" title="${esc(c.name)}">${cardLine(c)}</div><div class="meta">${esc([c.lastStatement ? `last statement ${periodText({ start: c.lastStatement.periodStart, end: c.lastStatement.periodEnd })}` : '', cl ?? ''].filter(Boolean).join(' · '))}</div></div><span class="badge ${b.kind}">${esc(b.label)}</span></li>`; }).join('')}</ul>` : `<p class="muted">${esc(member.name)} has no ${esc(i.name)} card in PointWise. Add it in PointWise (Wallet), or switch member.</p>`}
+      ${ack ? '' : `<p class="small muted">${esc(i.termsNote)}</p><label class="check"><input id="ack" type="checkbox"/> <span>I have read this note. The extension reads only the page I am viewing, on my click, in my own signed-in session.</span></label>`}
+    </div>
+    <div class="card"><div class="section-title">Latest statement ${autoImport[i.code] ? '<span class="badge imported">imports automatically</span>' : ''}</div>
+      ${p ? previewHtml(p) : `${watching ? `<p class="small">Watching for ${esc(member?.name ?? 'your')}'s statement download until ${new Date(watch!.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Click the bank's own Download button now.</p><button class="secondary" data-action="unwatch">Stop watching</button>` : `<button class="primary" data-action="watch">Watch for my statement download</button>`}
+      ${i.scripted ? `<button class="secondary" data-action="find">Import latest statement from this page</button>` : `<p class="muted small">${esc(i.name)}'s terms do not allow scripts to look for links: download the statement yourself (with the watch on), or drop the file.</p>`}
+      ${links ? linksHtml(links) : ''}
+      ${i.statementsUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.statementsUrl)}">Open ${i.statementsUrl === i.creditsUrl ? 'account' : 'statements'} page</button>` : ''}
+      ${drop}`}
+    </div>
+    <div class="card"><div class="section-title">Benefit credits</div>
+      ${cr ? creditsHtml(cr) : ''}
+      <div class="row-actions"><button class="secondary" data-action="credits">Read credits on this page</button>${i.creditsUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.creditsUrl)}">Open credits page</button>` : ''}</div>
+    </div>
+    ${i.offersUrl ? `<div class="card"><div class="section-title">Offers</div>
+      <div class="row-actions"><button class="secondary" data-action="offers">Read offers on this page</button><button class="secondary" data-action="open" data-url="${esc(i.offersUrl)}">Open offers page</button></div>
+      ${queue.length ? `<p class="small">Approved in PointWise: ${esc(queue.map((q) => q.merchantText).join(', '))}</p><button class="primary" data-action="enroll">Enroll selected (${queue.length})</button>` : ''}
+    </div>` : ''}`;
+}
+
+function linksHtml(list: RankedLink[]): string {
+  if (!list.length) return '<p class="small muted">No statement links were found on this page. Open the statements page, or download the statement with the watch on.</p>';
+  return `<fieldset class="stack" style="border:0;padding:0;margin:0"><legend class="small muted">Statements on this page, newest first</legend><ul class="links">${list
+    .map((l, n) => `<li><label><input type="radio" name="link" value="${n}" ${n === 0 ? 'checked' : ''}/><span title="${esc(l.href)}">${esc(l.label || l.href)}${l.date ? ` · ${esc(new Date(l.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }))}` : ''}${l.format ? ` · ${esc(l.format.toUpperCase())}` : ''}</span></label></li>`)
+    .join('')}</ul><button class="primary" data-action="fetch-link">Import this statement</button></fieldset>`;
+}
+
+function previewHtml(p: Pending): string {
+  const v = p.preview;
+  const cands = v.candidates ?? [];
+  const badge = v.status === 'READY' ? '<span class="badge imported">Ready</span>' : v.status === 'DUPLICATE' ? '<span class="badge duplicate">Duplicate</span>' : v.status === 'MEMBER_MISMATCH' ? '<span class="badge mismatch">Another member?</span>' : '<span class="badge review">Needs card</span>';
+  const lines = [
+    v.card ? `Card: ${cardLine(v.card)}` : '',
+    v.period !== undefined ? `Period: ${esc(periodText(v.period))}` : '',
+    v.totals ? `${v.totals.rows} transactions (${v.totals.new} new, ${v.totals.duplicates} already in PointWise) · purchases ${esc(money(v.totals.purchasesCents))}` : '',
+    v.credits?.count ? `${v.credits.count} statement credit(s), ${esc(money(v.credits.cents))}` : '',
+    v.benefitMatches ? `${v.benefitMatches} transaction(s) match card benefits` : '',
+    v.validation && v.validation.status !== 'PASS' ? `Check: ${esc(v.validation.notes[0] ?? v.validation.status.toLowerCase())}` : '',
+  ].filter(Boolean);
+  return `<div class="card ${v.status === 'READY' ? '' : 'warn'}" id="preview"><div class="title">${esc(p.file.name)} ${badge}</div>
+    ${lines.map((l) => `<p class="small">${l}</p>`).join('')}
+    ${v.reason ? `<p>${esc(v.reason)}</p>` : ''}
+    ${v.status === 'DUPLICATE' && v.duplicate ? `<p>${v.duplicate.by === 'FILE' ? 'This exact file' : 'A statement for the same dates'} was imported on ${esc(new Date(v.duplicate.at).toLocaleDateString())}.</p>` : ''}
+    ${v.memberMismatch ? `<p>${esc(v.memberMismatch.reason)}</p>` : ''}
+    ${v.status === 'NEEDS_CARD' ? (cands.length ? `<div class="field"><label for="pick-card">Which of ${esc(member?.name ?? 'the member')}'s cards?</label><select id="pick-card">${cands.map((c) => `<option value="${esc(c.walletCardId)}">${cardLine(c)}</option>`).join('')}</select></div>` : `<p class="muted small">${esc(member?.name ?? 'This member')} has no card here in PointWise. Add the card in PointWise first.</p>`) : ''}
+    <div class="row-actions">
+      ${v.status === 'READY' ? '<button class="primary" data-action="import">Import</button>' : ''}
+      ${v.status === 'NEEDS_CARD' && cands.length ? '<button class="primary" data-action="import-card">Import to this card</button>' : ''}
+      ${v.status === 'MEMBER_MISMATCH' && v.memberMismatch ? `<button class="primary" data-action="switch-member">Switch to ${esc(v.memberMismatch.memberName)}</button><button class="secondary" data-action="confirm-member">Import for ${esc(member?.name ?? 'this member')} anyway</button>` : ''}
+      ${v.status === 'DUPLICATE' && v.duplicate?.by === 'PERIOD' ? '<button class="secondary" data-action="force">Import anyway</button>' : ''}
+      <button class="secondary" data-action="discard">${v.status === 'DUPLICATE' ? 'Close' : 'Discard'}</button>
+    </div></div>`;
+}
+
+function creditsHtml(c: CreditsHeld): string {
+  if (c.status === 'NEEDS_CARD' && c.candidates?.length)
+    return `<div class="card warn"><p>${esc(c.reason ?? 'Choose the card.')}</p><div class="field"><label for="credit-card">Card</label><select id="credit-card">${c.candidates.map((x) => `<option value="${esc(x.walletCardId)}">${cardLine(x)}</option>`).join('')}</select></div><button class="primary" data-action="credits-card">Read for this card</button></div>`;
+  if (!c.items.length) return c.reason ? `<p class="small">${esc(c.reason)}</p>` : '';
+  const unmatched = c.items.filter((x) => !x.benefit).length;
+  return `<ul class="credits">${c.items
+    .map((x) => {
+      const total = x.totalCents ?? 0;
+      const used = x.usedCents ?? 0;
+      return `<li><span title="${esc(x.name)}">${esc(x.benefit?.name ?? x.name)}${x.benefit ? '' : ' <span class="badge never">not in PointWise</span>'}</span><span class="small">${x.usedCents != null ? esc(money(used)) : '?'}${total ? ` / ${esc(money(total))}` : ''}${x.addCents ? ` · +${esc(money(x.addCents))}` : ''}</span>${total ? `<span class="meter"><i style="width:${Math.min(100, Math.round((used / total) * 100))}%"></i></span>` : ''}</li>`;
+    })
+    .join('')}</ul>
+    ${c.status === 'PREVIEW' ? `<p class="small muted">${unmatched ? `${unmatched} credit(s) do not match a benefit of this card and are skipped. ` : ''}Saving records only what PointWise does not have yet; it never lowers what you entered.</p><div class="row-actions"><button class="primary" data-action="credits-save">Save</button><button class="secondary" data-action="credits-discard">Discard</button></div>` : c.reason ? `<p class="small">${esc(c.reason)}</p>` : ''}`;
+}
+
+/** Site access for the bank (and the server) on this click; also records that the terms note was read. */
+async function bankAccess(i: IssuerInfo): Promise<boolean> {
+  if (!server) {
+    say('Not connected to PointWise. Check Settings.', 'error');
+    return false;
+  }
+  if (household?.members.length && !member) {
+    say('Choose the household member first.', 'error');
+    return false;
+  }
+  const box = document.getElementById('ack') as HTMLInputElement | null;
+  if (!acked.includes(i.code) && !box?.checked) {
+    say('Tick the box to confirm you have read the note about this bank’s terms.', 'error');
+    return false;
+  }
+  const next = [...new Set([...acked, i.code])];
+  const granted = await askAccess([`${server}/*`, ...bankOrigins(i.domains)], { acked: next });
+  if (granted !== true) {
+    say(granted === 'error' ? 'Chrome did not show the permission prompt. Click again.' : `Access to ${i.name}'s site was declined.`, 'error');
+    return false;
+  }
+  acked = next;
+  return true;
+}
+
+// ── statements ──────────────────────────────────────────────────────────────────
+async function startWatch() {
+  const i = issuerOf();
+  if (!i || !tab?.id || !(await bankAccess(i))) return;
+  watch = { memberId: member?.id ?? null, issuerCode: i.code, tabId: tab.id, until: Date.now() + WATCH_MS };
+  await chromeApi().storage.local.set({ watch, caught: null });
+  say(`Watching for 3 minutes. Click ${i.name}'s own Download button for the statement (PDF, CSV, OFX or QFX).`, 'info');
+  render();
+}
+
+async function stopWatch() {
+  watch = null;
+  await chromeApi().storage.local.set({ watch: null });
+  render();
+}
+
+async function onCaught(c: Caught) {
+  await chromeApi().storage.local.set({ caught: null });
+  watch = null;
+  if (c.memberId !== (member?.id ?? null)) {
+    const who = household?.members.find((m) => m.id === c.memberId);
+    return say(`A statement download was caught for ${who?.name ?? 'another member'}. Switch to them and download it again.`, 'info');
+  }
+  const issuer = ISSUERS.find((x) => x.code === c.issuerCode) ?? null;
+  if (!canRefetch(c.url)) return say(`The bank made "${c.filename || 'the file'}" in the page itself, so it cannot be fetched again. Drop the downloaded file here.`, 'info');
+  say('Fetching the statement you downloaded…');
+  const f = await fetchInTab(c.tabId, c.url);
+  if (!f.ok || !f.base64) return say(`${f.message ?? 'The statement could not be fetched again.'} Drop the downloaded file${c.filename ? ` (${c.filename})` : ''} here instead.`, 'error');
+  const format = statementFormat({ name: c.filename || f.name, url: c.url, mime: f.mime || c.mime });
+  await previewFile({ bytes: base64ToBytes(f.base64), name: fileNameFor(c.filename || f.name, c.url, format), mime: f.mime || c.mime }, issuer, 'download');
+}
+
+async function findLinks() {
+  const i = issuerOf();
+  if (!i || !tab?.id) return;
+  if (!i.scripted) return say(`${i.name}'s terms do not allow this. Download the statement yourself with the watch on.`, 'info');
+  if (!(await bankAccess(i))) return;
+  try {
+    links = rankStatementLinks(await statementLinks(tab.id));
+  } catch {
+    return say('This page could not be read. Reload it and try again.', 'error');
+  }
+  say(links.length ? 'Choose the statement to import (the newest is selected).' : 'No statement links here.', 'info');
+  render();
+}
+
+async function fetchLink() {
+  const i = issuerOf();
+  const n = Number((document.querySelector('input[name=link]:checked') as HTMLInputElement | null)?.value ?? 0);
+  const l = links?.[n];
+  if (!i || !l || !tab?.id) return;
+  say('Fetching the statement…');
+  const f = await fetchInTab(tab.id, l.href);
+  if (!f.ok || !f.base64) return say(`${f.message ?? 'The statement could not be fetched.'} Download it yourself with the watch on, or drop the file.`, 'error');
+  if (!statementFormat({ name: f.name, url: l.href, mime: f.mime }) && !/pdf|csv|ofx|qfx/i.test(f.mime ?? '')) return say('That link is not a statement file (PDF, CSV, OFX or QFX). Pick another, or download it yourself.', 'error');
+  links = null;
+  await previewFile({ bytes: base64ToBytes(f.base64), name: fileNameFor(f.name, l.href, l.format ?? statementFormat({ mime: f.mime })), mime: f.mime ?? '' }, i, 'link');
+}
+
+async function dropFile(file: File) {
+  if (!server) return say('Not connected to PointWise. Check Settings.', 'error');
+  if (household?.members.length && !member) return say('Choose the household member first.', 'error');
+  if (file.size > MAX_FILE_BYTES) return say('The file is larger than 10 MB.', 'error');
+  if (!statementFormat({ name: file.name, mime: file.type })) return say('Drop a statement as PDF, CSV, OFX or QFX.', 'error');
+  await previewFile({ bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, mime: file.type }, issuerOf(), 'drop');
+}
+
+const statementFields = (p: Pending, extra: Record<string, string | undefined> = {}) => ({ householdMemberId: p.memberId, issuerCode: p.issuer?.code, ...extra });
+
+async function previewFile(file: Pending['file'], issuer: IssuerInfo | null, source: Pending['source']) {
+  if (!server || !member) return say(member ? 'Not connected to PointWise.' : 'Choose the household member first.', 'error');
+  say('Reading the statement…');
+  const p: Pending = { memberId: member.id, issuer, file, source, preview: { status: 'NEEDS_CARD' } };
+  const r = await postFile<StatementPreview>(server, token, 'card-extension/statements/preview', statementFields(p), file);
+  if (!r.ok) {
+    void note({ issuer, kind: 'statement', outcome: 'ERROR', message: `${file.name}: ${r.message}` });
+    return say(r.message, 'error');
+  }
+  p.preview = r.body;
+  lastPreview = r.body;
+  const k = pendingKey(member.id, issuer?.code ?? 'ANY');
+  pending.set(k, p);
+  if (r.body.status === 'READY' && issuer && autoImport[issuer.code]) return doImport(k, {});
+  say(r.body.status === 'READY' ? 'Check the preview, then Import.' : (r.body.reason ?? 'Check the preview.'), r.body.status === 'READY' ? 'info' : 'info');
+  if (view !== 'bank') setView('bank');
+  else render();
+}
+
+async function doImport(k: string, opts: { walletCardId?: string; confirmMember?: boolean; force?: boolean }) {
+  const p = pending.get(k);
+  if (!p || !server) return;
+  // a preview belongs to the member it was made for
+  if (p.memberId !== member?.id) return say('This preview is for another member. Switch back to them to import it.', 'error');
+  say('Importing…');
+  const walletCardId = opts.walletCardId ?? p.chosenCard ?? p.preview.card?.walletCardId;
+  const r = await postFile<{ imported: boolean; status: string; reason?: string; card?: { walletCardId: string; name: string; lastFour: string | null }; rows?: number; duplicates?: number; benefitUpdates?: number; period?: { start: string | null; end: string | null } | null; memberMismatch?: StatementPreview['memberMismatch']; duplicate?: StatementPreview['duplicate']; candidates?: StatementPreview['candidates'] }>(
+    server,
+    token,
+    'card-extension/statements',
+    statementFields(p, { walletCardId, confirmMember: opts.confirmMember ? 'true' : undefined, force: opts.force ? 'true' : undefined }),
+    p.file,
+  );
+  if (!r.ok) {
+    void note({ issuer: p.issuer, kind: 'statement', outcome: 'ERROR', message: `${p.file.name}: ${r.message}` });
+    return say(r.message, 'error');
+  }
+  const b = r.body;
+  if (!b.imported) {
+    p.preview = { ...p.preview, status: (b.status as StatementPreview['status']) ?? p.preview.status, reason: b.reason, ...(b.memberMismatch ? { memberMismatch: b.memberMismatch } : {}), ...(b.duplicate ? { duplicate: b.duplicate } : {}), ...(b.candidates ? { candidates: b.candidates } : {}) };
+    void note({ issuer: p.issuer, kind: 'statement', outcome: (b.status as LastOutcome) ?? 'ERROR', message: `${p.file.name}: ${b.reason ?? 'not imported'}`, walletCardId: b.card?.walletCardId ?? walletCardId });
+    say(b.reason ?? 'Not imported.', 'info');
+    return render();
+  }
+  pending.delete(k);
+  const msg = `${b.card ? `${b.card.name}${b.card.lastFour ? ` …${b.card.lastFour}` : ''}` : 'Statement'}: ${b.rows ?? 0} transaction(s) imported${b.duplicates ? `, ${b.duplicates} already there` : ''}${b.benefitUpdates ? `, ${b.benefitUpdates} benefit update(s)` : ''} (${periodText(b.period)}).`;
+  void note({ issuer: p.issuer, kind: 'statement', outcome: 'IMPORTED', message: msg, walletCardId: b.card?.walletCardId });
+  say(msg, 'ok');
+  void connect(false);
+  render();
+}
+
+// ── credits ─────────────────────────────────────────────────────────────────────
+async function readCredits(walletCardId?: string) {
+  const i = issuerOf();
+  if (!i || !tab?.id || !member || !(await bankAccess(i))) return;
+  say('Reading the credits on this page…');
+  let text: string;
+  try {
+    text = trimText(await readPage(tab.id));
+  } catch {
+    return say('This page could not be read. Reload it and try again.', 'error');
+  }
+  if (text.length < 10) return say('The page has no readable text yet. Wait for it to load.', 'error');
+  const pageHash = (await sha256Hex(text)).slice(0, 32);
+  await sendCredits({ memberId: member.id, issuer: i, text, pageHash, walletCardId, items: [], status: '' }, true);
+}
+
+async function sendCredits(h: CreditsHeld, preview: boolean) {
+  if (!server) return;
+  if (h.memberId !== member?.id) return say('These credits were read for another member. Switch back to save them.', 'error');
+  const r = await postJson<{ accepted: boolean; status: string; reason?: string; items?: CreditItem[]; updated?: number; candidates?: CreditsHeld['candidates']; card?: { walletCardId: string } }>(server, token, 'card-extension/benefits/snapshot', {
+    householdMemberId: h.memberId,
+    issuerCode: h.issuer.code,
+    ...(h.walletCardId ? { walletCardId: h.walletCardId } : {}),
+    text: h.text,
+    pageHash: h.pageHash,
+    preview,
+  });
+  const k = pendingKey(h.memberId, h.issuer.code);
+  if (!r.ok) return say(r.message, 'error');
+  const b = r.body;
+  const held: CreditsHeld = { ...h, items: b.items ?? [], status: b.status, reason: b.reason, candidates: b.candidates, walletCardId: h.walletCardId ?? b.card?.walletCardId };
+  if (b.status === 'SAVED') {
+    credits.set(k, { ...held, reason: b.updated ? `Saved: ${b.updated} credit(s) updated.` : 'PointWise already had these amounts.' });
+    void note({ issuer: h.issuer, kind: 'credits', outcome: 'SAVED', message: `${h.issuer.name} credits: ${b.updated ?? 0} updated.`, walletCardId: held.walletCardId });
+    say(b.updated ? `${b.updated} credit(s) updated.` : 'Nothing new: PointWise already had these amounts.', 'ok');
+    void connect(false);
+  } else {
+    credits.set(k, held);
+    // everything matched and there is something to add: no need to review
+    if (b.status === 'PREVIEW' && held.items.length && held.items.every((x) => x.benefit) && held.items.some((x) => x.addCents > 0)) return sendCredits(held, false);
+    if (b.status === 'PREVIEW' && !held.items.some((x) => x.addCents > 0)) {
+      held.status = 'DONE';
+      held.reason = 'PointWise already has these amounts.';
+    }
+    if (b.status === 'NOTHING_READ') void note({ issuer: h.issuer, kind: 'credits', outcome: 'NOTHING', message: b.reason ?? 'No credits read.' });
+    say(held.reason ?? 'Check the credits, then Save.', b.status === 'NOTHING_READ' ? 'error' : 'info');
+  }
+  render();
+}
+
+// ── offers ──────────────────────────────────────────────────────────────────────
+async function readOffers() {
+  const i = issuerOf();
+  if (!i || !tab?.id || !member || !(await bankAccess(i))) return;
+  say('Reading the offers on this page…');
+  const text = trimText(await readPage(tab.id).catch(() => ''));
+  if (text.length < 10) return say('The page has no readable text yet. Wait for it to load.', 'error');
+  const r = await postJson<{ accepted: boolean; accountId?: string; reason?: string; found?: number; added?: number; updated?: number; removed?: number; toAdd?: typeof queue }>(server!, token, 'offer-automation/extension/snapshot', { issuer: i.name, householdMemberId: member.id, text, pageHash: (await sha256Hex(text)).slice(0, 32), capturedAt: new Date().toISOString() });
+  if (!r.ok) return say(r.message, 'error');
+  offerAccountId = r.body.accountId ?? null;
+  queue = r.body.toAdd ?? [];
+  const msg = r.body.accepted ? `${r.body.found ?? 0} offer(s) read, ${r.body.added ?? 0} new, ${r.body.updated ?? 0} changed, ${r.body.removed ?? 0} gone.` : (r.body.reason ?? 'No offers recognised.');
+  void note({ issuer: i, kind: 'offers', outcome: r.body.accepted ? 'SAVED' : 'NOTHING', message: `${i.name} offers: ${msg}` });
+  say(msg, r.body.accepted ? 'ok' : 'error');
+  render();
+}
+
+async function enroll() {
+  const i = issuerOf();
+  if (!i || !tab?.id || !queue.length || !offerAccountId || !(await bankAccess(i))) return;
+  say('Adding the offers you approved…');
+  const results = await pressAdd(tab.id, queue.map((q): AddRequest => ({ externalId: q.externalId, cardKey: q.cardKey, merchantText: q.merchantText })));
+  const r = await postJson(server!, token, 'offer-automation/extension/enroll-results', { accountId: offerAccountId, results });
+  const ok = results.filter((x) => x.outcome !== 'FAILURE').length;
+  const msg = r.ok ? `${ok} of ${results.length} added. PointWise confirms it the next time you read this page.` : 'The offers were pressed but PointWise could not be told. Read the page again.';
+  void note({ issuer: i, kind: 'offers', outcome: 'ENROLLED', message: `${i.name}: ${msg}` });
+  queue = [];
+  say(msg, r.ok && ok === results.length ? 'ok' : 'info');
+  render();
+}
+
+async function note(e: { issuer: IssuerInfo | null; kind: ActivityEntry['kind']; outcome: ActivityEntry['outcome']; message: string; walletCardId?: string }) {
+  activity = await logActivity({ memberId: member?.id ?? null, issuerCode: e.issuer?.code ?? null, issuerName: e.issuer?.name ?? 'Statement file', kind: e.kind, outcome: e.outcome, message: e.message, ...(e.walletCardId ? { walletCardId: e.walletCardId } : {}) });
+}
+
+// ── Cards ───────────────────────────────────────────────────────────────────────
+function rowHtml(r: Row): string {
+  const meta = [r.issuer && r.card ? '' : r.issuerName !== r.name ? r.issuerName : '', r.card?.lastStatement ? `last statement ${periodText({ start: r.card.lastStatement.periodStart, end: r.card.lastStatement.periodEnd })}` : '', r.credits ?? ''].filter(Boolean).join(' · ');
+  return `<li class="${r.onTab ? 'on-tab' : ''}"><div class="main"><div class="name" title="${esc(r.name)}">${esc(r.name)}${r.last ? ` <span class="nw">${esc(r.last)}</span>` : ''}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ''}</div><span class="badge ${r.badge.kind}">${esc(r.badge.label)}</span></li>`;
+}
+
+function renderCards() {
+  const list = cardRows({ issuers: ISSUERS, ctx: household, member, filter, tabUrl: tab?.url, now: new Date(), outcomes: outcomes() });
+  const chips: CategoryFilter[] = ['ALL', ...CATEGORIES];
+  $('chips').innerHTML = chips.map((c) => `<button type="button" data-cat="${c}" aria-pressed="${filter.category === c}">${c === 'ALL' ? 'All' : esc(CATEGORY_LABEL[c])} ${list.counts[c]}</button>`).join('');
+  $('card-list').innerHTML = [
+    list.onTab.length ? `<h2>On this tab</h2><ul class="list">${list.onTab.map(rowHtml).join('')}</ul>` : '',
+    list.mine.length ? list.mine.map((g) => `<h2>${esc(g.label)} · ${g.rows.length}</h2><ul class="list">${g.rows.map(rowHtml).join('')}</ul>`).join('') : `<p class="muted">${member ? `No ${filter.category === 'ALL' ? '' : `${CATEGORY_LABEL[filter.category as keyof typeof CATEGORY_LABEL].toLowerCase()} `}cards for ${esc(member.name)}${filter.query ? ' match your search' : ' in PointWise yet'}.` : 'Load your household in Settings to see your cards.'}</p>`,
+    list.others.length ? `<details${filter.query ? ' open' : ''}><summary>Banks without a card · ${list.others.length}</summary><ul class="list">${list.others.map(rowHtml).join('')}</ul></details>` : '',
+  ].join('');
+}
+
+// ── Activity ────────────────────────────────────────────────────────────────────
+function renderActivity() {
+  const mine = activity.filter((a) => a.memberId === (member?.id ?? null));
+  const kinds: Array<[ActivityEntry['kind'], string]> = [
+    ['statement', 'Statements'],
+    ['credits', 'Benefit credits'],
+    ['offers', 'Offers'],
+  ];
+  const bad = new Set(['ERROR', 'MEMBER_MISMATCH', 'NEEDS_CARD', 'NOTHING']);
+  $('view-activity').innerHTML = mine.length
+    ? kinds
+        .map(([k, label]) => {
+          const rows = mine.filter((a) => a.kind === k);
+          return rows.length ? `<details ${k === 'statement' ? 'open' : ''}><summary>${label}${member ? ` · ${esc(member.name)}` : ''} · ${rows.length}</summary><ul class="results">${rows.map((a) => `<li class="${a.outcome === 'IMPORTED' || a.outcome === 'SAVED' || a.outcome === 'ENROLLED' ? 'ok' : bad.has(a.outcome) ? 'error' : ''}"><b>${esc(a.issuerName)}</b> · ${esc(new Date(a.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}<br/>${esc(a.message)}</li>`).join('')}</ul></details>` : '';
+        })
+        .join('')
+    : `<p class="muted">Nothing yet for ${esc(member?.name ?? 'this member')}. Statement imports, credit readings and offer runs appear here.</p>`;
+}
+
+// ── Settings ────────────────────────────────────────────────────────────────────
+function renderSettings() {
+  const http = servers.some(isPlainHttp);
+  const held = new Map<string, IssuerInfo>();
+  for (const c of household?.cards ?? []) {
+    const i = ISSUERS.find((x) => x.code === c.issuerCode);
+    if (i) held.set(i.code, i);
+  }
+  for (const code of Object.keys(autoImport)) {
+    const i = ISSUERS.find((x) => x.code === code);
+    if (i) held.set(code, i);
+  }
+  const banks = [...held.values()].sort((a, b) => a.name.localeCompare(b.name));
+  $('view-settings').innerHTML = `<div class="card"><div class="title">Your PointWise addresses</div>
+      <p class="muted small">Tried in this order; the first that answers is used. Put your Tailscale address (https) first and your home-network address (http://192.168.…) after it.</p>
+      ${servers.length ? servers.map((a, i) => `<div class="addr"><div class="main"><span title="${esc(a)}">${i + 1}. ${esc(a)}</span>${a === server ? ' <span class="badge imported">in use</span>' : ''}${isPlainHttp(a) ? ' <span class="badge stale">http</span>' : ''}</div><button class="secondary" data-action="up" data-i="${i}" aria-label="Move ${esc(a)} up" ${i === 0 ? 'disabled' : ''}>↑</button><button class="secondary" data-action="down" data-i="${i}" aria-label="Move ${esc(a)} down" ${i === servers.length - 1 ? 'disabled' : ''}>↓</button><button class="secondary" data-action="remove" data-i="${i}" aria-label="Remove ${esc(a)}">✕</button></div>`).join('') : '<p class="muted">None yet.</p>'}
+      ${http ? '<p class="small" style="color:var(--warn)">An http address sends your extension token and statements unencrypted on your home network. Prefer the https (Tailscale) address when you can.</p>' : ''}
+      <div class="addr" style="grid-template-columns:1fr auto"><input id="new-server" type="url" placeholder="https://your-server.ts.net or http://192.168.1.20:3000" autocomplete="off"/><button class="secondary" data-action="add">Add</button></div>
+    </div>
+    <div class="card"><div class="field"><label for="token">Extension token</label><input id="token" type="password" placeholder="pw_pat_…" autocomplete="off" value="${esc(token)}"/></div>
+      <p class="muted small">Create one in PointWise → Offers → Automation → Browser Extension. It can send offers, credits and statements, and read your household's card list (last digits only).</p>
+      <button class="primary" data-action="connect">Save and connect</button></div>
+    <div class="card"><div class="title">Import statements automatically</div>
+      <p class="muted small">Off: you see a preview and press Import. On: a statement imports straight away when it matches exactly one card of the chosen member, shows no other member's details and is not already imported; anything else still waits for you.</p>
+      ${banks.length ? banks.map((i) => `<label class="toggle"><span>${esc(i.name)}</span><input type="checkbox" data-auto="${esc(i.code)}" ${autoImport[i.code] ? 'checked' : ''}/></label>`).join('') : '<p class="muted small">Your banks appear here once the household is loaded.</p>'}
+    </div>
+    <details><summary>Debug: the last statement preview</summary>${lastPreview ? `<dl class="kv"><dt>Status</dt><dd>${esc(lastPreview.status)}</dd><dt>Card</dt><dd>${lastPreview.card ? cardLine(lastPreview.card) : '—'}</dd><dt>Format</dt><dd>${esc(lastPreview.format ?? '—')}</dd><dt>Period</dt><dd>${esc(periodText(lastPreview.period))}</dd><dt>Rows</dt><dd>${esc(lastPreview.totals?.rows ?? '—')}</dd><dt>Check</dt><dd>${esc(lastPreview.validation?.status ?? '—')}</dd></dl>` : '<p class="muted small">Nothing yet.</p>'}<p class="muted small">Only these counts are kept here, never the statement or the page text.</p></details>`;
+}
+
+async function addServer() {
+  const s = normalizeServer($<HTMLInputElement>('new-server').value);
+  if (!s) return say('Use https://… (anywhere), or http://… only for a home-network address (192.168.x.x, 10.x.x.x, *.local).', 'error');
+  servers = cleanServers([...servers, s]);
+  await chromeApi().storage.local.set({ servers });
+  render();
+}
+
+async function moveServer(i: number, by: number) {
+  const next = [...servers];
+  const [x] = next.splice(i, 1);
+  if (by !== 0) next.splice(Math.max(0, Math.min(next.length, i + by)), 0, x);
+  servers = next;
+  await chromeApi().storage.local.set({ servers, ...(servers.length ? {} : { server: null }) });
+  render();
+}
+
+async function saveAndConnect() {
+  const t = $<HTMLInputElement>('token').value.trim();
+  if (!tokenLooksValid(t)) return say('Paste the extension token from PointWise (it starts with pw_pat_).', 'error');
+  if (!servers.length) return say('Add at least one PointWise address.', 'error');
+  token = t;
+  const granted = await askAccess(serverOrigins(servers), { servers, token });
+  if (granted !== true) return say('Allow access to your PointWise addresses to connect.', 'error');
+  await connect(true);
+  render();
+}
+
+// ── events ──────────────────────────────────────────────────────────────────────
+document.querySelector('.tabs')!.addEventListener('click', (e) => {
+  const v = (e.target as HTMLElement).closest('button')?.dataset.view as View | undefined;
+  if (v) setView(v);
+});
+document.querySelector('.tabs')!.addEventListener('keydown', (e) => {
+  const k = (e as KeyboardEvent).key;
+  if (k !== 'ArrowRight' && k !== 'ArrowLeft') return;
+  const order: View[] = ['bank', 'cards', 'activity', 'settings'];
+  const next = order[(order.indexOf(view) + (k === 'ArrowRight' ? 1 : order.length - 1)) % order.length];
+  setView(next);
+  $(`tab-${next}`).focus();
+});
+$('member').addEventListener('change', () => chooseMember($<HTMLSelectElement>('member').value));
+$('view-bank').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button');
+  const a = b?.dataset.action;
+  const k = key();
+  if (a === 'watch') void startWatch();
+  else if (a === 'unwatch') void stopWatch();
+  else if (a === 'find') void findLinks();
+  else if (a === 'fetch-link') void fetchLink();
+  else if (a === 'open' && tab?.id && b?.dataset.url) void chromeApi().tabs.update(tab.id, { url: b.dataset.url });
+  else if (a === 'import') void doImport(k, {});
+  else if (a === 'import-card') void doImport(k, { walletCardId: ($<HTMLSelectElement>('pick-card')).value });
+  else if (a === 'confirm-member') void doImport(k, { confirmMember: true });
+  else if (a === 'force') void doImport(k, { force: true });
+  else if (a === 'switch-member') {
+    const p = pending.get(k);
+    const to = p?.preview.memberMismatch?.memberId;
+    if (p && to) {
+      pending.delete(k);
+      chooseMember(to);
+      renderMembers();
+      void previewFile(p.file, p.issuer, p.source);
+    }
+  } else if (a === 'discard') {
+    pending.delete(k);
+    say('Nothing was imported.', 'info');
+    render();
+  } else if (a === 'credits') void readCredits();
+  else if (a === 'credits-card') void readCredits(($<HTMLSelectElement>('credit-card')).value);
+  else if (a === 'credits-save') {
+    const h = credits.get(k);
+    if (h) void sendCredits(h, false);
+  } else if (a === 'credits-discard') {
+    credits.delete(k);
+    render();
+  } else if (a === 'offers') void readOffers();
+  else if (a === 'enroll') void enroll();
+});
+$('view-bank').addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.id === 'file' && t.files?.[0]) void dropFile(t.files[0]);
+});
+$('view-bank').addEventListener('dragover', (e) => {
+  const d = (e.target as HTMLElement).closest('.drop');
+  if (!d) return;
+  e.preventDefault();
+  d.classList.add('over');
+});
+$('view-bank').addEventListener('dragleave', (e) => (e.target as HTMLElement).closest('.drop')?.classList.remove('over'));
+$('view-bank').addEventListener('drop', (e) => {
+  const d = (e.target as HTMLElement).closest('.drop');
+  if (!d) return;
+  e.preventDefault();
+  d.classList.remove('over');
+  const f = (e as DragEvent).dataTransfer?.files?.[0];
+  if (f) void dropFile(f);
+});
+$('chips').addEventListener('click', (e) => {
+  const c = (e.target as HTMLElement).closest('button')?.dataset.cat as CategoryFilter | undefined;
+  if (c) {
+    filter = { ...filter, category: c };
+    renderCards();
+  }
+});
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+$('search').addEventListener('input', () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    filter = { ...filter, query: $<HTMLInputElement>('search').value };
+    renderCards();
+  }, 120);
+});
+$('view-settings').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest('button');
+  const a = b?.dataset.action;
+  const i = Number(b?.dataset.i);
+  if (a === 'add') void addServer();
+  else if (a === 'up') void moveServer(i, -1);
+  else if (a === 'down') void moveServer(i, 1);
+  else if (a === 'remove') void moveServer(i, 0);
+  else if (a === 'connect') void saveAndConnect();
+});
+$('view-settings').addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (!t.dataset.auto) return;
+  autoImport = { ...autoImport, [t.dataset.auto]: t.checked };
+  void chromeApi().storage.local.set({ autoImport });
+});
+chromeApi().tabs.onActivated.addListener(() => void onTabChange());
+chromeApi().tabs.onUpdated.addListener((_id, info) => {
+  if (info.url || info.status === 'complete') void onTabChange();
+});
+chromeApi().storage.onChanged.addListener((changes) => {
+  const c = changes.caught as { newValue?: Caught } | undefined;
+  if (c?.newValue) void onCaught(c.newValue);
+  if ('watch' in changes) {
+    watch = ((changes.watch as { newValue?: Watch }).newValue as Watch | undefined) ?? null;
+    if (view === 'bank') render();
+  }
+});
+
+void load().catch(() => say('Something went wrong loading the panel. Close and reopen it.', 'error'));
+
