@@ -428,7 +428,7 @@ function Extension() {
   const revoke = useApiMutation<string>((id) => ({ path: `/offer-automation/tokens/${id}`, method: 'DELETE' }), REFRESH);
   return (
     <Panel title="Browser Extension" action={<Button variant="secondary" className="px-3 py-1.5" loading={create.isPending} onClick={() => create.mutate()} data-testid="new-token">New Extension Token</Button>}>
-      <p className="text-sm text-slate-700">The extension reads the offers page you have open in your own browser when you click it, and can add selected offers on the issuer&apos;s own page when you click Enroll Selected. It never sees your password. The token can only send offers.</p>
+      <p className="text-sm text-slate-700">The PointWise Cards extension works in the bank tab you have open, only when you click it. It reads the offers and benefit credits pages, can add selected offers when you click Enroll Selected, and imports the statement you download or drop in. It never sees your password. The token can only send offers, credits and statements, and read your household&apos;s card list (last digits only). Tokens made before the Cards extension work for offers only.</p>
       {create.data && (
         <p className="mt-2 break-all rounded bg-amber-50 p-2 text-xs" role="status" data-testid="token-once">
           Copy it now, it is shown once: <code>{create.data.token}</code>

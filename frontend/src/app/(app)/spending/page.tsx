@@ -175,7 +175,7 @@ function BulkStatements() {
           ref={inputRef}
           type="file"
           multiple
-          accept=".pdf,application/pdf,.csv,text/csv"
+          accept=".pdf,application/pdf,.csv,text/csv,.ofx,.qfx"
           className="sr-only"
           onChange={(e) => take(Array.from(e.target.files ?? []))}
         />
@@ -315,12 +315,12 @@ function ImportStatement() {
             ))}
           </Select>
         </Field>
-        <Field label="Statement file (PDF or CSV)" htmlFor="st-file">
+        <Field label="Statement file (PDF, CSV, OFX or QFX)" htmlFor="st-file">
           <input
             id="st-file"
             ref={fileRef}
             type="file"
-            accept=".pdf,application/pdf,.csv,text/csv"
+            accept=".pdf,application/pdf,.csv,text/csv,.ofx,.qfx"
             className="block w-full text-sm"
             onChange={(e) => (setFile(e.target.files?.[0] ?? null), setPreview(null))}
           />

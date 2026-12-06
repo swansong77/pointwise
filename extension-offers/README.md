@@ -1,5 +1,5 @@
-# PointWise Offers extension
+# PointWise Cards extension
 
-Reads the offers page you have open and sends it to your own PointWise server; adds the offers you approved when you click **Enroll selected**. See `docs/offer-automation-extension.md` for the security model and the limits (selectors are text heuristics, unverified against the real sites).
+Your bank's latest statement, benefit credits and offers, sent on your click from your own signed-in tab to your own PointWise server. See `docs/cards-extension.md` for what it does, the security model and the limits (page heuristics are unverified against the real sites).
 
 Build: `bash extension-offers/build.sh`, then load `extension-offers/dist` as an unpacked extension.

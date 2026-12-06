@@ -1,44 +1,62 @@
 /**
- * Pure helpers for the PointWise offers extension (no browser APIs, so they are unit-tested in Node).
+ * Pure helpers and page scripts for the PointWise Cards extension (the pure parts are unit-tested in Node:
+ * backend/test/unit/card-extension/cards-extension.spec.ts).
  *
  * What the extension does, and does not do:
- *  - it runs only when the member clicks a button in its popup (activeTab); never in the background;
- *  - it works only on an issuer's own domain;
- *  - it reads the page's visible text, never form fields, cookies, storage or passwords;
- *  - it sends that text to the member's OWN PointWise server with a revocable token that can only send offers;
- *    the server parses the text and discards it;
- *  - "Enroll selected" presses the issuer's own Add buttons on the page the member has open, only for offers the member
- *    approved in PointWise, and only after the member clicks. Page selectors are text heuristics and have not been
- *    verified against the real sites.
+ *  - it runs only when the member clicks, in the bank tab they signed in to themselves; never on a timer;
+ *  - only on a bank's own https domains (the issuer catalog, issuers.generated.ts);
+ *  - it reads the page's visible text, never form fields, cookies, storage or passwords; it never signs in or types;
+ *  - a statement is the file the member downloads (fetched again from their tab), a statement link the member
+ *    confirms (only for banks whose terms do not forbid scripts), or a file the member drops in;
+ *  - everything goes to the member's OWN PointWise server with a revocable token; the server parses and discards it;
+ *  - "Enroll selected" presses the issuer's own Add buttons on the open page, only for offers the member approved in
+ *    PointWise, only on their click. Page selectors are text heuristics, unverified against the real sites.
  */
+import { hostMatches } from './common/net.js';
+export { esc, hostMatches, isPlainHttp, normalizeServer, sha256Hex, tokenLooksValid } from './common/net.js';
 
 export const MAX_TEXT = 60_000;
 export const MIN_TEXT = 10;
 
-export interface Issuer {
+export type IssuerCategory = 'BANK' | 'CREDIT_UNION' | 'CARD_COMPANY' | 'FINTECH';
+export const CATEGORIES: IssuerCategory[] = ['BANK', 'CREDIT_UNION', 'CARD_COMPANY', 'FINTECH'];
+export const CATEGORY_LABEL: Record<IssuerCategory, string> = { BANK: 'Banks', CREDIT_UNION: 'Credit unions', CARD_COMPANY: 'Card companies', FINTECH: 'Fintech' };
+
+export interface IssuerInfo {
+  code: string;
   name: string;
+  category: IssuerCategory;
   domains: string[];
-  /** terms note shown before first use */
-  note: string;
+  aliases?: string[];
+  creditsUrl: string | null;
+  offersUrl: string | null;
+  statementsUrl: string | null;
+  termsNote: string;
+  /** may "Import latest statement" look for the newest statement link on the open page (false: Chase, manual-only banks) */
+  scripted: boolean;
 }
 
-export const ISSUERS: Issuer[] = [
-  { name: 'American Express', domains: ['americanexpress.com'], note: 'American Express terms were not readable when PointWise last checked.' },
-  { name: 'Chase', domains: ['chase.com'], note: 'Chase lists "agents, including AI agents or agentic AI, robots, spiders, scripts" as unauthorized use. Clicking buttons for you may breach its terms.' },
-  { name: 'Citi', domains: ['citi.com'], note: 'Citi terms were not checked.' },
-  { name: 'Bank of America', domains: ['bankofamerica.com'], note: 'Bank of America terms were not checked.' },
-  { name: 'Capital One', domains: ['capitalone.com'], note: 'Capital One offers terms were not checked.' },
-  { name: 'Wells Fargo', domains: ['wellsfargo.com'], note: 'Wells Fargo terms were not checked.' },
-];
-
-/** True when `host` is one of the domains or a subdomain of one. */
-export function hostMatches(host: string, domains: string[]): boolean {
-  const h = host.toLowerCase().replace(/^www\./, '');
-  return domains.some((d) => h === d || h.endsWith(`.${d}`));
+/** The issuer whose own site the page is on (the longest matching domain), or null. */
+export function issuerForHost(host: string, issuers: IssuerInfo[]): IssuerInfo | null {
+  let best: { i: IssuerInfo; len: number } | null = null;
+  for (const i of issuers) for (const d of i.domains) if (hostMatches(host, [d]) && (!best || d.length > best.len)) best = { i, len: d.length };
+  return best?.i ?? null;
 }
 
-export function issuerForHost(host: string, issuers: Issuer[] = ISSUERS): Issuer | null {
-  return issuers.find((i) => hostMatches(host, i.domains)) ?? null;
+export type PageCheck = { ok: true; issuer: IssuerInfo; host: string } | { ok: false; reason: string };
+
+/** Decides whether this tab may be read: an https page on a bank's own site. */
+export function checkPage(url: string | undefined, issuers: IssuerInfo[]): PageCheck {
+  let u: URL;
+  try {
+    u = new URL(url ?? '');
+  } catch {
+    return { ok: false, reason: 'Open your bank’s website in this tab.' };
+  }
+  if (u.protocol !== 'https:') return { ok: false, reason: 'Only secure (https) bank pages can be read.' };
+  const issuer = issuerForHost(u.hostname, issuers);
+  if (!issuer) return { ok: false, reason: `PointWise does not know ${u.hostname} as a bank site. You can still drop a statement file you downloaded.` };
+  return { ok: true, issuer, host: u.hostname };
 }
 
 /** Collapses whitespace and cuts the text to what the server accepts. */
@@ -46,63 +64,73 @@ export function trimText(text: string): string {
   return text.replace(/ /g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim().slice(0, MAX_TEXT);
 }
 
-/** The server base URL: https (or http for localhost only), no path. Null when it is not acceptable. */
-export function normalizeServer(input: string): string | null {
-  let u: URL;
-  try {
-    u = new URL(input.trim());
-  } catch {
-    return null;
-  }
-  const local = u.hostname === 'localhost' || u.hostname === '127.0.0.1';
-  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && local)) return null;
-  return `${u.protocol}//${u.host}`;
-}
-
-export const tokenLooksValid = (t: string): boolean => /^pw_pat_[A-Za-z0-9_-]{20,160}$/.test(t.trim());
-
-export type CaptureCheck = { ok: true; issuer: Issuer } | { ok: false; reason: string };
-
-/** Decides whether this tab may be read. */
-export function checkPage(url: string, issuers: Issuer[] = ISSUERS): CaptureCheck {
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    return { ok: false, reason: 'This page cannot be read.' };
-  }
-  if (u.protocol !== 'https:') return { ok: false, reason: 'Only secure (https) pages can be read.' };
-  const issuer = issuerForHost(u.hostname, issuers);
-  if (!issuer) return { ok: false, reason: `This is not an issuer page PointWise supports (${u.hostname}). Open your issuer's offers page, then try again.` };
-  return { ok: true, issuer };
-}
-
-export interface SnapshotPayload {
-  accountId: string;
-  text: string;
-  pageHash: string;
-  capturedAt: string;
-  lastFour?: string;
-}
-
-export async function sha256Hex(text: string): Promise<string> {
-  const buf = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-export async function buildPayload(accountId: string, rawText: string, now: Date, lastFour?: string): Promise<SnapshotPayload | { error: string }> {
-  if (!/^[0-9a-f-]{36}$/i.test(accountId)) return { error: 'Choose the PointWise account this page belongs to.' };
-  const text = trimText(rawText);
-  if (text.length < MIN_TEXT) return { error: 'The page has no readable text yet. Wait for it to finish loading and try again.' };
-  const four = lastFour?.trim();
-  return { accountId, text, pageHash: (await sha256Hex(text)).slice(0, 32), capturedAt: now.toISOString(), ...(four && /^\d{4,5}$/.test(four) ? { lastFour: four } : {}) };
-}
+/** A card's last digits for display and payloads: 4, or 5 for Amex, never more. */
+export const lastDigits = (s: string | null | undefined) => (s ? s.replace(/\D/g, '').slice(-5) || null : null);
 
 /** What the page-side script returns; it runs inside the page, so it must be self-contained. */
 export function pageTextScript(): string {
   const clone = document.body.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('script,style,noscript,input,textarea,select,[type=password],iframe').forEach((n) => n.remove());
   return clone.innerText || clone.textContent || '';
+}
+
+export interface LinkCandidate {
+  href: string;
+  label: string;
+}
+
+/**
+ * Runs inside the page: the links on it that look like statements (text, title or address says statement, eStatement,
+ * download, PDF, OFX or QFX). Reads link text and addresses only; clicks nothing. Self-contained, so it can be injected.
+ */
+export function statementLinksScript(): LinkCandidate[] {
+  const out: LinkCandidate[] = [];
+  const seen = new Set<string>();
+  const re = /statement|e-?statement|download|\.pdf|\.ofx|\.qfx|\.csv|quicken|activity export/i;
+  for (const a of Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]'))) {
+    const href = a.href;
+    if (!/^https:\/\//i.test(href) || seen.has(href)) continue;
+    const label = [a.innerText || a.textContent || '', a.title || '', a.getAttribute('aria-label') || ''].join(' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    // the row around a bare "Download" link usually holds the statement's date
+    const rowEl = a.closest('tr,li,[role=row]') as HTMLElement | null;
+    const row = rowEl ? (rowEl.innerText || rowEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+    if (!re.test(`${label} ${href}`)) continue;
+    seen.add(href);
+    // a link without a year ("Download", "View PDF") takes its row's text, which holds the statement date
+    out.push({ href, label: row && !/\d{4}/.test(label) ? row : label });
+    if (out.length >= 60) break;
+  }
+  return out;
+}
+
+export interface FetchedFile {
+  ok: boolean;
+  status?: number;
+  base64?: string;
+  mime?: string;
+  name?: string;
+  size?: number;
+  message?: string;
+}
+
+/**
+ * Runs inside the bank's page: fetches one statement file the member chose or just downloaded, with the page's own
+ * signed-in session (same site only), and hands back its bytes. Up to 10 MB. Self-contained, so it can be injected.
+ */
+export async function fetchFileScript(url: string, maxBytes: number): Promise<FetchedFile> {
+  try {
+    const r = await fetch(url, { credentials: 'include', cache: 'no-store' });
+    if (!r.ok) return { ok: false, status: r.status, message: `The bank answered ${r.status}.` };
+    const buf = new Uint8Array(await r.arrayBuffer());
+    if (buf.byteLength > maxBytes) return { ok: false, message: 'The file is larger than 10 MB.' };
+    let bin = '';
+    for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    const cd = r.headers.get('content-disposition') ?? '';
+    const name = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(cd)?.[1] ?? '';
+    return { ok: true, base64: btoa(bin), mime: (r.headers.get('content-type') ?? '').split(';')[0].trim(), name: decodeURIComponent(name), size: buf.byteLength };
+  } catch {
+    return { ok: false, message: 'The file could not be fetched from this page (it may come from another site, or only once).' };
+  }
 }
 
 export interface AddRequest {

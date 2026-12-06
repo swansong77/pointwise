@@ -24,7 +24,7 @@ Nothing here works around a site's protection: where a site refuses automated br
 | United MileagePlus | UA_MILEAGEPLUS | your browser | **no form** | connection dropped | sign-in is a pop-up behind a "Sign in" button: record it with `bash sync.sh teach UA_MILEAGEPLUS` |
 | Southwest Rapid Rewards | WN_RAPIDREWARDS | your browser | fields found | fields found | — |
 | World of Hyatt | WOH_HYATT | your browser | **throttled (429)** | blocked (403) | refuses automated browsers; expect it to stop and back off |
-| American Express | AMEX | your browser | fields found; **sign-in refused** | fields found | accepts no sign-in from an automated browser, filled in or typed by the member: use the PointWise Offers extension in your normal browser |
+| American Express | AMEX | your browser | fields found; **sign-in refused** | fields found | accepts no sign-in from an automated browser, filled in or typed by the member: use the PointWise Cards extension in your normal browser |
 | Bank of America | BOA | your browser | fields found | blocked (403) | the sign-in button is not a submit button; a hidden field matched the username |
 | Capital One | CAPITAL_ONE | your browser | fields found | fields found | — |
 | Chase | CHASE | your browser | not checked | — | terms forbid automation: stays off |

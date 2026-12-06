@@ -881,6 +881,8 @@ enum UsageSource {
   AUTO_CREDIT // the issuer's statement credit posted
   /// reported by BenefitSync: an issuer tracker, a statement credit or the member confirming
   BENEFITSYNC
+  /// read by the Cards browser extension from the issuer's own tracker page, on the member's click
+  EXTENSION
 }
 
 enum UsageVerification {

@@ -1,23 +1,33 @@
 {
   "manifest_version": 3,
-  "name": "PointWise Offers",
-  "version": "0.1.0",
-  "description": "Reads the offers page you have open and sends it to your own PointWise server. Adds offers you approved, only when you click.",
+  "name": "PointWise Cards",
+  "version": "0.2.0",
+  "description": "Your bank's latest statement, benefit credits and offers, sent on your click from your own signed-in tab to your own PointWise server. Never reads passwords or form fields, never signs in for you.",
   "action": {
     "default_popup": "popup.html",
-    "default_title": "PointWise Offers"
+    "default_title": "PointWise Cards"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
   },
   "permissions": [
     "activeTab",
     "scripting",
-    "storage"
+    "storage",
+    "tabs",
+    "sidePanel",
+    "downloads"
   ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "optional_host_permissions": [
     "https://*/*",
-    "http://localhost/*",
-    "http://127.0.0.1/*"
+    "http://*/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
-  }
+  },
+  "minimum_chrome_version": "116"
 }

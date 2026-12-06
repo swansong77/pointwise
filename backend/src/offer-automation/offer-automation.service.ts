@@ -20,7 +20,11 @@ function remoteOf(messages: unknown): { status: string; decision: string; overri
 }
 import { EnrollmentService } from './enrollment.service';
 
+import { issuerForName } from '../domain/issuer-catalog';
+
 export const EXTENSION_SCOPE = 'offers:ingest';
+/** New extension tokens also work for the Cards extension's statements and benefit credits (card-extension module). */
+const CARDS_SCOPE = 'cards:ingest';
 const MAX_ACTIVE_TOKENS = 5;
 
 const HISTORY_TYPES: OfferEventType[] = ['DISCOVERED', 'UPDATED', 'REMOVED', 'EXPIRED', 'REDEEMED', 'ACTIVATED', 'AUTO_ENROLLED', 'ENROLL_ATTEMPT', 'DECISION', 'SYNC', 'RULE_CHANGED', 'IMPORTED'];
@@ -294,11 +298,11 @@ export class OfferAutomationService {
 
   // ───────────── extension and paste intake ─────────────
 
-  async createExtensionToken(userId: string, name = 'Offers extension') {
+  async createExtensionToken(userId: string, name = 'Cards extension') {
     const count = await this.prisma.personalAccessToken.count({ where: { userId, revokedAt: null, scopes: { has: EXTENSION_SCOPE } } });
     if (count >= MAX_ACTIVE_TOKENS) throw new BadRequestException(`Maximum of ${MAX_ACTIVE_TOKENS} active extension tokens`);
     const token = PAT_PREFIX + randomBytes(32).toString('base64url');
-    const row = await this.prisma.personalAccessToken.create({ data: { userId, name: name.slice(0, 60), prefix: token.slice(0, PAT_PREFIX.length + 6), tokenHash: hashToken(token), scopes: [EXTENSION_SCOPE], expiresAt: new Date(Date.now() + 90 * 86_400_000) } });
+    const row = await this.prisma.personalAccessToken.create({ data: { userId, name: name.slice(0, 60), prefix: token.slice(0, PAT_PREFIX.length + 6), tokenHash: hashToken(token), scopes: [EXTENSION_SCOPE, CARDS_SCOPE], expiresAt: new Date(Date.now() + 90 * 86_400_000) } });
     await this.sync.audit(userId, 'offer-token.create', 'PersonalAccessToken', row.id, { scope: EXTENSION_SCOPE });
     return { id: row.id, name: row.name, token, expiresAt: row.expiresAt, scopes: row.scopes };
   }
@@ -313,7 +317,7 @@ export class OfferAutomationService {
   }
 
   extensionTokens(userId: string) {
-    return this.prisma.personalAccessToken.findMany({ where: { userId, revokedAt: null, scopes: { has: EXTENSION_SCOPE } }, select: { id: true, name: true, prefix: true, lastUsedAt: true, expiresAt: true, createdAt: true }, orderBy: { createdAt: 'desc' } });
+    return this.prisma.personalAccessToken.findMany({ where: { userId, revokedAt: null, scopes: { has: EXTENSION_SCOPE } }, select: { id: true, name: true, prefix: true, scopes: true, lastUsedAt: true, expiresAt: true, createdAt: true }, orderBy: { createdAt: 'desc' } });
   }
 
   async revokeExtensionToken(userId: string, id: string) {
@@ -337,12 +341,37 @@ export class OfferAutomationService {
     return out;
   }
 
-  private async accountForIngest(userId: string, dto: { accountId?: string; issuer?: string }) {
+  private async accountForIngest(userId: string, dto: { accountId?: string; issuer?: string; householdMemberId?: string }) {
     if (dto.accountId) return this.sync.loadAccount(userId, dto.accountId);
     if (!dto.issuer) throw new BadRequestException('Say which account or issuer this page belongs to.');
+    if (dto.householdMemberId) return this.memberAccount(userId, dto.householdMemberId, dto.issuer);
     const a = await this.prisma.offerAccount.findFirst({ where: { userId, issuer: { name: { equals: dto.issuer, mode: 'insensitive' } }, connectorKind: { in: ['EXTENSION', 'MANUAL', 'EMAIL'] } }, include: { issuer: { select: { id: true, name: true, offersUrl: true } }, cards: { include: { walletCard: { select: { lastFour: true } } } } } });
     if (!a) throw new NotFoundException('No extension account for that issuer. Add one under Accounts first.');
     return a;
+  }
+
+  /**
+   * The Cards extension names the member and the bank instead of an account id: that member's own offer account for
+   * the issuer (extension, manual or email), else a new extension account covering the member's open cards at the
+   * issuer. Unassigned cards and accounts are the primary member's. Another member's account is never used.
+   */
+  private async memberAccount(userId: string, memberId: string, issuerName: string) {
+    const members = await this.prisma.profile.findMany({ where: { userId }, select: { id: true, nickname: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] });
+    const member = members.find((m) => m.id === memberId);
+    if (!member) throw new BadRequestException('That household member is not in your household. Reload the household in the extension.');
+    const primary = members[0]?.id === member.id;
+    const ofMember = primary ? { OR: [{ profileId: member.id }, { profileId: null }] } : { profileId: member.id };
+    // the catalog knows the bank's other names (Amex = American Express), whatever the stored row lists
+    const cat = issuerForName(issuerName);
+    const names = cat ? [cat.name, ...cat.aliases] : [issuerName];
+    const issuer = await this.prisma.issuer.findFirst({ where: { OR: [...names.map((n) => ({ name: { equals: n, mode: 'insensitive' as const } })), { aliases: { hasSome: names } }] }, select: { id: true, name: true } });
+    if (!issuer) throw new NotFoundException(`PointWise does not list ${issuerName} as an issuer yet.`);
+    const found = await this.prisma.offerAccount.findFirst({ where: { userId, issuerId: issuer.id, ...ofMember, connectorKind: { in: ['EXTENSION', 'MANUAL', 'EMAIL'] } }, orderBy: [{ connectorKind: 'asc' }, { createdAt: 'asc' }], select: { id: true } });
+    if (found) return this.sync.loadAccount(userId, found.id);
+    const cards = await this.prisma.walletCard.findMany({ where: { wallet: { userId }, ...ofMember, status: { not: 'CLOSED' }, closedAt: null, card: { issuerId: issuer.id } }, select: { id: true } });
+    const a = await this.prisma.offerAccount.create({ data: { userId, issuerId: issuer.id, profileId: member.id, holderLabel: `${member.nickname} · ${issuer.name} (extension)`.slice(0, 80), connectorKind: 'EXTENSION', syncHealth: 'HEALTHY', cadence: 'MANUAL', cards: { create: cards.map((c) => ({ walletCardId: c.id })) } }, select: { id: true } });
+    await this.sync.audit(userId, 'offer-account.create', 'OfferAccount', a.id, { issuer: issuer.name, connectorKind: 'EXTENSION', via: 'cards-extension' });
+    return this.sync.loadAccount(userId, a.id);
   }
 
   /** The extension (or a paste) hands over the text of an offers page. The text is parsed and discarded. */
@@ -350,11 +379,11 @@ export class OfferAutomationService {
     const account = await this.accountForIngest(userId, dto);
     const cardKey = dto.lastFour ? (account.cards.filter((c) => c.walletCard.lastFour === dto.lastFour)[0]?.walletCardId ?? '') : account.cards.length === 1 ? account.cards[0].walletCardId : '';
     const items = this.parseText(dto.text, cardKey);
-    if (items.length === 0) return { accepted: false, reason: 'No offers were recognised on this page.', found: 0, toAdd: [] as Array<{ externalId: string; cardKey: string }> };
+    if (items.length === 0) return { accepted: false, accountId: account.id, reason: 'No offers were recognised on this page.', found: 0, toAdd: [] as Array<{ externalId: string; cardKey: string }> };
     const result = await this.sync.applyInventory(account, { items, cards: [] }, { source: via, actor: via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', partial: via === 'EMAIL' });
     await this.prisma.offerAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date(), syncHealth: 'HEALTHY', lastError: null } });
     await this.sync.event(userId, 'SYNC', via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', { action: 'snapshot', accountId: account.id, via, found: items.length, pageHash: dto.pageHash ?? null });
-    return { accepted: true, found: items.length, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
+    return { accepted: true, accountId: account.id, found: items.length, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
   }
 
   /**

@@ -77,6 +77,7 @@ export class InboxQuery {
 export class IngestSnapshotDto {
   @ApiPropertyOptional({ description: 'the offer account this page belongs to; otherwise matched by issuer name' }) @IsOptional() @IsUUID() accountId?: string;
   @ApiPropertyOptional({ description: 'issuer name when no account id is given' }) @IsOptional() @IsString() @MaxLength(80) issuer?: string;
+  @ApiPropertyOptional({ description: 'with issuer: whose offers these are; that member\'s account for the issuer is used (or made)' }) @IsOptional() @IsUUID() householdMemberId?: string;
   @ApiPropertyOptional({ description: 'last four digits of the card the page shows, to tie offers to the right card' }) @IsOptional() @IsString() @MaxLength(5) lastFour?: string;
   @ApiProperty({ description: 'the visible text of the offers page; parsed then discarded' }) @IsString() @MinLength(10) @MaxLength(60_000) text: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) pageHash?: string;

@@ -208,3 +208,23 @@ Format: Context · Options · Decision · Consequences · Status. Evidence and i
 - **Consequences:** every catalog program (about 76) can be captured. A program gains tuned rules without any change to the extension. Refresh can open more programs, so the terms acknowledgement stays per program. Recipes marked `prohibited` or `method: "manual"` stay by hand only.
 - **Status:** accepted (user-confirmed approach, 2026-12).
 
+## ADR-033 — The Cards extension: every bank, the latest statement, benefit credits (amends ADR-019, ADR-032)
+- **Context:**
+  - The Offers extension knew six hardcoded issuers.
+  - It needed a pasted account id and had no member picker.
+  - It refused the home server's LAN address.
+  - Statements reached PointWise only by upload or by email, and benefit credit progress only through BenefitSync.
+- **Decision:**
+  1. **One issuer catalog.** `backend/src/domain/issuer-catalog.ts` merges the issuer registry with the BenefitSync recipes, copied into `issuer-sites.generated.ts`. Each bank gets its own domains, credits and offers pages, a terms note, and a `scripted` flag (false when the recipe is `prohibited` or `method: "manual"`). The extension's list is generated from it.
+  2. **The latest statement**, always on the member's click, in their own signed-in tab:
+     - a download they start while a 3-minute watch is on (permission `downloads`), fetched again in the page's own session;
+     - a statement link on the open page that they choose (only when `scripted`);
+     - a file they drop.
+  3. **Preview first.** The server matches the statement to the member's card (chosen card, else digits, else the member's only card at the bank). It flags another member's digits or name and detects duplicates by file hash and by period. Automatic import is a per-bank opt-in and applies only to a clean match.
+  4. **OFX/QFX** joins PDF and CSV (`domain/spend-ofx.ts`). FITID is the row key, and only the account's last digits are kept.
+  5. **Benefit credits** read from the issuer's tracker page (`domain/benefit-tracker.ts`) top usage up to what the issuer shows. They are stored as `UsageSource.EXTENSION` (verified) and never lower usage.
+  6. **Scope:** `cards:ingest`, issued together with `offers:ingest` on new extension tokens. Offers name the member and the bank instead of an account id.
+  7. **Shared code** with the loyalty extension (`extension-common/`): the side panel layout, addresses (Tailscale https, then LAN http on private hosts only) and household members.
+- **Unchanged:** the PointWise backend never contacts a bank; the extension never signs in, types, or reads form fields or passwords; household-member scoping; at most the last 4 digits (5 for Amex); no AI sees statement data.
+- **Consequences:** every bank in the registry is detected, and statements from any bank can be dropped. Fetching a statement again works only for same-site https downloads, so blob or one-time downloads fall back to dropping the file. Previews and file bytes are never written to extension storage.
+- **Status:** accepted (user-confirmed approach, 2026-12).

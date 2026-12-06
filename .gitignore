@@ -34,6 +34,7 @@ raw/
 !loyaltysync/prisma/migrations/**/*.sql
 !benefitsync/prisma/migrations/**/*.sql
 extension/dist/
+extension-offers/dist/
 
 # backups and data exports contain personal data: never commit them
 *.pwbackup

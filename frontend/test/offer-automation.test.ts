@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { actionable, centsText, decisionPhrase, describeRule, dollarsToCents, progressLine, RULE_EXAMPLES, scoreTone, syncFinished } from '@/lib/offer-automation';
-import { buildPayload, checkPage, hostMatches, issuerForHost, normalizeServer, pageAddScript, pageTextScript, sha256Hex, tokenLooksValid, trimText } from '../../extension-offers/src/capture';
+import { checkPage, hostMatches, issuerForHost, lastDigits, normalizeServer, pageAddScript, pageTextScript, sha256Hex, statementLinksScript, tokenLooksValid, trimText } from '../../extension-offers/src/capture';
+import { ISSUERS } from '../../extension-offers/src/issuers.generated';
 
 describe('offer automation helpers', () => {
   it('names the decision for a score', () => {
@@ -44,28 +45,32 @@ describe('offer automation helpers', () => {
   });
 });
 
-describe('offers extension helpers', () => {
+describe('Cards extension helpers (offers, statements)', () => {
   it('matches issuer domains and subdomains only', () => {
     expect(hostMatches('www.chase.com', ['chase.com'])).toBe(true);
     expect(hostMatches('secure.bankofamerica.com', ['bankofamerica.com'])).toBe(true);
     expect(hostMatches('chase.com.evil.test', ['chase.com'])).toBe(false);
     expect(hostMatches('notchase.com', ['chase.com'])).toBe(false);
-    expect(issuerForHost('global.americanexpress.com')?.name).toBe('American Express');
-    expect(issuerForHost('example.com')).toBeNull();
+    expect(issuerForHost('global.americanexpress.com', ISSUERS)?.name).toBe('American Express');
+    expect(issuerForHost('onlinebanking.53.com', ISSUERS)?.code).toBe('FIFTH_THIRD');
+    expect(issuerForHost('example.com', ISSUERS)).toBeNull();
+    expect(ISSUERS.length).toBeGreaterThanOrEqual(39);
   });
 
-  it('only reads secure pages on a supported issuer, and warns about Chase', () => {
-    expect(checkPage('https://secure.chase.com/offers')).toMatchObject({ ok: true });
-    const chase = checkPage('https://www.chase.com/x');
-    if (chase.ok) expect(chase.issuer.note).toMatch(/robots, spiders, scripts/);
-    expect(checkPage('http://www.chase.com/')).toMatchObject({ ok: false });
-    expect(checkPage('https://example.com/')).toMatchObject({ ok: false });
-    expect(checkPage('not a url')).toMatchObject({ ok: false, reason: 'This page cannot be read.' });
+  it('only reads secure pages on a known bank, and keeps statement links off where the terms forbid scripts', () => {
+    expect(checkPage('https://secure.chase.com/offers', ISSUERS)).toMatchObject({ ok: true });
+    const chase = checkPage('https://www.chase.com/x', ISSUERS);
+    expect(chase.ok && chase.issuer.scripted).toBe(false);
+    if (chase.ok) expect(chase.issuer.termsNote.length).toBeGreaterThan(20);
+    expect(checkPage('http://www.chase.com/', ISSUERS)).toMatchObject({ ok: false });
+    expect(checkPage('https://example.com/', ISSUERS)).toMatchObject({ ok: false });
+    expect(checkPage('not a url', ISSUERS)).toMatchObject({ ok: false });
   });
 
-  it('accepts https servers (and http only for localhost) and plausible tokens', () => {
+  it('accepts https servers (and http only on this computer or the home network) and plausible tokens', () => {
     expect(normalizeServer('https://pointwise.example/anything')).toBe('https://pointwise.example');
     expect(normalizeServer('http://localhost:4000/x')).toBe('http://localhost:4000');
+    expect(normalizeServer('http://192.168.1.20:3000/x')).toBe('http://192.168.1.20:3000');
     expect(normalizeServer('http://pointwise.example')).toBeNull();
     expect(normalizeServer('nonsense')).toBeNull();
     expect(tokenLooksValid('pw_pat_' + 'a'.repeat(30))).toBe(true);
@@ -73,17 +78,25 @@ describe('offers extension helpers', () => {
     expect(tokenLooksValid('other_' + 'a'.repeat(30))).toBe(false);
   });
 
-  it('trims and hashes page text and builds the payload', async () => {
+  it('trims and hashes page text, and masks card numbers', async () => {
     expect(trimText('  a  b \n\n  c  ')).toBe('a b\nc');
     expect(trimText('x'.repeat(70_000))).toHaveLength(60_000);
     expect(await sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
-    const id = '11111111-1111-4111-8111-111111111111';
-    const ok = await buildPayload(id, 'Hilton: Spend $500, get $100 back', new Date('2026-11-26T00:00:00Z'), '1234');
-    expect(ok).toMatchObject({ accountId: id, lastFour: '1234', capturedAt: '2026-11-26T00:00:00.000Z' });
-    expect('error' in ok).toBe(false);
-    expect(await buildPayload('nope', 'Hilton: Spend $500, get $100 back', new Date())).toMatchObject({ error: expect.stringMatching(/Choose the PointWise account/) });
-    expect(await buildPayload(id, 'tiny', new Date())).toMatchObject({ error: expect.stringMatching(/no readable text/) });
-    expect(await buildPayload(id, 'Hilton: Spend $500, get $100 back', new Date(), 'abc')).not.toHaveProperty('lastFour');
+    expect(lastDigits('4111 1111 1111 1234')).toBe('11234');
+    expect(lastDigits('')).toBeNull();
+  });
+
+  it('lists only links that look like statements, reading text and addresses but no fields', () => {
+    document.body.innerHTML = `
+      <table><tr><td>Nov 30, 2026</td><td><a href="https://bank.example/st/11">Download</a></td></tr></table>
+      <a href="https://bank.example/st/10.pdf">Statement Oct 31, 2026</a>
+      <a href="https://bank.example/rewards">Rewards</a>
+      <a href="http://bank.example/st/9.pdf">Statement (insecure)</a>
+      <input value="Statement 1234567890">`;
+    const links = statementLinksScript();
+    expect(links.map((l) => l.href)).toEqual(['https://bank.example/st/11', 'https://bank.example/st/10.pdf']);
+    expect(links[0].label).toContain('Nov 30, 2026');
+    expect(JSON.stringify(links)).not.toContain('1234567890');
   });
 
   it('reads visible text only: no form fields, scripts or passwords', () => {
