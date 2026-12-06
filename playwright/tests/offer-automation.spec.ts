@@ -124,8 +124,11 @@ test.describe('Offer automation', () => {
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
     await page.locator('#oa-kind').selectOption('MOCK');
     await expect(page.getByTestId('risk-note')).toContainText('fictional');
-    await page.getByTestId('new-token').click();
+    await expect(page.getByTestId('extensions-link')).toHaveAttribute('href', '/settings/integrations#extensions');
+    await page.goto('/settings/integrations#extensions');
+    await page.getByTestId('cards-create-token').click();
     await expect(page.getByTestId('token-once')).toContainText('pw_pat_');
+    await expect(page.getByTestId('cards-token-list').locator('li')).toHaveCount(1);
     await noSeriousA11y(page);
   });
 });

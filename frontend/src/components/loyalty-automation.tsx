@@ -6,12 +6,12 @@ import { BrandLogo } from '@/components/brand-logo';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, Panel, Select, Spinner } from '@/components/ui';
 import { shortDate } from '@/lib/format';
 import { useApi } from '@/lib/api';
+import { ExtensionsLink } from '@/components/extension-setup';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import {
   AuditResponse,
   daysLabel,
   EmailSamplePreview,
-  ExtensionToken,
   FIELD_LABEL,
   FRESH_LABEL,
   HEALTH_TONE,
@@ -320,57 +320,13 @@ function StatementImport() {
   );
 }
 
-function ExtensionSetup() {
-  const tokens = useAuthedQuery<ExtensionToken[]>(['loyalty', 'tokens'], '/loyalty/tokens');
-  const [name, setName] = useState('My browser');
-  const [shown, setShown] = useState<string | null>(null);
-  const create = useApiMutation<void, { token: string }>(() => ({ path: '/loyalty/tokens', method: 'POST', body: { name } }), [['loyalty', 'tokens']]);
-  const revoke = useApiMutation<string>((id) => ({ path: `/loyalty/tokens/${id}`, method: 'DELETE' }), [['loyalty', 'tokens']]);
-  return (
-    <Panel title="Browser extension" data-testid="extension-setup">
-      <p className="mb-2 text-sm text-slate-600">
-        The extension reads the text of a loyalty page you are viewing when you click “Capture this page”, and sends it to this server. Its “Refresh balances” opens your chosen programs’ account pages in your own browser: if you are signed in it reads the balance; if not, the tab comes forward, your browser’s password manager can fill your sign-in and you finish any verification code. It never reads passwords or form fields, never types or clicks for you and never runs on a schedule. Some programs’ terms restrict automated tools; you confirm that in the extension before the first capture. Install steps are in <code>docs/loyalty-extension.md</code>.
-      </p>
-      <p className="mb-2 text-sm text-slate-600" data-testid="extension-refresh-methods">
-        Bank points: American Express and Citi can be refreshed this way. Chase and Capital One are by hand only (their terms forbid scripts): open the page yourself and click “Capture this page”. Why: <code>docs/balance-refresh-research.md</code>.
-      </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Token name" htmlFor="tk-name">
-          <Input id="tk-name" value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Button onClick={() => create.mutate(undefined, { onSuccess: (r) => setShown(r.token) })} loading={create.isPending} disabled={!name.trim()} data-testid="create-token">
-          Create extension token
-        </Button>
-      </div>
-      <ErrorText error={create.error} />
-      {shown && (
-        <p className="mt-2 rounded bg-amber-50 p-2 text-sm" role="status" data-testid="new-token">
-          Copy this token now; it is shown once: <code className="break-all">{shown}</code>
-        </p>
-      )}
-      <ul className="mt-3 divide-y divide-slate-100 text-sm" data-testid="token-list">
-        {(tokens.data ?? []).map((t) => (
-          <li key={t.id} className="flex flex-wrap items-center gap-2 py-2">
-            <span className="font-medium">{t.name}</span>
-            <code className="text-xs">{t.prefix}…</code>
-            <span className="text-xs text-slate-600">{t.lastUsedAt ? `last used ${shortDate(t.lastUsedAt)}` : 'never used'}{t.expiresAt ? ` · expires ${shortDate(t.expiresAt)}` : ''}</span>
-            <Button variant="ghost" className="ml-auto px-2 py-1 text-xs" onClick={() => revoke.mutate(t.id)}>
-              Revoke
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  );
-}
-
 export function ImportsAndConflicts() {
   return (
     <div className="space-y-5" data-testid="imports">
       <Conflicts />
       <StatementImport />
       <EmailTester />
-      <ExtensionSetup />
+      <ExtensionsLink which="Loyalty" />
     </div>
   );
 }
