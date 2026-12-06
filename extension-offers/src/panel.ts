@@ -111,6 +111,28 @@ interface CreditsHeld {
   diagnostics?: Diagnostics;
   /** keys left out of the last save */
   skipped?: string[];
+  /** banks without a tracker page: the card's credits to fill in, and the statement credits seen on the page */
+  checklist?: ChecklistRow[];
+  seen?: SeenCredit[];
+  card?: { walletCardId: string; name: string; lastFour: string | null };
+}
+
+interface ChecklistRow {
+  benefitId: string;
+  name: string;
+  period: string;
+  amountPerPeriodCents: number;
+  recordedCents: number;
+  seenCents: number;
+  suggestedCents: number;
+}
+
+interface SeenCredit {
+  description: string;
+  amountCents: number;
+  date: string | null;
+  pending: boolean;
+  benefit: { id: string; name: string } | null;
 }
 
 /** The last offers capture per member and bank (counts and the hint only). */
@@ -137,6 +159,8 @@ let filter: { category: CategoryFilter; query: string } = { category: 'ALL', que
 const pending = new Map<string, Pending>();
 const credits = new Map<string, CreditsHeld>();
 const offersSeen = new Map<string, OffersHeld>();
+/** the card the member chose for credits and offers on this bank (per member and bank); none = from the page */
+const cardFor = new Map<string, string>();
 let links: RankedLink[] | null = null;
 let queue: Array<{ externalId: string; cardKey: string; merchantText: string }> = [];
 let offerAccountId: string | null = null;
@@ -270,9 +294,11 @@ function renderBank() {
       ${i.statementsUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.statementsUrl)}">Open ${i.statementsUrl === i.creditsUrl ? 'account' : 'statements'} page</button>` : ''}
       ${drop}`}
     </div>
+    ${mine.length > 1 ? `<div class="card"><div class="field"><label for="card-for">Card for credits and offers</label><select id="card-for"><option value="">From the page</option>${mine.map((c) => `<option value="${esc(c.walletCardId)}" ${cardFor.get(key()) === c.walletCardId ? 'selected' : ''}>${esc(c.name)}${c.lastFour ? ` …${esc(c.lastFour)}` : ''}</option>`).join('')}</select></div><p class="small muted">From the page: the card the bank shows next to the credits or offers. Choose one when the page lists several cards.</p></div>` : ''}
     <div class="card"><div class="section-title">Benefit credits</div>
+      ${i.creditTracker === 'TRACKER' ? '' : `<p class="small muted">${esc(i.name)} has no page that tracks each credit. Reading this page lists the card's credits for you to fill in, with any statement credits the page shows.</p>`}
       ${cr ? creditsHtml(cr) : ''}
-      <div class="row-actions"><button class="secondary" data-action="credits">Read credits on this page</button>${i.creditsUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.creditsUrl)}">Open credits page</button>` : ''}</div>
+      <div class="row-actions"><button class="secondary" data-action="credits">Read credits on this page</button>${i.creditsUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.creditsUrl)}">${i.creditTracker === 'TRACKER' ? 'Open credits page' : 'Open account page'}</button>` : ''}</div>
     </div>
     <div class="card"><div class="section-title">Offers</div>
       ${of ? `<p class="small ${of.ok ? '' : 'warn-text'}">${esc(of.message)}</p>${of.ok ? '' : diagHtml(of.diagnostics ?? null, of.facts)}` : ''}
@@ -381,7 +407,37 @@ function infoRow(x: CreditItem, preview: boolean, saved = false, skipped = false
   return `<li><label class="credit-head">${pick(x, preview)}<span class="credit-name" title="${esc(x.name)}">${esc(x.name)}</span></label><span class="badges">${actionBadge(x, saved, skipped)}</span><span class="small muted">${esc(what + where)}</span>${x.note && x.action !== 'SAVE_VISITS' && x.action !== 'SAVE_SPEND' ? `<span class="small muted">${esc(x.note)}</span>` : ''}</li>`;
 }
 
+/** Banks without a tracker page: the card's credits with an amount to fill in (used this period, in total). */
+function checklistHtml(c: CreditsHeld): string {
+  const rows = c.checklist ?? [];
+  const seen = c.seen ?? [];
+  const per = (p: string) => ({ MONTHLY: 'this month', QUARTERLY: 'this quarter', SEMIANNUAL: 'this half-year', ANNUAL: 'this year' })[p] ?? 'this period';
+  const seenFor = (id: string) => seen.filter((x) => x.benefit?.id === id);
+  const exact = (n: number) => `$${(n / 100).toFixed(2)}`;
+  const line = (x: SeenCredit) => `−${exact(x.amountCents)}${x.date ? ` ${new Date(`${x.date}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}` : ''}${x.pending ? ' (pending)' : ''}`;
+  const other = seen.filter((x) => !x.benefit);
+  const link = server && c.card ? `<a class="secondary button-link" href="${esc(`${server}/wallet/${c.card.walletCardId}`)}" target="_blank" rel="noopener">Open in PointWise</a>` : '';
+  if (!rows.length)
+    return `<p class="small">${esc(c.reason ?? '')}</p><p class="small muted">${esc(c.card?.name ?? 'This card')} has no credits in PointWise to fill in.</p>${link ? `<div class="row-actions">${link}</div>` : ''}`;
+  // a bank without a tracker already says so above the list; a tracker bank's reason says why the page was not read
+  const why = c.issuer.creditTracker === 'TRACKER' && c.reason ? `<p class="small">${esc(c.reason)}</p>` : '';
+  return `${why}
+    <ul class="credits checklist">${rows
+      .map((r) => {
+        const s = seenFor(r.benefitId);
+        const fromPage = r.seenCents > 0 && r.suggestedCents > r.recordedCents;
+        return `<li><label class="credit-name" for="used-${esc(r.benefitId)}">${esc(r.name)}</label><span class="small muted">${esc(`${money(r.recordedCents)} of ${money(r.amountPerPeriodCents)} recorded ${per(r.period)}`)}</span>
+          <span class="used-row"><span class="small">Used ${esc(per(r.period))} $</span><input id="used-${esc(r.benefitId)}" class="used-input" type="number" inputmode="decimal" min="0" step="0.01" max="${(r.amountPerPeriodCents / 100).toFixed(2)}" value="${(r.suggestedCents / 100).toFixed(2)}" data-benefit="${esc(r.benefitId)}" data-recorded="${r.recordedCents}" data-suggested="${r.suggestedCents}" data-frompage="${fromPage ? '1' : ''}"></span>
+          ${s.length ? `<span class="small">Seen on this page: ${esc(s.map(line).join(', '))}</span>` : ''}</li>`;
+      })
+      .join('')}</ul>
+    ${other.length ? `<p class="small muted">Other credits seen on this page, not matched to a credit of this card: ${esc(other.map((x) => `${x.description} ${line(x)}`).join('; '))}</p>` : ''}
+    <p class="small muted">Saving adds only what PointWise has not recorded; it never lowers an amount. If you import this card's statements, PointWise records statement credits from them by itself.</p>
+    <div class="row-actions"><button class="primary" data-action="credits-manual">Save</button>${link}<button class="secondary" data-action="credits-discard">Close</button></div>`;
+}
+
 function creditsHtml(c: CreditsHeld): string {
+  if (c.status === 'CHECKLIST') return checklistHtml(c);
   if (c.status === 'NEEDS_CARD' && c.candidates?.length)
     return `<div class="card warn"><p>${esc(c.reason ?? 'Choose the card.')}</p><div class="field"><label for="credit-card">Card</label><select id="credit-card">${c.candidates.map((x) => `<option value="${esc(x.walletCardId)}">${cardLine(x)}</option>`).join('')}</select></div><button class="primary" data-action="credits-card">Read for this card</button></div>`;
   if (!c.items.length) return c.reason ? (c.status === 'SAVED' ? `<p class="small">${esc(c.reason)}</p>` : `<p class="small warn-text">${esc(c.reason)}</p>${diagHtml(c.diagnostics ?? null, c.pageFacts)}`) : '';
@@ -546,7 +602,7 @@ async function doImport(k: string, opts: { walletCardId?: string; confirmMember?
 }
 
 // ── credits ─────────────────────────────────────────────────────────────────────
-async function readCredits(walletCardId?: string) {
+async function readCredits(walletCardId: string | undefined = cardFor.get(key())) {
   const i = issuerOf();
   if (!i || !tab?.id || !member || !(await bankAccess(i))) return;
   say('Reading the credits on this page…');
@@ -565,7 +621,7 @@ async function readCredits(walletCardId?: string) {
 async function sendCredits(h: CreditsHeld, preview: boolean, skip: string[] = []) {
   if (!server) return;
   if (h.memberId !== member?.id) return say('These credits were read for another member. Switch back to save them.', 'error');
-  const r = await postJson<SaveCounts & { accepted: boolean; status: string; reason?: string; items?: CreditItem[]; candidates?: CreditsHeld['candidates']; card?: { walletCardId: string }; diagnostics?: Diagnostics }>(server, token, 'card-extension/benefits/snapshot', {
+  const r = await postJson<SaveCounts & { accepted: boolean; status: string; reason?: string; items?: CreditItem[]; candidates?: CreditsHeld['candidates']; card?: CreditsHeld['card']; diagnostics?: Diagnostics; checklist?: ChecklistRow[]; seen?: SeenCredit[] }>(server, token, 'card-extension/benefits/snapshot', {
     householdMemberId: h.memberId,
     issuerCode: h.issuer.code,
     ...(h.walletCardId ? { walletCardId: h.walletCardId } : {}),
@@ -579,7 +635,7 @@ async function sendCredits(h: CreditsHeld, preview: boolean, skip: string[] = []
   const k = pendingKey(h.memberId, h.issuer.code);
   if (!r.ok) return say(r.message, 'error');
   const b = r.body;
-  const held: CreditsHeld = { ...h, items: b.items ?? [], status: b.status, reason: b.reason, candidates: b.candidates, walletCardId: h.walletCardId ?? b.card?.walletCardId, diagnostics: b.diagnostics };
+  const held: CreditsHeld = { ...h, items: b.items ?? [], status: b.status, reason: b.reason, candidates: b.candidates, walletCardId: h.walletCardId ?? b.card?.walletCardId, diagnostics: b.diagnostics, checklist: b.checklist, seen: b.seen, card: b.card };
   if (b.status === 'SAVED') {
     const msg = savedMessage(b);
     credits.set(k, { ...held, reason: msg, skipped: skip });
@@ -596,9 +652,37 @@ async function sendCredits(h: CreditsHeld, preview: boolean, skip: string[] = []
       held.status = 'DONE';
       held.reason = 'PointWise is already up to date with this page.';
     }
+    if (b.status === 'CHECKLIST') {
+      say(b.checklist?.length ? 'Fill in what you have used, then Save.' : (b.reason ?? 'No credits to fill in.'), 'info');
+      return render();
+    }
     if (b.status === 'NOTHING_READ') void note({ issuer: h.issuer, kind: 'credits', outcome: 'NOTHING', message: b.reason ?? 'No credits read.' });
     say(held.reason ?? 'Check the credits, then Save.', b.status === 'NOTHING_READ' ? 'error' : 'info');
   }
+  render();
+}
+
+/** Saves the checklist: each credit's amount used this period, in total (only what PointWise lacks is added). */
+async function saveChecklist() {
+  const k = key();
+  const h = credits.get(k);
+  if (!server || !h?.card || !member) return;
+  if (h.memberId !== member.id) return say('These credits were read for another member. Switch back to save them.', 'error');
+  const entries = Array.from(document.querySelectorAll<HTMLInputElement>('#view-bank .used-input'))
+    .map((el) => {
+      const usedCents = Math.max(0, Math.round(Number(el.value || '0') * 100));
+      // verified only when the member kept the amount filled in from the credits seen on the page
+      return { benefitId: el.dataset.benefit ?? '', usedCents, fromPage: !!el.dataset.frompage && usedCents === Number(el.dataset.suggested) };
+    })
+    .filter((e) => e.benefitId && Number.isFinite(e.usedCents));
+  if (!entries.length) return;
+  const r = await postJson<SaveCounts & { accepted: boolean; status: string }>(server, token, 'card-extension/benefits/manual', { householdMemberId: member.id, walletCardId: h.card.walletCardId, entries, pageHash: h.pageHash });
+  if (!r.ok) return say(r.message, 'error');
+  const msg = savedMessage(r.body);
+  credits.set(k, { ...h, status: 'SAVED', reason: msg, items: [], checklist: undefined });
+  void note({ issuer: h.issuer, kind: 'credits', outcome: 'SAVED', message: `${h.issuer.name} credits (entered): ${msg}`, walletCardId: h.card.walletCardId });
+  say(msg, 'ok');
+  void connect(false);
   render();
 }
 
@@ -611,12 +695,14 @@ async function readOffers() {
   const text = trimText(read?.text ?? '');
   if (text.length < 10) return say(`The page has no readable text yet${read ? ` (${read.facts.frames} frame(s) read)` : ''}. Wait for it to load.`, 'error');
   const k = key();
-  const r = await postJson<{ accepted: boolean; accountId?: string; reason?: string; found?: number; enrolled?: number; crossSells?: number; cardMatched?: boolean; added?: number; updated?: number; removed?: number; toAdd?: typeof queue; diagnostics?: Diagnostics | null }>(server!, token, 'offer-automation/extension/snapshot', {
+  const chosen = cardsOf(household, member, i.code).find((c) => c.walletCardId === cardFor.get(k));
+  const r = await postJson<{ accepted: boolean; accountId?: string; reason?: string; found?: number; enrolled?: number; crossSells?: number; cardMatched?: boolean; cardLastFour?: string | null; added?: number; updated?: number; removed?: number; toAdd?: typeof queue; diagnostics?: Diagnostics | null }>(server!, token, 'offer-automation/extension/snapshot', {
     issuer: i.name,
     householdMemberId: member.id,
     text,
     pageHash: (await sha256Hex(text)).slice(0, 32),
     capturedAt: new Date().toISOString(),
+    ...(chosen?.lastFour ? { lastFour: chosen.lastFour } : {}),
     ...(read?.path ? { pagePath: read.path } : {}),
     ...(read ? { pageFacts: read.facts } : {}),
   });
@@ -625,7 +711,7 @@ async function readOffers() {
   queue = r.body.toAdd ?? [];
   const b = r.body;
   const msg = b.accepted
-    ? `${b.found ?? 0} offer(s) read: ${b.enrolled ?? 0} already on the card, ${(b.found ?? 0) - (b.enrolled ?? 0)} to add${b.crossSells ? `, ${b.crossSells} product banner(s) skipped` : ''}. ${b.added ?? 0} new, ${b.updated ?? 0} changed, ${b.removed ?? 0} gone.${b.cardMatched === false ? ' The card could not be told from the page; the offers are kept for the bank.' : ''}`
+    ? `${b.found ?? 0} offer(s) read: ${b.enrolled ?? 0} already on the card, ${(b.found ?? 0) - (b.enrolled ?? 0)} to add${b.crossSells ? `, ${b.crossSells} product banner(s) skipped` : ''}. ${b.added ?? 0} new, ${b.updated ?? 0} changed, ${b.removed ?? 0} gone.${b.cardMatched === false ? ' The card could not be told from the page (choose it above); the offers are kept for the bank.' : b.cardLastFour ? ` Card …${b.cardLastFour}.` : ''}`
     : (b.reason ?? 'No offers recognised.');
   offersSeen.set(k, { ok: b.accepted, message: msg, diagnostics: b.diagnostics ?? null, facts: read?.facts });
   void note({ issuer: i, kind: 'offers', outcome: b.accepted ? 'SAVED' : 'NOTHING', message: `${i.name} offers: ${msg}` });
@@ -786,6 +872,7 @@ $('view-bank').addEventListener('click', (e) => {
     render();
   } else if (a === 'credits') void readCredits();
   else if (a === 'credits-card') void readCredits(($<HTMLSelectElement>('credit-card')).value);
+  else if (a === 'credits-manual') void saveChecklist();
   else if (a === 'credits-save') {
     const h = credits.get(k);
     const skip = Array.from(document.querySelectorAll<HTMLInputElement>('#view-bank .save-pick')).filter((b) => !b.checked).map((b) => b.dataset.key ?? '').filter(Boolean);
@@ -798,6 +885,11 @@ $('view-bank').addEventListener('click', (e) => {
 });
 $('view-bank').addEventListener('change', (e) => {
   const t = e.target as HTMLInputElement;
+  if (t.id === 'card-for') {
+    if (t.value) cardFor.set(key(), t.value);
+    else cardFor.delete(key());
+    return;
+  }
   if (t.id === 'file' && t.files?.[0]) void dropFile(t.files[0]);
 });
 $('view-bank').addEventListener('dragover', (e) => {

@@ -108,6 +108,40 @@ Every action names the member chosen in the panel's header.
 ## Banks
 The extension covers the 39 banks and card issuers in `backend/src/domain/issuer-catalog.ts`. That catalog merges the issuer registry with the BenefitSync recipes (`benefitsync/recipes/*.json`, copied into `issuer-sites.generated.ts` by `backend/scripts/gen-issuer-sites.ts`). Each bank has its own sites, its credits page and its offers page where there is one, a terms note, and whether statement links may be looked for. A bank outside the catalog still works by dropping its statement file.
 
+### Credits, offers and statements, bank by bank
+Only American Express has a page that tracks each credit's progress. For every other bank, the "credits page" in the catalog is just the account summary or dashboard. Credits show up there only as statement credits in the activity and pending lists, and on a few cards as a single line on the card's benefits page.
+
+So for every bank except Amex, **Read credits on this page** answers with a **checklist**:
+- the card's credits as PointWise knows them, each with an amount to fill in (used this period, in total);
+- that amount filled in from the statement credits the page shows, matched by the same rules a statement import uses (for example, "DOORDASH DASHPASS CREDIT −$10.00" fills in the DashPass credit).
+
+Saving adds only what PointWise has not recorded yet (source *Manual*; *verified* when you kept an amount filled in from the page). It never lowers anything. If the page does show credit progress lines ("$120 of $300 earned"), they are read as on Amex.
+
+| Bank | Credit tracker page | Credits in the extension | Offers page | Statement links |
+| --- | --- | --- | --- | --- |
+| American Express | yes: `/card-benefits/view-all` (Track progress: Credit Earned, Completed Benefits, Spend Progress) | read from the tracker | Amex Offers | yes |
+| Chase | no: the dashboard (`/web/auth/dashboard`) shows accounts, a Chase Offers carousel, Pending and Recent activity | checklist, filled in from the statement credits in activity | Chase Offers | no: the terms forbid scripts (watch the download or drop the file) |
+| Capital One | no: the account summary | checklist | Capital One Offers | no: manual-only |
+| Citi | no: the dashboard | checklist | Citi Merchant Offers | yes |
+| Bank of America | no: the accounts overview | checklist | BankAmeriDeals | yes |
+| Wells Fargo | no: the accounts page | checklist | My Wells Fargo Deals | yes |
+| U.S. Bank, Barclays, Discover, Synchrony, PenFed and the other 29 banks and credit unions | no: the account summary | checklist | none in the catalog; Read offers still reads any offers list | yes |
+
+How these pages are built:
+- **Chase:** uses web components. A capture of its dashboard read 2 frames and 22 shadow roots, and the extension reads both.
+- **Amex:** draws its amounts as separate boxes, which the extension reads as separate words.
+
+Everything except the Amex row comes from the banks' public descriptions, not from captures.
+
+### Which card a page is about
+The extension collects every card number the page shows, masked to its last digits: "(...1234)", "…1234", "••••31009", "ending in 1234". It also reads the chosen option of an account picker, and only that option.
+- **One of the member's cards at that bank matches:** that card is used.
+- **Several match** (a dashboard listing every account): the card shown after the offers or benefits heading is used. If none is shown there, the panel asks.
+- **Card for credits and offers:** this picker lets you choose the card yourself; it appears when the member has more than one card at the bank.
+- **No card for offers:** the offers stay with the bank, and the result says so.
+
+Only the chosen member's cards are ever candidates.
+
 ## Server side
 All Cards endpoints need a bearer token with the `cards:ingest` scope; nothing else works on them. You create the token under Offers → Automation → Browser Extension. New tokens carry `offers:ingest` and `cards:ingest`; older tokens work for offers only.
 - `GET /card-extension/context` returns the members and each open card: member, catalog issuer, last digits, latest statement, this period's credit progress and the offer account.
@@ -116,6 +150,8 @@ All Cards endpoints need a bearer token with the `cards:ingest` scope; nothing e
   - Duplicates are caught by file hash and by statement period.
   - Imports are recorded with channel `EXT`.
 - `POST /card-extension/benefits/snapshot` reads the page with `domain/benefit-tracker.ts` and adds `BenefitUsage` rows with source `EXTENSION`. Each item has `kind`, `status`, the period figures and caps. The reply carries `diagnostics`: sections, blocks, masked unread lines, a `hint`, and the extension's counts. It accepts optional `pagePath` (path only) and `pageFacts` (counts only).
+- `POST /card-extension/benefits/snapshot` answers `CHECKLIST` when the page shows no credit progress. The answer carries the card's credits (`checklist`: recorded this period, seen on the page, suggested) and the statement credits read from the page (`seen`, matched by `SpendService.creditMatches`).
+- `POST /card-extension/benefits/manual` takes `{householdMemberId, walletCardId, entries:[{benefitId, usedCents, fromPage?}]}`. Each amount is used this period, in total, and only the difference is added, in one transaction. Another member's card, or a credit on another card, is refused.
 - `POST /offer-automation/extension/snapshot` also accepts `householdMemberId` together with `issuer`, plus `pagePath` and `pageFacts`. It reads the page with `domain/offer-page.ts`; pasted and emailed offers keep the one-per-line parser. The reply adds `enrolled`, `crossSells`, `cardMatched` and `diagnostics`.
 
 ## Security model
@@ -130,6 +166,7 @@ All Cards endpoints need a bearer token with the `cards:ingest` scope; nothing e
 
 ## Limits
 - **Unverified heuristics:** statement links, credit lines and offer buttons are found by text. Only the American Express credits and offers pages have been checked against a real capture. The other banks may lay their pages out differently.
+- **Checklist and statements:** a statement imported later limits a credit to what is left in its period, so a checklist amount and the same statement credit never add up past the credit's value. They can still add up twice below it. If you import a card's statements, let the statement record its credits.
 - **Add buttons:** **Enroll selected** looks for Add buttons in the page's main document, not inside shadow roots or frames.
 - **Files that can't be fetched again:** a statement built in the page (a `blob:` download), one that can be downloaded only once, or one served from another site cannot be fetched again from the tab. The panel then asks you to drop the downloaded file.
 - **Bank terms:** your bank's terms may restrict automated tools. The panel shows each bank's note before first use.

@@ -11,7 +11,9 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { SpendService } from '../spend/spend.service';
 import { extractPdfLines } from '../spend/pdf-extract';
-import { statementDigits } from '../domain/email-alerts';
+import { pageDigits, statementDigits } from '../domain/email-alerts';
+import { cardFromDigits, seenCredits } from '../domain/page-activity';
+import { pageLines } from '../domain/page-blocks';
 import { issuerByCode, issuerForName, type CatalogIssuer } from '../domain/issuer-catalog';
 import { memberRole, type HouseholdMemberRef } from '../domain/loyalty-member';
 import { parseCreditPage, usedFromTracker, type TrackerItem } from '../domain/benefit-tracker';
@@ -176,7 +178,8 @@ export class CardExtensionService {
       return { card: chosen, by: 'choice' as const, candidates };
     }
     if (digits) {
-      const hits = h.mine.filter((c) => digitsMatch(digits, lastDigits(c.lastFour)));
+      // the bank's cards first: the same last 4 on another bank's card is not this page's card
+      const hits = (atIssuer.length ? atIssuer : h.mine).filter((c) => digitsMatch(digits, lastDigits(c.lastFour)));
       if (hits.length === 1) return { card: hits[0], by: 'digits' as const, candidates };
     }
     // no digits, or digits that match nothing while the member's only card here has none stored
@@ -272,7 +275,15 @@ export class CardExtensionService {
   async benefitSnapshot(userId: string, dto: BenefitSnapshotInput, now = new Date()) {
     const h = await this.household(userId, dto.householdMemberId);
     const issuer = issuerByCode(dto.issuerCode);
-    const digits = dto.lastFour?.replace(/\D/g, '') || statementDigits(dto.text.split(/\r?\n/));
+    // the card: the digits sent, else the one of the member's cards the page's card numbers point to (a dashboard lists
+    // several accounts: the one shown after a benefits heading), else the first number shown
+    const lines = pageLines(dto.text);
+    const atIssuer = issuer ? h.mine.filter((c) => CardExtensionService.issuerOf(c)?.code === issuer.code) : h.mine;
+    const found = pageDigits(lines);
+    const shown = cardFromDigits(atIssuer, found, lines, /benefit|credit|reward/i);
+    // several of the member's cards on the page and none tied to the benefits: ask, rather than take the first
+    const several = new Set(found.flatMap((f) => atIssuer.filter((c) => digitsMatch(f.digits, lastDigits(c.lastFour))).map((c) => c.id))).size > 1;
+    const digits = dto.lastFour?.replace(/\D/g, '') || (shown?.lastFour ?? null) || (several ? null : statementDigits(dto.text.split(/\r?\n/)));
     const pick = this.pickCard(h, issuer, dto.walletCardId, digits || null);
     const mismatch = dto.confirmMember ? null : this.memberCheck(h, digits || null, null);
     const { items, diagnostics } = parseCreditPage(dto.text, { issuerCode: issuer?.code });
@@ -281,7 +292,15 @@ export class CardExtensionService {
     const base = { member: { id: h.member.id, name: h.member.nickname }, candidates: pick.candidates, found: items.length, diagnostics: diag };
     if (mismatch) return { accepted: false, status: 'MEMBER_MISMATCH' as const, memberMismatch: mismatch, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${h.member.nickname}.`, ...base };
     if (!pick.card) return { accepted: false, status: 'NEEDS_CARD' as const, reason: `Choose which of ${h.member.nickname}'s cards this page is for.`, ...base };
-    if (!items.length) return { accepted: false, status: 'NOTHING_READ' as const, reason: hint ?? 'No credit progress was found on this page.', card: CardExtensionService.view(pick.card), ...base };
+    // no credit progress on the page (and most banks have no tracker page at all): the card's credits as a checklist,
+    // with the statement credits the page shows filled in
+    if (!items.length) {
+      const tracker = issuer?.creditTracker === 'TRACKER';
+      const note = tracker ? hint : `${issuer?.name ?? 'This bank'} has no page that tracks each credit. Enter what you have used this period, or keep the amounts filled in from the credits seen on this page.`;
+      const reason = note ?? 'No credit progress was found on this page.';
+      // activity amounts are not "unread credits" here: the checklist and the credits seen say what was read
+      return { accepted: false, status: 'CHECKLIST' as const, reason, ...(await this.checklist(pick.card, dto.text, now)), card: CardExtensionService.view(pick.card), ...base, diagnostics: { ...diag, unread: [], hint: reason } };
+    }
     const card = pick.card;
     const plan = await this.creditPlan(userId, h.member.id, card, items, now);
     const shownItems = plan.map(({ line, op: _op, ...r }) => (dto.preview ? { ...r, line } : r));
@@ -326,6 +345,64 @@ export class CardExtensionService {
       }
     });
     return { accepted: true, status: 'SAVED' as const, ...counts, ...result };
+  }
+
+  /**
+   * The card's credits, for banks without a tracker page: each with what PointWise has recorded this period, the
+   * statement credits seen on the page that belong to it (matched by the statement-import rules), and a suggested
+   * amount (the larger of the two, so a credit a statement already recorded is not counted twice). Reads only.
+   */
+  private async checklist(card: CardRow, text: string, now: Date) {
+    const benefits = await this.prisma.userBenefit.findMany({
+      where: { walletCardId: card.id, enabled: true, kind: { in: ['CREDIT', 'MEMBERSHIP'] }, amountPerPeriodCents: { gt: 0 } },
+      select: { id: true, name: true, period: true, periodMonths: true, basis: true, windowStart: true, windowEnd: true, expiresOn: true, amountPerPeriodCents: true, usages: { where: { status: 'CONFIRMED' }, select: { periodStart: true, amountCents: true } } },
+      orderBy: { name: 'asc' },
+    });
+    const seen = seenCredits(text);
+    const matches = seen.length ? await this.spend.creditMatches(card.id, seen.map((x) => x.description)) : [];
+    const seenRows = seen.map((x, i) => ({ ...x, benefit: matches[i] ? { id: matches[i]!.benefitId, name: matches[i]!.name } : null }));
+    const checklist = benefits.map((b) => {
+      const w = periodContaining(b, card.approvedAt, now);
+      const recorded = b.usages.filter((u) => u.periodStart.getTime() === w.start.getTime()).reduce((n, u) => n + u.amountCents, 0);
+      const seenCents = seenRows.filter((x) => x.benefit?.id === b.id && (!x.date || Date.parse(x.date) >= w.start.getTime())).reduce((n, x) => n + x.amountCents, 0);
+      return { benefitId: b.id, name: b.name, period: b.period, amountPerPeriodCents: b.amountPerPeriodCents, periodStart: w.start, recordedCents: recorded, seenCents, suggestedCents: Math.min(b.amountPerPeriodCents, Math.max(recorded, seenCents)) };
+    });
+    return { checklist, seen: seenRows };
+  }
+
+  /**
+   * The member's own amounts for a card's credits (the checklist): each entry is what was used this period in total;
+   * only the part PointWise has not recorded yet is added (source MANUAL; verified when it came from a credit seen on
+   * the bank's page). Never lowers usage. One transaction. Another member's card, or a benefit of another card, is refused.
+   */
+  async manualCredits(userId: string, dto: ManualCreditsInput, now = new Date()) {
+    const h = await this.household(userId, dto.householdMemberId);
+    const card = this.pickCard(h, undefined, dto.walletCardId, null).card!;
+    const ids = dto.entries.map((e) => e.benefitId);
+    const benefits = await this.prisma.userBenefit.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, walletCardId: true, name: true, period: true, periodMonths: true, basis: true, windowStart: true, windowEnd: true, expiresOn: true, amountPerPeriodCents: true, usages: { where: { status: 'CONFIRMED' }, select: { periodStart: true, amountCents: true } } },
+    });
+    if (benefits.length !== new Set(ids).size || benefits.some((b) => b.walletCardId !== card.id)) throw new BadRequestException('Those credits are not all on this card. Reload the card in the extension.');
+    let updated = 0;
+    let upToDate = 0;
+    await this.prisma.$transaction(async (tx) => {
+      for (const e of dto.entries) {
+        const b = benefits.find((x) => x.id === e.benefitId)!;
+        const w = periodContaining(b, card.approvedAt, now);
+        const recorded = b.usages.filter((u) => u.periodStart.getTime() === w.start.getTime()).reduce((n, u) => n + u.amountCents, 0);
+        const want = Math.max(0, Math.min(Math.round(e.usedCents), b.amountPerPeriodCents));
+        if (want <= recorded) {
+          upToDate++;
+          continue;
+        }
+        await tx.benefitUsage.create({
+          data: { userBenefitId: b.id, periodStart: w.start, amountCents: want - recorded, usedOn: now, source: 'MANUAL', status: 'CONFIRMED', verification: e.fromPage ? 'VERIFIED' : 'UNVERIFIED', detectionMethod: 'EXT', confidence: e.fromPage ? 80 : 60, note: `Entered in the Cards extension${e.fromPage ? ' (credit seen on the bank page)' : ''}: ${b.name}`.slice(0, 200), evidence: { pageHash: dto.pageHash ?? null } },
+        });
+        updated++;
+      }
+    });
+    return { accepted: true, status: 'SAVED' as const, updated, upToDate, card: CardExtensionService.view(card) };
   }
 
   /** What saving each page item would do (see benefitSnapshot). Reads only. */
@@ -429,6 +506,14 @@ function statusKind(kind: string | null, program: string): 'AIRLINE' | 'HOTEL' |
   if (/delta|united|american airlines|aadvantage|alaska|southwest|jetblue|air canada|british airways|flying blue|skymiles/.test(p)) return 'AIRLINE';
   if (/cruise|carnival|royal caribbean|norwegian/.test(p)) return 'CRUISE';
   return 'CARD';
+}
+
+export interface ManualCreditsInput {
+  householdMemberId: string;
+  walletCardId: string;
+  /** used this period, in total, per credit */
+  entries: Array<{ benefitId: string; usedCents: number; fromPage?: boolean }>;
+  pageHash?: string;
 }
 
 export interface StatementInput {

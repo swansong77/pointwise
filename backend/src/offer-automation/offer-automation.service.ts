@@ -8,7 +8,9 @@ import { InvItem } from '../domain/offer-snapshot-diff';
 import { parseOfferText } from '../domain/offer-import';
 import { parseOfferPage } from '../domain/offer-page';
 import { offersHint } from '../domain/capture-hints';
-import { statementDigits } from '../domain/email-alerts';
+import { pageDigits } from '../domain/email-alerts';
+import { cardFromDigits } from '../domain/page-activity';
+import { pageLines } from '../domain/page-blocks';
 import { defaultTimezone, nextRunAt, validTimezone } from '../domain/offer-sync-plan';
 import { normalizeMerchant } from '../domain/offer-enrollment-rules';
 import { WalletService } from '../wallet/wallet.service';
@@ -404,10 +406,18 @@ export class OfferAutomationService {
   /** The extension (or a paste) hands over the text of an offers page. The text is parsed and discarded. */
   async ingestSnapshot(userId: string, dto: IngestSnapshotDto, via: 'EXTENSION' | 'USER_ENTERED' | 'EMAIL' = 'EXTENSION') {
     const account = await this.accountForIngest(userId, dto);
-    // the card: the digits sent, else the masked digits the page shows ("Platinum Card ••••31009"); one card: that one
-    const digits = (dto.lastFour?.replace(/\D/g, '') || (via === 'EXTENSION' ? statementDigits(dto.text.split(/\r?\n/)) : null)) ?? '';
-    const byDigits = digits ? account.cards.filter((c) => !!c.walletCard.lastFour && (c.walletCard.lastFour.endsWith(digits.slice(-4)) || digits.endsWith(c.walletCard.lastFour.slice(-4)))) : [];
-    const cardKey = byDigits.length === 1 ? byDigits[0].walletCardId : account.cards.length === 1 ? account.cards[0].walletCardId : '';
+    // the card: the digits sent; else the card numbers the page shows (a dashboard lists several: the one shown after
+    // the offers heading); one card on the account: that one; else the offers stay with the bank
+    const cards = account.cards.map((c) => ({ id: c.walletCardId, lastFour: c.walletCard.lastFour }));
+    const sent = dto.lastFour?.replace(/\D/g, '') ?? '';
+    const byDigits = (d: string) => cards.filter((c) => !!c.lastFour && (c.lastFour.endsWith(d.slice(-4)) || d.endsWith(c.lastFour.slice(-4))));
+    let cardKey = '';
+    if (sent) cardKey = byDigits(sent).length === 1 ? byDigits(sent)[0].id : '';
+    else if (via === 'EXTENSION') {
+      const lines = pageLines(dto.text);
+      cardKey = cardFromDigits(cards, pageDigits(lines), lines, /offers|deals/i)?.id ?? '';
+    }
+    if (!cardKey && !sent && cards.length === 1) cardKey = cards[0].id;
     const cat = issuerForName(account.issuer.name);
     let items: InvItem[] = [];
     let diagnostics: ReturnType<OfferAutomationService['parsePage']>['diagnostics'] | null = null;
@@ -426,7 +436,7 @@ export class OfferAutomationService {
     const result = await this.sync.applyInventory(account, { items, cards: [] }, { source: via, actor: via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', partial: via === 'EMAIL' });
     await this.prisma.offerAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date(), syncHealth: 'HEALTHY', lastError: null } });
     await this.sync.event(userId, 'SYNC', via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', { action: 'snapshot', accountId: account.id, via, found: items.length, pageHash: dto.pageHash ?? null });
-    return { accepted: true, accountId: account.id, found: items.length, enrolled: enrolledCount || items.filter((i) => i.enrolled).length, crossSells: diagnostics?.crossSells ?? 0, cardMatched: !!cardKey, diagnostics: diag, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
+    return { accepted: true, accountId: account.id, found: items.length, enrolled: enrolledCount || items.filter((i) => i.enrolled).length, crossSells: diagnostics?.crossSells ?? 0, cardMatched: !!cardKey, cardLastFour: cards.find((c) => c.id === cardKey)?.lastFour?.slice(-5) ?? null, diagnostics: diag, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
   }
 
   /**

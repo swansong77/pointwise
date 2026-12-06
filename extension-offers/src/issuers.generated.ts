@@ -18,7 +18,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": "https://secure.chase.com/web/auth/dashboard#/dashboard/merchantOffers/offer-hub",
     "statementsUrl": "https://secure.chase.com/web/auth/dashboard#/dashboard/overview",
     "termsNote": "Chase's terms of use list \"agents, including AI agents or agentic AI, robots, spiders, scripts\" as unauthorized use and require agent traffic to be labelled. Automating your Chase account would likely breach them, and Chase may restrict the account.",
-    "scripted": false
+    "scripted": false,
+    "creditTracker": "NONE"
   },
   {
     "code": "AMEX",
@@ -36,7 +37,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": "https://global.americanexpress.com/offers/eligible",
     "statementsUrl": "https://global.americanexpress.com/activity/statements",
     "termsNote": "American Express website terms were not readable when checked; confirm they allow automated access before enabling. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "TRACKER"
   },
   {
     "code": "CITI",
@@ -53,7 +55,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": "https://online.citi.com/US/ag/products-offers/merchantoffers",
     "statementsUrl": "https://online.citi.com/US/ag/dashboard",
     "termsNote": "Citi's terms were not checked for automated access. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "CAPITAL_ONE",
@@ -70,7 +73,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": "https://myaccounts.capitalone.com/offers",
     "statementsUrl": "https://myaccounts.capitalone.com/accountSummary",
     "termsNote": "Capital One's website terms had no bot clause when last read; offers-specific terms were not checked. Turning this on is your decision, for your own account.",
-    "scripted": false
+    "scripted": false,
+    "creditTracker": "NONE"
   },
   {
     "code": "DISCOVER",
@@ -87,7 +91,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://card.discover.com/cardmembersvcs/achome/homepage",
     "termsNote": "Discover's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "WELLS_FARGO",
@@ -104,7 +109,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": "https://connect.secure.wellsfargo.com/deals",
     "statementsUrl": "https://connect.secure.wellsfargo.com/accounts/start",
     "termsNote": "Wells Fargo's terms were not checked for automated access. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "BOA",
@@ -122,7 +128,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": "https://secure.bankofamerica.com/deals/",
     "statementsUrl": "https://secure.bankofamerica.com/myaccounts/brain/redirect.go?target=accountsoverview",
     "termsNote": "Bank of America's terms were not checked for automated access. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "US_BANK",
@@ -140,7 +147,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://onlinebanking.usbank.com/digital/servicing/customer-dashboard",
     "termsNote": "U.S. Bank's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "BARCLAYS",
@@ -159,7 +167,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://cards.barclaycardus.com/banking/home",
     "termsNote": "Barclays's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "SYNCHRONY",
@@ -178,7 +187,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://consumercenter.mysynchrony.com/consumercenter/accounts/",
     "termsNote": "Synchrony's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "GOLDMAN_SACHS",
@@ -196,7 +206,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://card.apple.com/account",
     "termsNote": "Goldman Sachs's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "NAVY_FEDERAL",
@@ -214,7 +225,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://digitalomni.navyfederal.org/nfoaa/accounts",
     "termsNote": "Navy Federal Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "PENFED",
@@ -232,7 +244,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://home.penfed.org/apex/CommunitiesLanding",
     "termsNote": "PenFed Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "ALLIANT",
@@ -248,7 +261,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.alliantcreditunion.org/online-banking/accounts",
     "termsNote": "Alliant Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "ELAN",
@@ -265,7 +279,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.myaccountaccess.com/onlineCard/accountSummary.do",
     "termsNote": "Elan Financial Services's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "PNC",
@@ -281,7 +296,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.onlinebanking.pnc.com/alservlet/OnlineBankingServlet",
     "termsNote": "PNC's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "TD_BANK",
@@ -299,7 +315,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://onlinebanking.tdbank.com/#/accounts",
     "termsNote": "TD Bank's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "CITIZENS",
@@ -316,7 +333,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.citizensbankonline.com/efs/servlet/efs/accounts.jsp",
     "termsNote": "Citizens's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "TRUIST",
@@ -332,7 +350,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://dias.bank.truist.com/ui/accounts",
     "termsNote": "Truist's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "FIFTH_THIRD",
@@ -349,7 +368,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://onlinebanking.53.com/ib/#/accounts",
     "termsNote": "Fifth Third's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "REGIONS",
@@ -365,7 +385,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://onlinebanking.regions.com/customerservice/accounts",
     "termsNote": "Regions's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "HUNTINGTON",
@@ -381,7 +402,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://onlinebanking.huntington.com/rol/Accounts/Summary.aspx",
     "termsNote": "Huntington's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "KEYBANK",
@@ -397,7 +419,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://ibx.key.com/ibxolb/accounts/",
     "termsNote": "KeyBank's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "BMO",
@@ -414,7 +437,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.bmo.com/us/digital-banking/accounts",
     "termsNote": "BMO's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "FNBO",
@@ -430,7 +454,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://card.fnbo.com/accounts/summary",
     "termsNote": "First National Bank of Omaha's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "BREAD",
@@ -449,7 +474,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.breadfinancial.com/en/account/summary.html",
     "termsNote": "Bread Financial's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "BECU",
@@ -465,7 +491,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://onlinebanking.becu.org/BECUBankingWeb/Accounts/Summary.aspx",
     "termsNote": "BECU's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "SCHOOLSFIRST",
@@ -481,7 +508,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://online.schoolsfirstfcu.org/accounts",
     "termsNote": "SchoolsFirst Federal Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "GOLDEN1",
@@ -497,7 +525,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.golden1.com/accounts",
     "termsNote": "Golden 1 Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "FIRST_TECH",
@@ -513,7 +542,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://banking.firsttechfed.com/accounts",
     "termsNote": "First Tech Federal Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "DCU",
@@ -529,7 +559,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.dcu.org/digital-banking/accounts",
     "termsNote": "Digital Federal Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "SECU",
@@ -546,7 +577,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.ncsecu.org/memberaccess/accounts",
     "termsNote": "State Employees’ Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "MOUNTAIN_AMERICA",
@@ -563,7 +595,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.macu.com/accounts",
     "termsNote": "Mountain America Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "AMERICA_FIRST",
@@ -579,7 +612,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.americafirst.com/online-banking/accounts",
     "termsNote": "America First Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "RBFCU",
@@ -595,7 +629,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.rbfcu.org/accounts",
     "termsNote": "Randolph-Brooks Federal Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "SECURITY_SERVICE",
@@ -611,7 +646,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.ssfcu.org/accounts",
     "termsNote": "Security Service Federal Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "SDCCU",
@@ -627,7 +663,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://ib.sdccu.com/SDCCU/Accounts.aspx",
     "termsNote": "San Diego County Credit Union's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "BILT",
@@ -644,7 +681,8 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://www.bilt.com/card",
     "termsNote": "Bilt's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   },
   {
     "code": "ROBINHOOD",
@@ -660,6 +698,7 @@ export const ISSUERS: IssuerInfo[] = [
     "offersUrl": null,
     "statementsUrl": "https://robinhood.com/account/creditcard",
     "termsNote": "Robinhood's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
-    "scripted": true
+    "scripted": true,
+    "creditTracker": "NONE"
   }
 ];

@@ -345,6 +345,29 @@ export class SpendService {
     return { id: b.id, name: originalName(b.name), rules: this.rulesOf(b), creditOnly: b.kind === "MEMBERSHIP" };
   }
 
+  /**
+   * Which of a card's tracked benefits each statement-credit description belongs to, by the same rules a statement
+   * import uses (the benefit's credit words, aliases, the card's own name words). For credits the Cards extension
+   * sees on a bank page; nothing is saved. Returns the benefit id per description index, or null.
+   */
+  async creditMatches(walletCardId: string, descriptions: string[]): Promise<Array<{ benefitId: string; name: string } | null>> {
+    const wc = await this.prisma.walletCard.findUnique({ where: { id: walletCardId }, select: { card: { select: { name: true } } } });
+    if (!wc) return descriptions.map(() => null);
+    const benefits = await this.prisma.userBenefit.findMany({
+      where: { walletCardId, enabled: true, kind: { in: TRACKED_KINDS }, amountPerPeriodCents: { gt: 0 } },
+      select: benefitSelect,
+      orderBy: { createdAt: "asc" },
+    });
+    if (!benefits.length) return descriptions.map(() => null);
+    const cands = benefits.map((x) => this.candidate(x));
+    const cardTerms = await this.cardTerms(walletCardId, wc.card.name);
+    return descriptions.map((description) => {
+      const det = pickDetection(detectBenefits({ kind: "CREDIT", description, categorySlug: null }, cands, { cardTerms }));
+      const b = det ? benefits.find((x) => x.id === det.benefitId) : null;
+      return b ? { benefitId: b.id, name: b.name } : null;
+    });
+  }
+
   /** Words of every product name this account has had (credit lines name the product the account had then). */
   private async cardTerms(walletCardId: string, currentName: string): Promise<string[]> {
     const changes = await this.prisma.productChange.findMany({

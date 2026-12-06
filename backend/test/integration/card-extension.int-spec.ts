@@ -4,6 +4,7 @@ import { randomBytes } from "crypto";
 import { makePdf } from "../fixtures/make-pdf";
 import { api, bearer, createApp, register } from "./helpers";
 import { AMEX_BENEFITS, AMEX_BENEFITS_GLUED, AMEX_OFFERS } from "../unit/card-extension/fixtures/amex";
+import { CHASE_DASHBOARD, CHASE_OFFERS_PAGE } from "../unit/card-extension/fixtures/chase";
 
 /**
  * The Cards browser extension's endpoints (docs/cards-extension.md): a `cards:ingest` token, the household's cards per
@@ -353,10 +354,85 @@ describe("TC-CEX-AMEX: real Amex page layouts (Credit Earned, Completed Benefits
 
   it("explains an empty capture instead of a dead end", async () => {
     const wrong = (await credits({ householdMemberId: me, issuerCode: "AMEX", walletCardId: plat, text: AMEX_OFFERS, pagePath: "/offers/eligible" }).expect(200)).body;
-    expect(wrong).toMatchObject({ status: "NOTHING_READ", diagnostics: { offersPage: true } });
+    expect(wrong).toMatchObject({ status: "CHECKLIST", diagnostics: { offersPage: true } });
     expect(wrong.reason).toMatch(/offers page/);
     const none = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "American Express", householdMemberId: me, text: AMEX_BENEFITS, pagePath: "/card-benefits/view-all" }).expect(201)).body;
     expect(none).toMatchObject({ accepted: false, diagnostics: { creditsPage: true } });
     expect(none.reason).toMatch(/benefits or credits page/);
+  });
+});
+
+describe("TC-CEX-CHASE: a bank without a credit tracker page", () => {
+  let reserve: string; // Alex's Chase card ending 4321 (as the fixture shows it)
+  let freedom: string; // Alex's Chase card ending 5678
+  let samChase: string; // Sam's Chase card
+  let travel: string;
+  let dashpass: string;
+  const manual = (body: object) => api(app).post(`${V}/card-extension/benefits/manual`).set(bearer(ext)).send(body);
+  beforeAll(async () => {
+    const chase = await prisma.issuer.findUniqueOrThrow({ where: { name: "Chase" } });
+    const currency = await prisma.rewardCurrency.findFirstOrThrow();
+    const mk = async (name: string) => (await prisma.creditCard.create({ data: { slug: `fixture-chase-${randomBytes(4).toString("hex")}`, name, issuerId: chase.id, network: "VISA", currencyId: currency.id, ownerId: userId, isActive: false } })).id;
+    const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId } });
+    const approvedAt = new Date(Date.now() - 400 * DAY);
+    reserve = (await prisma.walletCard.create({ data: { walletId: wallet.id, cardId: await mk("Fixture Sapphire Reserve"), profileId: me, lastFour: "4321", approvedAt } })).id;
+    freedom = (await prisma.walletCard.create({ data: { walletId: wallet.id, cardId: await mk("Fixture Freedom Unlimited"), profileId: me, lastFour: "5678", approvedAt } })).id;
+    samChase = (await prisma.walletCard.create({ data: { walletId: wallet.id, cardId: await mk("Fixture Sapphire Preferred"), profileId: spouse, lastFour: "2468", approvedAt } })).id;
+    travel = (await prisma.userBenefit.create({ data: { walletCardId: reserve, name: "Travel credit", kind: "CREDIT", period: "ANNUAL", basis: "CALENDAR", amountPerPeriodCents: 300_00 } })).id;
+    dashpass = (await prisma.userBenefit.create({ data: { walletCardId: reserve, name: "DoorDash DashPass credit", kind: "CREDIT", period: "MONTHLY", basis: "CALENDAR", amountPerPeriodCents: 10_00 } })).id;
+  });
+
+  it("the dashboard is not called the wrong page: with two cards on it, the member chooses the card", async () => {
+    const r = (await credits({ householdMemberId: me, issuerCode: "CHASE", text: CHASE_DASHBOARD }).expect(200)).body;
+    expect(r.status).toBe("NEEDS_CARD");
+    expect(r.candidates.map((c: { walletCardId: string }) => c.walletCardId).sort()).toEqual([freedom, reserve].sort());
+    expect(JSON.stringify(r)).not.toMatch(/offers page/);
+  });
+
+  it("for the chosen card: a checklist of its credits, with the statement credits seen on the page filled in", async () => {
+    const r = (await credits({ householdMemberId: me, issuerCode: "CHASE", walletCardId: reserve, text: CHASE_DASHBOARD }).expect(200)).body;
+    expect(r).toMatchObject({ status: "CHECKLIST", card: { walletCardId: reserve } });
+    expect(r.reason).toMatch(/Chase has no page that tracks each credit/);
+    const row = (id: string) => r.checklist.find((c: { benefitId: string }) => c.benefitId === id);
+    expect(row(travel)).toMatchObject({ name: "Travel credit", recordedCents: 0, seenCents: 50_00, suggestedCents: 50_00 });
+    expect(row(dashpass)).toMatchObject({ recordedCents: 0, seenCents: 10_00, suggestedCents: 10_00 });
+    expect(r.seen.find((x: { description: string }) => x.description === "UBER ONE CREDIT").benefit).toBeNull();
+    expect(JSON.stringify(r)).not.toMatch(/500\.00|Payment/);
+    expect(await prisma.benefitUsage.count({ where: { userBenefitId: { in: [travel, dashpass] } } })).toBe(0);
+  });
+
+  it("saving the checklist tops up once, never lowers, and refuses another member's card or another card's credit", async () => {
+    const save = (entries: object[], walletCardId = reserve, member = me) => manual({ householdMemberId: member, walletCardId, entries, pageHash: "c1" });
+    expect((await save([{ benefitId: travel, usedCents: 50_00, fromPage: true }, { benefitId: dashpass, usedCents: 0 }]).expect(200)).body).toMatchObject({ status: "SAVED", updated: 1, upToDate: 1 });
+    expect((await save([{ benefitId: travel, usedCents: 50_00, fromPage: true }]).expect(200)).body).toMatchObject({ updated: 0, upToDate: 1 });
+    expect((await save([{ benefitId: travel, usedCents: 20_00 }]).expect(200)).body).toMatchObject({ updated: 0, upToDate: 1 });
+    expect((await save([{ benefitId: travel, usedCents: 120_00 }]).expect(200)).body).toMatchObject({ updated: 1 });
+    const usage = await prisma.benefitUsage.findMany({ where: { userBenefitId: travel }, orderBy: { createdAt: "asc" }, select: { amountCents: true, source: true, verification: true } });
+    expect(usage).toEqual([
+      { amountCents: 50_00, source: "MANUAL", verification: "VERIFIED" },
+      { amountCents: 70_00, source: "MANUAL", verification: "UNVERIFIED" },
+    ]);
+    // the checklist now shows what was recorded
+    const again = (await credits({ householdMemberId: me, issuerCode: "CHASE", walletCardId: reserve, text: CHASE_DASHBOARD }).expect(200)).body;
+    expect(again.checklist.find((c: { benefitId: string }) => c.benefitId === travel)).toMatchObject({ recordedCents: 120_00, suggestedCents: 120_00 });
+    expect((await save([{ benefitId: travel, usedCents: 1 }], samChase)).status).toBe(400);
+    expect((await save([{ benefitId: travel, usedCents: 1 }], freedom)).status).toBe(400);
+    expect((await save([{ benefitId: travel, usedCents: 1 }], reserve, spouse)).status).toBe(400);
+  });
+
+  it("an Amex tracker page still gives the preview", async () => {
+    expect((await credits({ householdMemberId: me, issuerCode: "AMEX", text: AMEX_BENEFITS, preview: true }).expect(200)).body.status).toBe("PREVIEW");
+  });
+
+  it("Chase offers: the card is the one shown with the offers, or the one chosen; another member's card never", async () => {
+    const r = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "Chase", householdMemberId: me, text: CHASE_OFFERS_PAGE }).expect(201)).body;
+    expect(r).toMatchObject({ accepted: true, cardMatched: true, cardLastFour: "5678" });
+    const chosen = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "Chase", householdMemberId: me, lastFour: "4321", text: CHASE_OFFERS_PAGE }).expect(201)).body;
+    expect(chosen).toMatchObject({ cardMatched: true, cardLastFour: "4321" });
+    const acc = await prisma.offerAccount.findUniqueOrThrow({ where: { id: r.accountId }, include: { cards: true } });
+    expect(acc.cards.map((c) => c.walletCardId)).not.toContain(samChase);
+    // for Sam, Alex's cards on the page are not Sam's: Sam's only Chase card
+    const sam = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "Chase", householdMemberId: spouse, text: CHASE_OFFERS_PAGE }).expect(201)).body;
+    expect(sam).toMatchObject({ cardLastFour: "2468" });
   });
 });

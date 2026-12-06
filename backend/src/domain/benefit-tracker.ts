@@ -17,6 +17,7 @@
 import { pageHintsFor, type PageHints } from './issuer-page-hints';
 import { amountsIn, hasWords, headerOf, isNoise, isSentence, maskLine, MONEY, pageLines, toCents } from './page-blocks';
 import { parseOfferDate } from './offer-import';
+import { parseOfferPage } from './offer-page';
 
 export type TrackerKind = 'CREDIT' | 'SPEND_THRESHOLD' | 'VISITS' | 'STATUS';
 export type PeriodUnit = 'MONTH' | 'QUARTER' | 'HALF' | 'YEAR';
@@ -368,7 +369,9 @@ export function parseCreditPage(text: string, opts: { hints?: PageHints; issuerC
     .filter(({ l, i }) => !used.has(i) && amountsIn(l).length && !isNoise(l, hints) && !headerOf(l, hints))
     .slice(0, 5)
     .map(({ l }) => maskLine(l).slice(0, 100));
-  const offersPage = sections.some((s) => /offer|deal/.test(s)) || lines.filter((l) => /^expires?\b/i.test(l)).length >= 3;
+  // an offers list, not a page that merely carries an offers carousel or a "Pending" list (a Chase dashboard): no credit
+  // progress, and at least 3 offers with an expiry date
+  const offersPage = !out.some((i) => i.kind === 'CREDIT') && parseOfferPage(text, { issuerCode: opts.issuerCode, hints }).offers.filter((o) => o.endsAt).length >= 3;
   return { items: out, diagnostics: { textLength: text.length, lines: lines.length, sections, blocks: blocks.length, unread, offersPage } };
 }
 

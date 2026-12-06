@@ -34,6 +34,8 @@ export interface IssuerInfo {
   termsNote: string;
   /** may "Import latest statement" look for the newest statement link on the open page (false: Chase, manual-only banks) */
   scripted: boolean;
+  /** TRACKER: the bank has a credit-progress page (Amex); NONE: credits are entered as a checklist instead */
+  creditTracker?: 'TRACKER' | 'NONE';
 }
 
 /** The issuer whose own site the page is on (the longest matching domain), or null. */
@@ -86,7 +88,7 @@ export interface PageRead {
  * Self-contained, so it can be injected.
  */
 export function pageTextScript(): PageRead {
-  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'IFRAME', 'FRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'CANVAS', 'SVG', 'IMG', 'VIDEO', 'AUDIO', 'HEAD', 'META', 'LINK']);
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'INPUT', 'TEXTAREA', 'OPTION', 'IFRAME', 'FRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'CANVAS', 'SVG', 'IMG', 'VIDEO', 'AUDIO', 'HEAD', 'META', 'LINK']);
   const BLOCK = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIALOG', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'UL', 'BUTTON', 'LABEL']);
   const controlled = new Set<string>();
   document.querySelectorAll('[aria-expanded="false"][aria-controls]').forEach((t) => (t.getAttribute('aria-controls') ?? '').split(/\s+/).forEach((id) => id && controlled.add(id)));
@@ -106,6 +108,16 @@ export function pageTextScript(): PageRead {
     const el = node as Element;
     if (node.nodeType === Node.ELEMENT_NODE) {
       if (SKIP.has(el.tagName.toUpperCase()) || el.getAttribute('type') === 'password' || (el as HTMLElement).isContentEditable) return;
+      // an account picker shows the chosen card: read that option's label, never the other options
+      if (el.tagName.toUpperCase() === 'SELECT') {
+        const chosen = (el as HTMLSelectElement).selectedOptions?.[0]?.textContent?.trim();
+        if (chosen) {
+          nl();
+          parts.push(chosen.replace(/\s+/g, ' '));
+          nl();
+        }
+        return;
+      }
       let inFold = folded;
       if (!folded) {
         const cs = getComputedStyle(el);

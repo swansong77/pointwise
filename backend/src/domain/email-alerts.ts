@@ -276,6 +276,20 @@ export function inboxToken(
 }
 
 /** Last digits printed on a statement ("Account Number: XXXX XXXX XXXX 1234", "Card ending in 31007"). */
+/**
+ * Every card number a bank page shows, masked to its last digits, in page order with the line it is on:
+ * "Sapphire Preferred (...1234)", "Platinum Card®••••31009", "CREDIT CARD …5678", "ending in 4321".
+ * A dashboard lists several accounts, so the caller chooses among them. Only the last 4 or 5 digits are kept.
+ */
+export function pageDigits(lines: string[]): Array<{ digits: string; line: number }> {
+  const out: Array<{ digits: string; line: number }> = [];
+  const re = /(?:[•·*]{2,}|…|\.{3}|\bx{2,}|ending in|card ending|account ending)[\s:-]*(\d{4,5})\b(?!\d)/gi;
+  lines.forEach((l, i) => {
+    for (const m of l.matchAll(re)) out.push({ digits: m[1], line: i });
+  });
+  return out;
+}
+
 export function statementDigits(lines: string[]): string | null {
   const t = lines.slice(0, 120).join("\n");
   return (
