@@ -37,3 +37,8 @@ details.small p { margin: 4px 0 0; overflow-wrap: anywhere; }
 .credit-name { overflow-wrap: anywhere; }
 .credits .badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .credits .badges:empty { display: none; }
+
+/* checklist: a credit's amount to fill in */
+.checklist .used-row { display: flex; align-items: center; gap: 6px; }
+.checklist .used-input { width: 7.5em; }
+a.button-link { display: inline-flex; align-items: center; justify-content: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: inherit; text-decoration: none; }

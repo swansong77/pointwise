@@ -6,8 +6,8 @@
 import { Body, Controller, Get, Headers, HttpCode, Module, Post, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { ApiExcludeController, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Transform } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Public } from '../common/decorators';
 import { TokensService } from '../ai/ai.controller';
 import { SpendCoreModule } from '../spend/spend.module';
@@ -37,6 +37,19 @@ export class BenefitSnapshotDto {
   @ApiPropertyOptional({ description: "the captured tab's path, no query string" }) @IsOptional() @Matches(/^\/[^?#\s]{0,200}$/) pagePath?: string;
   @ApiPropertyOptional({ description: 'counts of what the extension read (frames, shadow roots, collapsed sections)' }) @IsOptional() @IsObject() pageFacts?: Record<string, number>;
   @ApiPropertyOptional({ description: 'item keys the member unticked in the preview; they are not saved' }) @IsOptional() @IsArray() @ArrayMaxSize(80) @IsString({ each: true }) @MaxLength(100, { each: true }) skip?: string[];
+}
+
+export class ManualCreditEntryDto {
+  @ApiProperty() @IsUUID() benefitId: string;
+  @ApiProperty({ description: 'used this period, in total, in cents' }) @IsInt() @Min(0) @Max(100_000_000) usedCents: number;
+  @ApiPropertyOptional({ description: 'the amount came from a statement credit seen on the bank page' }) @IsOptional() @IsBoolean() fromPage?: boolean;
+}
+
+export class ManualCreditsDto {
+  @ApiProperty() @IsUUID() householdMemberId: string;
+  @ApiProperty() @IsUUID() walletCardId: string;
+  @ApiProperty({ type: [ManualCreditEntryDto] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(60) @ValidateNested({ each: true }) @Type(() => ManualCreditEntryDto) entries: ManualCreditEntryDto[];
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) pageHash?: string;
 }
 
 const upload = () => FileInterceptor('file', { limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 8 } });
@@ -79,6 +92,13 @@ export class CardExtensionController {
   @HttpCode(200)
   async benefits(@Headers('authorization') auth: string | undefined, @Body() dto: BenefitSnapshotDto) {
     return this.svc.benefitSnapshot(await this.user(auth), dto);
+  }
+
+  /** The member's own amounts for a card's credits (banks without a tracker page: the checklist). */
+  @Post('benefits/manual')
+  @HttpCode(200)
+  async manual(@Headers('authorization') auth: string | undefined, @Body() dto: ManualCreditsDto) {
+    return this.svc.manualCredits(await this.user(auth), dto);
   }
 }
 

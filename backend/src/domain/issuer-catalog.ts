@@ -50,11 +50,17 @@ export interface CatalogIssuer {
    * starts, or a dropped file, is imported.
    */
   scripted: boolean;
+  /**
+   * Does the issuer have a page that tracks each credit's progress ("$X earned", "$Y to go")? Only American Express
+   * does. For the others, creditsUrl is just the account page: the extension reads whatever credit lines a page shows,
+   * and otherwise offers the card's credits as a checklist (with statement credits seen on the page filled in).
+   */
+  creditTracker: 'TRACKER' | 'NONE';
 }
 
 /** Statements pages known for an issuer (opened only on the member's click; never read automatically). */
-const ISSUER_EXTRAS: Record<string, { statementsUrl?: string }> = {
-  AMEX: { statementsUrl: 'https://global.americanexpress.com/activity/statements' },
+const ISSUER_EXTRAS: Record<string, { statementsUrl?: string; creditTracker?: 'TRACKER' | 'NONE' }> = {
+  AMEX: { statementsUrl: 'https://global.americanexpress.com/activity/statements', creditTracker: 'TRACKER' },
 };
 
 const norm = (s: string) =>
@@ -107,11 +113,12 @@ function build(): CatalogIssuer[] {
       statementsUrl: extra.statementsUrl ?? recipe?.creditsUrl ?? null,
       termsNote: recipe?.termsNote || 'Check this bank’s online terms before using the extension on its pages. Using it is your decision, for your own account.',
       scripted: recipe ? !recipe.prohibited && recipe.method !== 'manual' : true,
+      creditTracker: extra.creditTracker ?? 'NONE',
     });
   }
   // recipes for banks the registry does not list yet
   for (const s of ISSUER_SITES.filter((x) => !usedSites.has(x.code))) {
-    out.push({ code: s.code, name: s.name, aliases: [], category: 'BANK', domains: claim(s.code, s.hosts), creditsUrl: s.creditsUrl, offersUrl: s.offersUrl, statementsUrl: ISSUER_EXTRAS[s.code]?.statementsUrl ?? s.creditsUrl, termsNote: s.termsNote, scripted: !s.prohibited && s.method !== 'manual' });
+    out.push({ code: s.code, name: s.name, aliases: [], category: 'BANK', domains: claim(s.code, s.hosts), creditsUrl: s.creditsUrl, offersUrl: s.offersUrl, statementsUrl: ISSUER_EXTRAS[s.code]?.statementsUrl ?? s.creditsUrl, termsNote: s.termsNote, scripted: !s.prohibited && s.method !== 'manual', creditTracker: ISSUER_EXTRAS[s.code]?.creditTracker ?? 'NONE' });
   }
   return out;
 }

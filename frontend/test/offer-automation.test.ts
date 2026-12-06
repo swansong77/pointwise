@@ -128,6 +128,13 @@ describe('Cards extension helpers (offers, statements)', () => {
     expect(pageTextScript().text.split('\n')).toEqual(['$0 Earned Dec', '$25 To Go', 'DoorDash']);
   });
 
+  it("reads an account picker's chosen card only, never its other options", () => {
+    document.body.innerHTML = '<label>Card</label><select><option>Sapphire Reserve (...4321)</option><option selected>Freedom Unlimited (...5678)</option></select><div>Chase Offers</div>';
+    const text = pageTextScript().text;
+    expect(text).toContain('Freedom Unlimited (...5678)');
+    expect(text).not.toContain('4321');
+  });
+
   it("keeps only frames on the bank's own domains, top frame first", () => {
     const f = (host: string, text: string) => ({ text, host, path: '/benefits', shadowRoots: 0, collapsed: 1 });
     const j = joinFrames([f('global.americanexpress.com', 'top'), f('ads.example.com', 'ad'), undefined, f('www.americanexpress.com', 'tracker')], ['americanexpress.com']);
