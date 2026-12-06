@@ -168,3 +168,23 @@ export function periodText(p: { start?: string | null; end?: string | null } | n
 }
 
 export const money = usd;
+
+/** The counts a save reports. */
+export interface SaveCounts {
+  created?: number;
+  updated?: number;
+  upToDate?: number;
+  statuses?: number;
+  memberships?: number;
+  trackers?: number;
+  notSaved?: number;
+  skipped?: number;
+}
+
+/** "Saved: 1 added, 4 updated, 3 up to date, 1 status, 1 lounge membership, 1 spend tracker." */
+export function savedMessage(c: SaveCounts): string {
+  const n = (v: number | undefined, one: string, many = `${one}s`) => (v ? `${v} ${v === 1 ? one : many}` : '');
+  const parts = [n(c.created, 'credit added', 'credits added'), n(c.updated, 'credit updated', 'credits updated'), n(c.statuses, 'status', 'statuses'), n(c.memberships, 'lounge membership'), n(c.trackers, 'spend tracker'), n(c.upToDate, 'already up to date', 'already up to date'), n(c.skipped, 'skipped', 'skipped'), n(c.notSaved, 'not saved', 'not saved')].filter(Boolean);
+  const changed = (c.created ?? 0) + (c.updated ?? 0) + (c.statuses ?? 0) + (c.memberships ?? 0) + (c.trackers ?? 0);
+  return changed ? `Saved: ${parts.join(', ')}.` : `Nothing new to save${parts.length ? ` (${parts.join(', ')})` : ''}.`;
+}

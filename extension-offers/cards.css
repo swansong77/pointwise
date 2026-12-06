@@ -14,7 +14,6 @@
 .links span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .credits { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .credits li { display: grid; grid-template-columns: 1fr; gap: 2px; min-width: 0; padding: 4px 0; }
-.credits li > span:first-child { font-weight: 600; overflow-wrap: anywhere; }
 .credits li > .meter, .credits li > .small { grid-column: 1 / -1; }
 .meter { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; grid-column: 1 / -1; }
 .meter > i { display: block; height: 100%; background: var(--ok); }
@@ -31,3 +30,10 @@
 .warn-text { color: var(--warn); }
 details.small summary { cursor: pointer; }
 details.small p { margin: 4px 0 0; overflow-wrap: anywhere; }
+
+/* credits preview: name with its tick box, then badges, amounts and notes */
+.credit-head { display: flex; align-items: flex-start; gap: 6px; font-weight: 600; min-width: 0; }
+.credit-head input { margin-top: 3px; flex: none; }
+.credit-name { overflow-wrap: anywhere; }
+.credits .badges { display: flex; flex-wrap: wrap; gap: 4px; }
+.credits .badges:empty { display: none; }

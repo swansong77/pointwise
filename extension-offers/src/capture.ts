@@ -117,8 +117,12 @@ export function pageTextScript(): PageRead {
           inFold = true;
         }
       }
-      const block = BLOCK.has(el.tagName.toUpperCase()) || (!inFold && /^(block|flex|grid|list-item|table|table-row|table-cell)$/.test(getComputedStyle(el).display));
+      const display = inFold ? '' : getComputedStyle(el).display;
+      const block = BLOCK.has(el.tagName.toUpperCase()) || /^(block|flex|grid|list-item|table|table-row|table-cell)$/.test(display);
+      // "$0" "Earned" "Dec" laid out as separate boxes read as separate words, not "$0EarnedDec"
+      const boxed = !block && /^inline-/.test(display);
       if (block) nl();
+      else if (boxed) parts.push(' ');
       const root = (el as HTMLElement).shadowRoot;
       if (root) {
         shadowRoots++;
@@ -128,6 +132,7 @@ export function pageTextScript(): PageRead {
         (assigned.length ? assigned : Array.from(el.childNodes)).forEach((c) => walk(c, inFold));
       } else el.childNodes.forEach((c) => walk(c, inFold));
       if (block) nl();
+      else if (boxed) parts.push(' ');
       return;
     }
     el.childNodes.forEach((c) => walk(c, folded));

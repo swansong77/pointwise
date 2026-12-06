@@ -13,8 +13,26 @@ export const amountsIn = (s: string) => [...s.matchAll(MONEY)].map((m) => toCent
 export function pageLines(text: string): string[] {
   return text
     .split(/\r?\n|\s\|\s/)
-    .map((l) => l.replace(/[   ]/g, ' ').replace(/\s+/g, ' ').trim())
+    .map((l) => unglue(l.replace(/[   ]/g, ' ').replace(/\s+/g, ' ').trim()))
     .filter(Boolean);
+}
+
+const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
+const PROGRESS_WORD = '(?:earned|spent|used|remaining|left|available|to\\s?go)';
+/**
+ * Banks render "$0", "Earned" and "Dec" as separate inline elements with no space between them, so a page's text can
+ * read "$0EarnedDec", "$25To Go", "$3,150spent" or "Earned this Year:$250". This puts the spaces back, only around
+ * amounts and the progress words, so names such as "DoorDash" stay as they are.
+ */
+export function unglue(line: string): string {
+  return line
+    .replace(new RegExp(`(\\$\\s?\\d[\\d,]*(?:\\.\\d{1,2})?)(?=${PROGRESS_WORD})`, 'gi'), '$1 ')
+    .replace(new RegExp(`\\b(earned|spent|used)(?=${MONTH}(?:\\s*[-–]\\s*${MONTH})?(?:[^a-z]|$)|this\\b|to\\b)`, 'gi'), '$1 ')
+    .replace(/\bto(?=go\b)/gi, 'to ')
+    .replace(/:(?=\$)/g, ': ')
+    .replace(/(\d)(of\s+\d+\s+visits?)/gi, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /** Digit runs longer than 5 are removed (no card or account number ever leaves a parser); at most 200 characters. */
