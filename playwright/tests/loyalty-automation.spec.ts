@@ -52,6 +52,8 @@ test.describe('Loyalty automation', () => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
     await page.goto('/loyalty?tab=sync');
+    await page.getByTestId('extensions-link').click();
+    await expect(page).toHaveURL(/\/settings\/integrations#extensions/);
     await page.getByTestId('create-token').click();
     await expect(page.getByTestId('new-token')).toContainText('pw_pat_');
     const item = page.getByTestId('token-list').locator('li').first();

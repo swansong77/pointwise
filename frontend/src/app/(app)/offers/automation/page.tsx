@@ -6,6 +6,7 @@ import { Suspense, useState } from 'react';
 import { useTabParam } from '@/lib/use-tab-param';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { BrandLogo } from '@/components/brand-logo';
+import { ExtensionsLink } from '@/components/extension-setup';
 import { WalletCardArt } from '@/components/card-bits';
 import { Tabs } from '@/components/charts';
 import { money, shortDate } from '@/lib/format';
@@ -422,30 +423,6 @@ function AccountRow({ a }: { a: OfferAccountView }) {
   );
 }
 
-function Extension() {
-  const tokens = useAuthedQuery<Array<{ id: string; name: string; prefix: string; lastUsedAt: string | null; expiresAt: string }>>([...KEY, 'tokens'], '/offer-automation/tokens');
-  const create = useApiMutation<void, { token: string }>(() => ({ path: '/offer-automation/tokens', method: 'POST' }), REFRESH);
-  const revoke = useApiMutation<string>((id) => ({ path: `/offer-automation/tokens/${id}`, method: 'DELETE' }), REFRESH);
-  return (
-    <Panel title="Browser Extension" action={<Button variant="secondary" className="px-3 py-1.5" loading={create.isPending} onClick={() => create.mutate()} data-testid="new-token">New Extension Token</Button>}>
-      <p className="text-sm text-slate-700">The PointWise Cards extension works in the bank tab you have open, only when you click it. It reads the offers and benefit credits pages, can add selected offers when you click Enroll Selected, and imports the statement you download or drop in. It never sees your password. The token can only send offers, credits and statements, and read your household&apos;s card list (last digits only). Tokens made before the Cards extension work for offers only.</p>
-      {create.data && (
-        <p className="mt-2 break-all rounded bg-amber-50 p-2 text-xs" role="status" data-testid="token-once">
-          Copy it now, it is shown once: <code>{create.data.token}</code>
-        </p>
-      )}
-      <ul className="mt-2 divide-y divide-slate-100 text-sm">
-        {(tokens.data ?? []).map((t) => (
-          <li key={t.id} className="flex items-center gap-2 py-1.5">
-            {t.name} <code className="text-xs">{t.prefix}…</code> <span className="text-xs text-slate-500">expires {shortDate(t.expiresAt)}</span>
-            <Button variant="ghost" className="ml-auto px-2 py-1 text-xs" onClick={() => revoke.mutate(t.id)}>Revoke</Button>
-          </li>
-        ))}
-      </ul>
-    </Panel>
-  );
-}
-
 function Accounts() {
   const q = useAuthedQuery<OfferAccountView[]>([...KEY, 'accounts'], '/offer-automation/accounts');
   const [adding, setAdding] = useState(false);
@@ -459,7 +436,7 @@ function Accounts() {
           </ul>
         )}
       </Panel>
-      <Extension />
+      <ExtensionsLink which="Cards" />
     </div>
   );
 }
