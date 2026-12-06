@@ -3,6 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { randomBytes } from "crypto";
 import { makePdf } from "../fixtures/make-pdf";
 import { api, bearer, createApp, register } from "./helpers";
+import { AMEX_BENEFITS, AMEX_OFFERS } from "../unit/card-extension/fixtures/amex";
 
 /**
  * The Cards browser extension's endpoints (docs/cards-extension.md): a `cards:ingest` token, the household's cards per
@@ -241,5 +242,75 @@ describe("TC-CEX-OFF: offers by member and bank", () => {
     expect((await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "American Express", householdMemberId: spouse, text: PAGE() }).expect(201)).body.accountId).toBe(sam.accountId);
     const ctx = (await api(app).get(`${V}/card-extension/context`).set(bearer(ext)).expect(200)).body;
     expect(ctx.cards.find((c: { walletCardId: string }) => c.walletCardId === spouseGold).offerAccountId).toBe(sam.accountId);
+  });
+});
+
+describe("TC-CEX-AMEX: real Amex page layouts (Credit Earned, Completed Benefits, Added to Card, Recommended Offers)", () => {
+  let plat: string; // Alex's Platinum, ends 31009 (the fixture's ••••31009)
+  let other: string; // Alex's second Amex, so the card must come from the page's digits
+  const b: Record<string, string> = {};
+  beforeAll(async () => {
+    const amex = await prisma.issuer.findUniqueOrThrow({ where: { name: "American Express" } });
+    const currency = await prisma.rewardCurrency.findFirstOrThrow();
+    const product = await prisma.creditCard.create({ data: { slug: `fixture-plat-${randomBytes(4).toString("hex")}`, name: "Fixture Amex Platinum", issuerId: amex.id, network: "AMEX", currencyId: currency.id, ownerId: userId, isActive: false } });
+    const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId } });
+    const approvedAt = new Date(Date.now() - 400 * DAY);
+    plat = (await prisma.walletCard.create({ data: { walletId: wallet.id, cardId: product.id, profileId: me, lastFour: "31009", approvedAt } })).id;
+    other = (await prisma.walletCard.create({ data: { walletId: wallet.id, cardId: product.id, profileId: me, lastFour: "22222", approvedAt } })).id;
+    for (const [name, period, cents] of [
+      ["Digital Entertainment Credit", "MONTHLY", 25_00],
+      ["Resy Credit", "QUARTERLY", 100_00],
+      ["Uber One Credit", "ANNUAL", 120_00],
+      ["Airline Fee Credit", "ANNUAL", 200_00],
+    ] as const)
+      b[name] = (await prisma.userBenefit.create({ data: { walletCardId: plat, name, kind: "CREDIT", period, basis: "CALENDAR", amountPerPeriodCents: cents } })).id;
+  });
+  afterAll(async () => {
+    await prisma.offerAccountCard.deleteMany({ where: { walletCardId: { in: [plat, other] } } });
+  });
+
+  it("picks the card from ••••31009, matches each credit with the figure for its period, and shows trackers without saving them", async () => {
+    const r = (await credits({ householdMemberId: me, issuerCode: "AMEX", text: AMEX_BENEFITS, preview: true, pagePath: "/card-benefits/view-all" }).expect(200)).body;
+    expect(r).toMatchObject({ status: "PREVIEW", card: { walletCardId: plat }, matched: 4 });
+    const item = (n: string) => r.items.find((i: { name: string }) => i.name === n);
+    expect(item("Digital Entertainment Credit")).toMatchObject({ benefit: { id: b["Digital Entertainment Credit"] }, usedCents: 0, addCents: 0, periodLabel: "Dec", yearUsedCents: 250_00 });
+    expect(item("Resy Credit")).toMatchObject({ benefit: { id: b["Resy Credit"] }, usedCents: 0, periodLabel: "Oct - Dec" });
+    expect(item("Uber One Credit")).toMatchObject({ benefit: { id: b["Uber One Credit"] }, usedCents: 95_00, addCents: 95_00 });
+    expect(item("Airline Fee credit")).toMatchObject({ benefit: { id: b["Airline Fee Credit"] }, status: "COMPLETED", addCents: 200_00 });
+    expect(item("Centurion Lounge Complimentary Guest Access")).toMatchObject({ kind: "SPEND_THRESHOLD", benefit: null, addCents: 0 });
+    expect(item("Unlimited Delta Sky Club Access")).toMatchObject({ kind: "VISITS", visitsLeft: 10, benefit: null });
+    expect(r.diagnostics.sections).toEqual(expect.arrayContaining(["credit earned", "completed benefits", "spend progress"]));
+    expect(JSON.stringify(r)).not.toMatch(/123,456/);
+  });
+
+  it("saves only the two credits with something new, once", async () => {
+    expect((await credits({ householdMemberId: me, issuerCode: "AMEX", text: AMEX_BENEFITS }).expect(200)).body).toMatchObject({ status: "SAVED", updated: 2 });
+    expect((await credits({ householdMemberId: me, issuerCode: "AMEX", text: AMEX_BENEFITS }).expect(200)).body).toMatchObject({ status: "SAVED", updated: 0 });
+    const usage = await prisma.benefitUsage.findMany({ where: { userBenefitId: { in: Object.values(b) } }, select: { userBenefitId: true, amountCents: true, source: true } });
+    expect(usage.map((u) => [u.userBenefitId, u.amountCents, u.source]).sort()).toEqual(
+      [
+        [b["Airline Fee Credit"], 200_00, "EXTENSION"],
+        [b["Uber One Credit"], 95_00, "EXTENSION"],
+      ].sort(),
+    );
+  });
+
+  it("the offers page gives 4 offers on the card and 5 to add, on the Platinum, with no product banners", async () => {
+    const r = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "American Express", householdMemberId: me, text: AMEX_OFFERS }).expect(201)).body;
+    expect(r).toMatchObject({ accepted: true, found: 9, enrolled: 4, cardMatched: true });
+    expect(r.crossSells).toBeGreaterThanOrEqual(5);
+    const offers = await prisma.offerSnapshotItem.findMany({ where: { accountId: r.accountId, merchantText: { in: ["Ooma - Internet Phone Service", "Nordstrom", "Teleflora"] } }, select: { merchantText: true, cardKey: true, status: true, valueCents: true } });
+    expect(offers).toHaveLength(3);
+    expect(offers.every((o) => o.cardKey === plat)).toBe(true);
+    expect(await prisma.offerSnapshotItem.count({ where: { accountId: r.accountId, merchantText: { contains: "Checking" } } })).toBe(0);
+  });
+
+  it("explains an empty capture instead of a dead end", async () => {
+    const wrong = (await credits({ householdMemberId: me, issuerCode: "AMEX", walletCardId: plat, text: AMEX_OFFERS, pagePath: "/offers/eligible" }).expect(200)).body;
+    expect(wrong).toMatchObject({ status: "NOTHING_READ", diagnostics: { offersPage: true } });
+    expect(wrong.reason).toMatch(/offers page/);
+    const none = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "American Express", householdMemberId: me, text: AMEX_BENEFITS, pagePath: "/card-benefits/view-all" }).expect(201)).body;
+    expect(none).toMatchObject({ accepted: false, diagnostics: { creditsPage: true } });
+    expect(none.reason).toMatch(/benefits or credits page/);
   });
 });

@@ -6,6 +6,9 @@ import { PrismaService } from '../common/prisma.service';
 import { daysLeft, duplicateCounts } from '../domain/offer-smart-enroll';
 import { InvItem } from '../domain/offer-snapshot-diff';
 import { parseOfferText } from '../domain/offer-import';
+import { parseOfferPage } from '../domain/offer-page';
+import { offersHint } from '../domain/capture-hints';
+import { statementDigits } from '../domain/email-alerts';
 import { defaultTimezone, nextRunAt, validTimezone } from '../domain/offer-sync-plan';
 import { normalizeMerchant } from '../domain/offer-enrollment-rules';
 import { WalletService } from '../wallet/wallet.service';
@@ -341,6 +344,26 @@ export class OfferAutomationService {
     return out;
   }
 
+  /**
+   * An issuer's offers page read by the extension: offers spread over several lines, the section saying whether each
+   * is on the card already, the bank's own product banners dropped. The key is the merchant and the expiry (with the
+   * card), so an "Added to Card" offer first seen without its terms stays the same offer when its terms show.
+   */
+  parsePage(text: string, cardKey: string, issuerCode?: string | null, now = new Date()) {
+    const { offers, diagnostics } = parseOfferPage(text, { issuerCode, now });
+    const seen = new Set<string>();
+    const items: InvItem[] = [];
+    for (const p of offers) {
+      const end = p.endsAt ? p.endsAt.toISOString().slice(0, 10) : '';
+      const key = end ? [normalizeMerchant(p.merchantText), end] : [normalizeMerchant(p.merchantText), p.offerType, p.valueCents, p.percent ?? '', p.points ?? '', p.minSpendCents ?? ''];
+      const externalId = createHash('sha1').update(['page', ...key].join('|')).digest('hex').slice(0, 20);
+      if (seen.has(externalId)) continue;
+      seen.add(externalId);
+      items.push({ externalId, cardKey, merchantText: p.merchantText, title: p.raw.slice(0, 140), category: null, offerType: p.offerType, valueCents: p.valueCents, percent: p.percent, points: p.points, minSpendCents: p.minSpendCents, endsAt: p.endsAt, enrolled: p.enrolled });
+    }
+    return { items, diagnostics, enrolled: offers.filter((o) => o.enrolled).length };
+  }
+
   private async accountForIngest(userId: string, dto: { accountId?: string; issuer?: string; householdMemberId?: string }) {
     if (dto.accountId) return this.sync.loadAccount(userId, dto.accountId);
     if (!dto.issuer) throw new BadRequestException('Say which account or issuer this page belongs to.');
@@ -366,9 +389,13 @@ export class OfferAutomationService {
     const names = cat ? [cat.name, ...cat.aliases] : [issuerName];
     const issuer = await this.prisma.issuer.findFirst({ where: { OR: [...names.map((n) => ({ name: { equals: n, mode: 'insensitive' as const } })), { aliases: { hasSome: names } }] }, select: { id: true, name: true } });
     if (!issuer) throw new NotFoundException(`PointWise does not list ${issuerName} as an issuer yet.`);
-    const found = await this.prisma.offerAccount.findFirst({ where: { userId, issuerId: issuer.id, ...ofMember, connectorKind: { in: ['EXTENSION', 'MANUAL', 'EMAIL'] } }, orderBy: [{ connectorKind: 'asc' }, { createdAt: 'asc' }], select: { id: true } });
-    if (found) return this.sync.loadAccount(userId, found.id);
+    const found = await this.prisma.offerAccount.findFirst({ where: { userId, issuerId: issuer.id, ...ofMember, connectorKind: { in: ['EXTENSION', 'MANUAL', 'EMAIL'] } }, orderBy: [{ connectorKind: 'asc' }, { createdAt: 'asc' }], select: { id: true, connectorKind: true } });
     const cards = await this.prisma.walletCard.findMany({ where: { wallet: { userId }, ...ofMember, status: { not: 'CLOSED' }, closedAt: null, card: { issuerId: issuer.id } }, select: { id: true } });
+    if (found) {
+      // a card the member added since the account was made is covered too (so the page's digits can pick it)
+      if (found.connectorKind === 'EXTENSION' && cards.length) await this.prisma.offerAccountCard.createMany({ data: cards.map((c) => ({ accountId: found.id, walletCardId: c.id })), skipDuplicates: true });
+      return this.sync.loadAccount(userId, found.id);
+    }
     const a = await this.prisma.offerAccount.create({ data: { userId, issuerId: issuer.id, profileId: member.id, holderLabel: `${member.nickname} · ${issuer.name} (extension)`.slice(0, 80), connectorKind: 'EXTENSION', syncHealth: 'HEALTHY', cadence: 'MANUAL', cards: { create: cards.map((c) => ({ walletCardId: c.id })) } }, select: { id: true } });
     await this.sync.audit(userId, 'offer-account.create', 'OfferAccount', a.id, { issuer: issuer.name, connectorKind: 'EXTENSION', via: 'cards-extension' });
     return this.sync.loadAccount(userId, a.id);
@@ -377,13 +404,29 @@ export class OfferAutomationService {
   /** The extension (or a paste) hands over the text of an offers page. The text is parsed and discarded. */
   async ingestSnapshot(userId: string, dto: IngestSnapshotDto, via: 'EXTENSION' | 'USER_ENTERED' | 'EMAIL' = 'EXTENSION') {
     const account = await this.accountForIngest(userId, dto);
-    const cardKey = dto.lastFour ? (account.cards.filter((c) => c.walletCard.lastFour === dto.lastFour)[0]?.walletCardId ?? '') : account.cards.length === 1 ? account.cards[0].walletCardId : '';
-    const items = this.parseText(dto.text, cardKey);
-    if (items.length === 0) return { accepted: false, accountId: account.id, reason: 'No offers were recognised on this page.', found: 0, toAdd: [] as Array<{ externalId: string; cardKey: string }> };
+    // the card: the digits sent, else the masked digits the page shows ("Platinum Card ••••31009"); one card: that one
+    const digits = (dto.lastFour?.replace(/\D/g, '') || (via === 'EXTENSION' ? statementDigits(dto.text.split(/\r?\n/)) : null)) ?? '';
+    const byDigits = digits ? account.cards.filter((c) => !!c.walletCard.lastFour && (c.walletCard.lastFour.endsWith(digits.slice(-4)) || digits.endsWith(c.walletCard.lastFour.slice(-4)))) : [];
+    const cardKey = byDigits.length === 1 ? byDigits[0].walletCardId : account.cards.length === 1 ? account.cards[0].walletCardId : '';
+    const cat = issuerForName(account.issuer.name);
+    let items: InvItem[] = [];
+    let diagnostics: ReturnType<OfferAutomationService['parsePage']>['diagnostics'] | null = null;
+    let enrolledCount = 0;
+    if (via === 'EXTENSION') {
+      const page = this.parsePage(dto.text, cardKey, cat?.code);
+      items = page.items;
+      diagnostics = page.diagnostics;
+      enrolledCount = page.enrolled;
+    }
+    // one offer per line (a pasted list, an email); not on a benefits page, whose credit lines read like offers
+    if (!items.length && !diagnostics?.creditsPage) items = this.parseText(dto.text, cardKey);
+    const hint = diagnostics ? offersHint(diagnostics, items.length, { issuerName: cat?.name ?? account.issuer.name, pageUrl: cat?.offersUrl ?? account.issuer.offersUrl, pagePath: dto.pagePath }) : null;
+    const diag = diagnostics ? { sections: diagnostics.sections, blocks: diagnostics.blocks, crossSells: diagnostics.crossSells, unread: diagnostics.unread, creditsPage: diagnostics.creditsPage, textLength: diagnostics.textLength, hint } : null;
+    if (items.length === 0) return { accepted: false, accountId: account.id, reason: hint ?? 'No offers were recognised on this page.', found: 0, diagnostics: diag, toAdd: [] as Array<{ externalId: string; cardKey: string }> };
     const result = await this.sync.applyInventory(account, { items, cards: [] }, { source: via, actor: via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', partial: via === 'EMAIL' });
     await this.prisma.offerAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date(), syncHealth: 'HEALTHY', lastError: null } });
     await this.sync.event(userId, 'SYNC', via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', { action: 'snapshot', accountId: account.id, via, found: items.length, pageHash: dto.pageHash ?? null });
-    return { accepted: true, accountId: account.id, found: items.length, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
+    return { accepted: true, accountId: account.id, found: items.length, enrolled: enrolledCount || items.filter((i) => i.enrolled).length, crossSells: diagnostics?.crossSells ?? 0, cardMatched: !!cardKey, diagnostics: diag, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
   }
 
   /**

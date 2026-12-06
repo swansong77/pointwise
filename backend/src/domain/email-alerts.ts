@@ -283,6 +283,8 @@ export function statementDigits(lines: string[]): string | null {
       t,
     )?.[1] ??
     /(?:xxxx[\s-]*){2,3}(\d{4})\b/i.exec(t)?.[1] ??
+    // a card header on an issuer page: "Platinum Card®••••31009", "(...1234)", "****1234", "xxxx-1234"
+    /(?:[•·*]{2,}|…|\.{3}|\bx{2,})[\s-]?(\d{4,5})\b(?!\d)/i.exec(t)?.[1] ??
     null
   );
 }

@@ -7,7 +7,7 @@ import { Body, Controller, Get, Headers, HttpCode, Module, Post, UnauthorizedExc
 import { ApiExcludeController, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
 import { Public } from '../common/decorators';
 import { TokensService } from '../ai/ai.controller';
 import { SpendCoreModule } from '../spend/spend.module';
@@ -34,6 +34,8 @@ export class BenefitSnapshotDto {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) pageHash?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() preview?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() confirmMember?: boolean;
+  @ApiPropertyOptional({ description: "the captured tab's path, no query string" }) @IsOptional() @Matches(/^\/[^?#\s]{0,200}$/) pagePath?: string;
+  @ApiPropertyOptional({ description: 'counts of what the extension read (frames, shadow roots, collapsed sections)' }) @IsOptional() @IsObject() pageFacts?: Record<string, number>;
 }
 
 const upload = () => FileInterceptor('file', { limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 8 } });

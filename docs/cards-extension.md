@@ -18,8 +18,54 @@ Everything happens in the bank tab you signed in to yourself, and only when you 
      - *Needs card*: no card matched, or several did. You choose from the selected member's cards only.
      - *Another member?*: the statement shows another member's card digits, or only their name. You switch to that member, or confirm.
    - **Import automatically** (per bank, in Settings) skips the preview only when exactly one of the member's cards matches, nothing points to another member, and the statement is not a duplicate.
-3. **Benefit credits.** **Read credits on this page** reads lines such as "$50 of $100 used", "$35 remaining" or "Uber Cash $15 available" and matches them to the card's benefits. Saving records only what PointWise does not have yet (source *Extension*, verified). It never lowers usage you entered or that a statement credit recorded.
-4. **Offers.** Reading the offers page and **Enroll selected** work as before. The member and the bank now replace the account id you used to paste, and the member's own offer account for that bank is used, or created.
+3. **Benefit credits.** **Read credits on this page** reads the bank's credit tracker and matches each credit to the card's benefits (see *How pages are read* below). The preview groups them into *Credits*, *Completed*, and *Spend progress, visits and status*, which are shown but never saved. Saving records only what PointWise does not have yet (source *Extension*, verified). It never lowers usage you entered or that a statement credit recorded.
+4. **Offers.** **Read offers on this page** reads the offers, each marked as already on the card or available to add. The result line says how many of each, and how many of the bank's own product banners were skipped. **Enroll selected** works as before. The member and the bank replace the account id you used to paste; the member's own offer account for that bank is used, or created, and it covers cards the member added later.
+5. **When nothing is found**, the panel says why instead of stopping:
+   - the page looks like the other kind (offers instead of credits, or the reverse);
+   - only a little text was on the page;
+   - amounts were found but not understood (one masked example);
+   - only product banners were found.
+
+   It also names the bank's credits or offers page and the page the tab is on. **What was read** lists the section headings seen and how many frames, shadow roots and collapsed sections were read, never the page text.
+
+## How pages are read
+1. **In the tab.** The extension reads each frame of the tab that is on the bank's own sites, top frame first. It walks open shadow roots (web components) and the panels of collapsed accordions (a closed `<details>`, or a panel whose toggle says `aria-expanded="false"`), one element per line. Anything else that is hidden is skipped, and form fields and passwords are never read.
+2. **Lines into blocks** (`backend/src/domain/page-blocks.ts`). Each line is a section header (`Credit Earned (6)`, `Added to Card (20)`, `Recommended Offers`), a button or badge (ignored), an amount line, a sentence, or a title. A credit or an offer is a title and the lines after it. Per-bank words (Amex, Chase, Capital One, Citi, Bank of America, Wells Fargo, U.S. Bank, Barclays, PenFed) live in `issuer-page-hints.ts`. Every other bank uses the generic words.
+3. **Credits** (`benefit-tracker.ts`) understand:
+
+   | On the page | Read as |
+   | --- | --- |
+   | `$50 of $100 used`, `$35 remaining`, `Uber Cash: $15 available` | used, total, left |
+   | `Earned this Year: $250` | used this year |
+   | `$0 Earned Dec`, `$0 Earned Oct - Dec`, `$300 Earned Jul - Dec` | used this month, quarter or half |
+   | `$25 To Go` | left |
+   | `Congratulations, you've received $200 of your … benefit this year` | completed |
+   | `$300 Digital Entertainment Credit` (title), `up to $25 back each month` | yearly and monthly caps |
+   | `$3,150 spent` + `$71,850 To Go` | spend threshold (shown only) |
+   | `10 of 10 Visits available` | lounge visits (shown only) |
+   | `… Elite Status` | status (shown only) |
+
+   The amount saved is the one for the benefit's own period in PointWise:
+   - a monthly credit takes this month's figure;
+   - a yearly one takes the year's figure.
+
+   When the page counts a different period than PointWise (for example quarters for a monthly credit), the credit is shown with a note and not saved.
+4. **Offers** (`offer-page.ts`):
+   - **What counts as an offer:**
+     - a merchant, its terms and an expiry (`Expires 12/31/26`, `Exp. 1/20/27`, `4d left`);
+     - **or** a merchant and its expiry alone, for items under *Added to Card* that show no terms;
+     - **or** a merchant and its terms with no expiry. Here the terms may come before the merchant, or both may be on one line as "Merchant: terms".
+   - **Terms read:**
+     - spend $X, earn $Y;
+     - up to N times (total of $T);
+     - X% back, with or without "up to a total of $Y";
+     - points.
+   - **Already on the card or not:** decided by the section (*Added to Card*, *Enrolled*, *Activated*, *Selected*) or by an *Added* badge.
+   - **Product banners are dropped:** banners for the bank's own products (new cards, an additional card member, checking, savings, loans, lines of credit, pre-approvals) are dropped and counted.
+   - **The offer's key** is the merchant and the expiry, so an *Added to Card* offer seen first without terms stays the same offer when its terms show. Offers the extension captured before this change are replaced once.
+5. **The card.** The card is read from the masked digits the page shows (`Platinum Card®••••31009`, `(...4321)`), compared on the last 4. Only the last 4 or 5 digits are kept.
+
+**Checked against real pages:** only American Express (the Benefits tracker and the Amex Offers page, December 2026). The words for the other banks follow their public descriptions and are unverified until you capture them. The test fixtures are in `backend/test/unit/card-extension/fixtures/`.
 
 ## Household members
 Every action names the member chosen in the panel's header.
@@ -55,8 +101,8 @@ All Cards endpoints need a bearer token with the `cards:ingest` scope; nothing e
   - They reuse the statement parsers: PDF, CSV, and now OFX/QFX (`domain/spend-ofx.ts`).
   - Duplicates are caught by file hash and by statement period.
   - Imports are recorded with channel `EXT`.
-- `POST /card-extension/benefits/snapshot` reads the page with `domain/benefit-tracker.ts` and adds `BenefitUsage` rows with source `EXTENSION`.
-- `POST /offer-automation/extension/snapshot` also accepts `householdMemberId` together with `issuer`.
+- `POST /card-extension/benefits/snapshot` reads the page with `domain/benefit-tracker.ts` and adds `BenefitUsage` rows with source `EXTENSION`. Each item has `kind`, `status`, the period figures and caps. The reply carries `diagnostics`: sections, blocks, masked unread lines, a `hint`, and the extension's counts. It accepts optional `pagePath` (path only) and `pageFacts` (counts only).
+- `POST /offer-automation/extension/snapshot` also accepts `householdMemberId` together with `issuer`, plus `pagePath` and `pageFacts`. It reads the page with `domain/offer-page.ts`; pasted and emailed offers keep the one-per-line parser. The reply adds `enrolled`, `crossSells`, `cardMatched` and `diagnostics`.
 
 ## Security model
 - **Clicks only:** it runs only when you click; it opens and reads nothing on a timer.
@@ -69,6 +115,7 @@ All Cards endpoints need a bearer token with the `cards:ingest` scope; nothing e
 - **AI:** no AI provider sees any of this.
 
 ## Limits
-- **Unverified heuristics:** statement links, credit lines and offer buttons are found by text. None has been checked against the real bank pages, and a page layout may be missed.
+- **Unverified heuristics:** statement links, credit lines and offer buttons are found by text. Only the American Express credits and offers pages have been checked against a real capture. The other banks may lay their pages out differently.
+- **Add buttons:** **Enroll selected** looks for Add buttons in the page's main document, not inside shadow roots or frames.
 - **Files that can't be fetched again:** a statement built in the page (a `blob:` download), one that can be downloaded only once, or one served from another site cannot be fetched again from the tab. The panel then asks you to drop the downloaded file.
 - **Bank terms:** your bank's terms may restrict automated tools. The panel shows each bank's note before first use.
