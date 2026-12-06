@@ -102,7 +102,7 @@ export function parseOfferLine(line: string): ParsedOffer | null {
 
   const minSpend = /(?:spend|purchase|min(?:imum)?(?: spend)?)\D{0,12}\$\s?([\d,]+(?:\.\d{2})?)/i.exec(terms) ?? /\$\s?([\d,]+(?:\.\d{2})?)\s*\+/.exec(terms);
   const pct = /(\d{1,3}(?:\.\d+)?)\s*%/.exec(terms);
-  const cap = /(?:up to|max(?:imum)?|capped at)\s*\$\s?([\d,]+(?:\.\d{2})?)/i.exec(terms);
+  const cap = /(?:up to(?: a total of)?|max(?:imum)?|capped at|total of)\s*\$\s?([\d,]+(?:\.\d{2})?)/i.exec(terms);
   const pts = /([\d,]+)\s*(?:bonus\s+)?(?:points|pts|miles)\b/i.exec(terms);
   const flat = /(?:get|earn|receive|save|credit(?:ed)?)\D{0,12}\$\s?([\d,]+(?:\.\d{2})?)(?!\s*\+)/i.exec(terms) ?? /\$\s?([\d,]+(?:\.\d{2})?)\s*(?:back|credit|off|cash ?back|statement credit)/i.exec(terms);
 

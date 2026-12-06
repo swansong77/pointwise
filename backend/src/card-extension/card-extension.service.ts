@@ -14,7 +14,8 @@ import { extractPdfLines } from '../spend/pdf-extract';
 import { statementDigits } from '../domain/email-alerts';
 import { issuerByCode, issuerForName, type CatalogIssuer } from '../domain/issuer-catalog';
 import { memberRole, type HouseholdMemberRef } from '../domain/loyalty-member';
-import { parseCreditTracker, usedFromTracker } from '../domain/benefit-tracker';
+import { parseCreditPage, smallestCap, usedFromTracker } from '../domain/benefit-tracker';
+import { creditsHint } from '../domain/capture-hints';
 import { matchUserBenefit } from '../domain/benefitsync-events';
 import { periodContaining } from '../domain/benefits';
 import { norm } from '../domain/import';
@@ -27,6 +28,16 @@ export type Upload = { buffer: Buffer; originalname: string; size: number };
 const lastDigits = (s: string | null) => (s ? s.replace(/\D/g, '').slice(-5) || null : null);
 const digitsMatch = (a: string, b: string | null) => !!b && (a === b || a.endsWith(b.slice(-4)) || b.endsWith(a.slice(-4)));
 const firstName = (s: string) => norm(s).split(' ')[0] ?? '';
+/** The extension's counts of what it read, echoed back in diagnostics: numbers only, a few known keys. */
+export const pageFacts = (f: unknown): Record<string, number> | null => {
+  if (!f || typeof f !== 'object') return null;
+  const out: Record<string, number> = {};
+  for (const k of ['frames', 'shadowRoots', 'collapsed', 'textLength']) {
+    const v = (f as Record<string, unknown>)[k];
+    if (typeof v === 'number' && Number.isFinite(v)) out[k] = Math.max(0, Math.min(1e6, Math.round(v)));
+  }
+  return Object.keys(out).length ? out : null;
+};
 
 interface CardRow {
   id: string;
@@ -168,7 +179,8 @@ export class CardExtensionService {
       const hits = h.mine.filter((c) => digitsMatch(digits, lastDigits(c.lastFour)));
       if (hits.length === 1) return { card: hits[0], by: 'digits' as const, candidates };
     }
-    if (!digits && atIssuer.length === 1) return { card: atIssuer[0], by: 'issuer' as const, candidates };
+    // no digits, or digits that match nothing while the member's only card here has none stored
+    if (atIssuer.length === 1 && (!digits || !atIssuer[0].lastFour)) return { card: atIssuer[0], by: 'issuer' as const, candidates };
     return { card: null, by: null, candidates };
   }
 
@@ -256,11 +268,13 @@ export class CardExtensionService {
     const digits = dto.lastFour?.replace(/\D/g, '') || statementDigits(dto.text.split(/\r?\n/));
     const pick = this.pickCard(h, issuer, dto.walletCardId, digits || null);
     const mismatch = dto.confirmMember ? null : this.memberCheck(h, digits || null, null);
-    const items = parseCreditTracker(dto.text);
-    const base = { member: { id: h.member.id, name: h.member.nickname }, candidates: pick.candidates, found: items.length };
+    const { items, diagnostics } = parseCreditPage(dto.text, { issuerCode: issuer?.code });
+    const hint = creditsHint(diagnostics, items, { issuerName: issuer?.name, pageUrl: issuer?.creditsUrl, pagePath: dto.pagePath });
+    const diag = { sections: diagnostics.sections, blocks: diagnostics.blocks, textLength: diagnostics.textLength, unread: diagnostics.unread, offersPage: diagnostics.offersPage, hint, page: pageFacts(dto.pageFacts) };
+    const base = { member: { id: h.member.id, name: h.member.nickname }, candidates: pick.candidates, found: items.length, diagnostics: diag };
     if (mismatch) return { accepted: false, status: 'MEMBER_MISMATCH' as const, memberMismatch: mismatch, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${h.member.nickname}.`, ...base };
     if (!pick.card) return { accepted: false, status: 'NEEDS_CARD' as const, reason: `Choose which of ${h.member.nickname}'s cards this page is for.`, ...base };
-    if (!items.length) return { accepted: false, status: 'NOTHING_READ' as const, reason: 'No credit progress was recognised on this page. Open the page that lists the card’s credits (for example "$50 of $100 used"), then capture again.', card: CardExtensionService.view(pick.card), ...base };
+    if (!items.length) return { accepted: false, status: 'NOTHING_READ' as const, reason: hint ?? 'No credit progress was found on this page.', card: CardExtensionService.view(pick.card), ...base };
     const card = pick.card;
     const benefits = await this.prisma.userBenefit.findMany({
       where: { walletCardId: card.id, enabled: true, kind: { in: ['CREDIT', 'MEMBERSHIP'] }, amountPerPeriodCents: { gt: 0 } },
@@ -269,13 +283,15 @@ export class CardExtensionService {
     const cands = benefits.map((b) => ({ ...b, categorySlug: b.category?.slug ?? null }));
     const taken = new Set<string>();
     const rows = items.map((it) => {
-      const b = matchUserBenefit({ name: it.name, category: '', valueCents: it.totalCents ?? 0 }, cands.filter((c) => !taken.has(c.id)));
-      if (!b) return { name: it.name, usedCents: it.usedCents, totalCents: it.totalCents, remainingCents: it.remainingCents, benefit: null, recordedCents: null, addCents: 0, line: it.line };
+      const shown = { name: it.name, kind: it.kind, status: it.status, usedCents: it.usedCents, totalCents: it.totalCents, remainingCents: it.remainingCents, periodUsedCents: it.periodUsedCents, periodLabel: it.periodLabel, yearUsedCents: it.yearUsedCents, periodCapCents: it.periodCapCents, annualCapCents: it.annualCapCents, visitsLeft: it.visitsLeft ?? null, visitsTotal: it.visitsTotal ?? null, line: it.line };
+      // spend trackers, lounge visits and status are shown, never saved
+      const b = it.kind === 'CREDIT' ? matchUserBenefit({ name: it.name, category: '', valueCents: smallestCap(it) }, cands.filter((c) => !taken.has(c.id))) : null;
+      if (!b) return { ...shown, benefit: null, recordedCents: null, addCents: 0 };
       taken.add(b.id);
       const w = periodContaining(b, card.approvedAt, now);
       const recorded = b.usages.filter((u) => u.periodStart.getTime() === w.start.getTime()).reduce((n, u) => n + u.amountCents, 0);
-      const used = usedFromTracker(it, b.amountPerPeriodCents);
-      return { name: it.name, usedCents: used, totalCents: it.totalCents ?? b.amountPerPeriodCents, remainingCents: it.remainingCents, benefit: { id: b.id, name: b.name, periodStart: w.start }, recordedCents: recorded, addCents: used != null ? Math.max(0, used - recorded) : 0, line: it.line };
+      const used = usedFromTracker(it, b.amountPerPeriodCents, b.period);
+      return { ...shown, usedCents: used, totalCents: b.amountPerPeriodCents, benefit: { id: b.id, name: b.name, periodStart: w.start, period: b.period }, recordedCents: recorded, addCents: used != null ? Math.max(0, used - recorded) : 0, ...(used == null ? { note: `The page counts ${it.periodUnit?.toLowerCase() ?? 'a different period'}s; PointWise tracks this credit ${b.period.toLowerCase()}. Not saved.` } : {}) };
     });
     const result = { card: CardExtensionService.view(card), items: rows.map(({ line, ...r }) => (dto.preview ? { ...r, line } : r)), matched: rows.filter((r) => r.benefit).length, ...base };
     if (dto.preview) return { accepted: false, preview: true, status: 'PREVIEW' as const, ...result };
@@ -308,4 +324,8 @@ export interface BenefitSnapshotInput {
   pageHash?: string;
   preview?: boolean;
   confirmMember?: boolean;
+  /** the captured tab's path (no query string), for the hint */
+  pagePath?: string;
+  /** what the extension read: frames, shadow roots, collapsed sections (counts only) */
+  pageFacts?: Record<string, number>;
 }

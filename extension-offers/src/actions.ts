@@ -3,7 +3,7 @@
  * reading the open page, fetching a statement file from it, and the extension endpoints. Everything here runs on the
  * member's click; nothing runs on a timer.
  */
-import { fetchFileScript, normalizeServer, pageAddScript, pageTextScript, statementLinksScript, tokenLooksValid, type AddRequest, type AddResult, type FetchedFile, type LinkCandidate } from './capture.js';
+import { fetchFileScript, joinFrames, normalizeServer, pageAddScript, pageTextScript, type PageRead, statementLinksScript, tokenLooksValid, type AddRequest, type AddResult, type FetchedFile, type LinkCandidate } from './capture.js';
 import type { CardsContext } from './household.js';
 import { pickServer, serversFrom } from './common/servers.js';
 import { MAX_FILE_BYTES, type Caught, type Watch } from './statements.js';
@@ -19,7 +19,7 @@ export interface Tab {
 export interface ChromeApi {
   storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> }; onChanged: { addListener(f: (changes: Record<string, unknown>) => void): void } };
   tabs: { query(q: { active: boolean; lastFocusedWindow?: boolean }): Promise<Tab[]>; update(id: number, o: { url: string }): Promise<Tab>; onActivated: { addListener(f: () => void): void }; onUpdated: { addListener(f: (id: number, info: { url?: string; status?: string }) => void): void } };
-  scripting: { executeScript<T>(o: { target: { tabId: number }; func: (...a: never[]) => T; args?: unknown[] }): Promise<Array<{ result?: Awaited<T> }>> };
+  scripting: { executeScript<T>(o: { target: { tabId: number; allFrames?: boolean }; func: (...a: never[]) => T; args?: unknown[] }): Promise<Array<{ result?: Awaited<T> }>> };
   permissions: { request(p: { origins: string[]; permissions?: string[] }): Promise<boolean>; contains(p: { origins: string[] }): Promise<boolean> };
   sidePanel?: { open(o: { windowId: number }): Promise<void> };
   windows: { getCurrent(): Promise<{ id?: number }> };
@@ -102,9 +102,14 @@ export async function currentTab(): Promise<Tab | undefined> {
   return tab;
 }
 
-export async function readPage(tabId: number): Promise<string> {
-  const [res] = await chromeApi().scripting.executeScript({ target: { tabId }, func: pageTextScript });
-  return res?.result ?? '';
+/**
+ * The open page's text: every frame of the tab reads itself (pageTextScript), and only frames on the bank's own
+ * domains are kept, the top frame first. Also returns the page's path and counts of what was read, for the hint
+ * PointWise gives when it finds nothing.
+ */
+export async function readPage(tabId: number, domains: string[]): Promise<ReturnType<typeof joinFrames>> {
+  const res = await chromeApi().scripting.executeScript({ target: { tabId, allFrames: true }, func: pageTextScript });
+  return joinFrames(res.map((r) => r.result as PageRead | undefined), domains);
 }
 
 export async function statementLinks(tabId: number): Promise<LinkCandidate[]> {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { actionable, centsText, decisionPhrase, describeRule, dollarsToCents, progressLine, RULE_EXAMPLES, scoreTone, syncFinished } from '@/lib/offer-automation';
-import { checkPage, hostMatches, issuerForHost, lastDigits, normalizeServer, pageAddScript, pageTextScript, sha256Hex, statementLinksScript, tokenLooksValid, trimText } from '../../extension-offers/src/capture';
+import { checkPage, hostMatches, issuerForHost, joinFrames, lastDigits, normalizeServer, pageAddScript, pageTextScript, sha256Hex, statementLinksScript, tokenLooksValid, trimText } from '../../extension-offers/src/capture';
 import { ISSUERS } from '../../extension-offers/src/issuers.generated';
 
 describe('offer automation helpers', () => {
@@ -101,11 +101,32 @@ describe('Cards extension helpers (offers, statements)', () => {
 
   it('reads visible text only: no form fields, scripts or passwords', () => {
     document.body.innerHTML = '<div>Hilton: Spend $500, get $100 back</div><input type="password" value="hunter2"><script>secret()</script><textarea>private</textarea>';
-    const text = pageTextScript();
+    const text = pageTextScript().text;
     expect(text).toContain('Hilton');
     expect(text).not.toContain('hunter2');
     expect(text).not.toContain('secret');
     expect(text).not.toContain('private');
+  });
+
+  it('reads one element per line, open shadow roots and collapsed accordion panels, but nothing else hidden', () => {
+    document.body.innerHTML = `
+      <section><h3>$300 Digital Entertainment Credit</h3><div>Earned this Year: $275</div><span>$0 Earned Dec</span></section>
+      <button aria-expanded="false" aria-controls="more">Show more</button><div id="more" style="display:none"><p>$120 Uber One Credit</p><p>$109 Earned</p></div>
+      <div style="display:none">Hidden promo $999</div>
+      <amex-card id="host"></amex-card>`;
+    const root = document.getElementById('host')!.attachShadow({ mode: 'open' });
+    root.innerHTML = '<div>Shake Shack</div><div>Earn 10% back on purchases, up to a total of $4</div><div>Expires 12/20/26</div>';
+    const r = pageTextScript();
+    const lines = r.text.split('\n');
+    expect(lines).toEqual(expect.arrayContaining(['$300 Digital Entertainment Credit', 'Earned this Year: $275', '$0 Earned Dec', '$109 Earned', 'Shake Shack', 'Expires 12/20/26']));
+    expect(r.text).not.toContain('Hidden promo');
+    expect(r).toMatchObject({ shadowRoots: 1, collapsed: 1 });
+  });
+
+  it("keeps only frames on the bank's own domains, top frame first", () => {
+    const f = (host: string, text: string) => ({ text, host, path: '/benefits', shadowRoots: 0, collapsed: 1 });
+    const j = joinFrames([f('global.americanexpress.com', 'top'), f('ads.example.com', 'ad'), undefined, f('www.americanexpress.com', 'tracker')], ['americanexpress.com']);
+    expect(j).toEqual({ text: 'top\ntracker', path: '/benefits', facts: { frames: 2, shadowRoots: 0, collapsed: 2, textLength: 11 } });
   });
 
   it('presses only the Add button of the approved offer and reports the rest', () => {

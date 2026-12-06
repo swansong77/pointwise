@@ -54,11 +54,35 @@ interface Pending {
 
 interface CreditItem {
   name: string;
+  /** CREDIT is saved; spend trackers, lounge visits and status are only shown */
+  kind?: 'CREDIT' | 'SPEND_THRESHOLD' | 'VISITS' | 'STATUS';
+  status?: 'IN_PROGRESS' | 'COMPLETED';
   usedCents: number | null;
   totalCents: number | null;
-  benefit: { id: string; name: string } | null;
+  remainingCents?: number | null;
+  periodLabel?: string | null;
+  yearUsedCents?: number | null;
+  visitsLeft?: number | null;
+  visitsTotal?: number | null;
+  benefit: { id: string; name: string; period?: string } | null;
   recordedCents: number | null;
   addCents: number;
+  note?: string;
+}
+
+/** What PointWise saw on the page when it found nothing (or nothing to save): never the page text. */
+interface Diagnostics {
+  sections?: string[];
+  hint?: string | null;
+  crossSells?: number;
+  page?: { frames?: number; shadowRoots?: number; collapsed?: number; textLength?: number } | null;
+}
+
+interface PageFacts {
+  frames: number;
+  shadowRoots: number;
+  collapsed: number;
+  textLength: number;
 }
 interface CreditsHeld {
   memberId: string;
@@ -70,6 +94,17 @@ interface CreditsHeld {
   reason?: string;
   status: string;
   candidates?: Array<{ walletCardId: string; name: string; lastFour: string | null }>;
+  pagePath?: string;
+  pageFacts?: PageFacts;
+  diagnostics?: Diagnostics;
+}
+
+/** The last offers capture per member and bank (counts and the hint only). */
+interface OffersHeld {
+  ok: boolean;
+  message: string;
+  diagnostics?: Diagnostics | null;
+  facts?: PageFacts;
 }
 
 let servers: string[] = [];
@@ -87,6 +122,7 @@ let view: View = 'bank';
 let filter: { category: CategoryFilter; query: string } = { category: 'ALL', query: '' };
 const pending = new Map<string, Pending>();
 const credits = new Map<string, CreditsHeld>();
+const offersSeen = new Map<string, OffersHeld>();
 let links: RankedLink[] | null = null;
 let queue: Array<{ externalId: string; cardKey: string; merchantText: string }> = [];
 let offerAccountId: string | null = null;
@@ -207,6 +243,7 @@ function renderBank() {
   const ack = acked.includes(i.code);
   const watching = watchActive(watch, Date.now()) && watch!.issuerCode === i.code && watch!.memberId === (member?.id ?? null);
   const cr = credits.get(key());
+  const of = offersSeen.get(key());
   el.innerHTML = `<div class="card">
       <div class="title">${esc(i.name)} <span class="badge">${esc(CATEGORY_LABEL[i.category])}</span></div>
       ${!member ? '<p class="muted small">Load your household in Settings to choose whose cards these are.</p>' : mine.length ? `<ul class="list">${mine.map((c) => { const b = statusBadge(c, now, false, outcomes()[c.walletCardId]); const cl = creditsLine(c); return `<li><div class="main"><div class="name" title="${esc(c.name)}">${cardLine(c)}</div><div class="meta">${esc([c.lastStatement ? `last statement ${periodText({ start: c.lastStatement.periodStart, end: c.lastStatement.periodEnd })}` : '', cl ?? ''].filter(Boolean).join(' · '))}</div></div><span class="badge ${b.kind}">${esc(b.label)}</span></li>`; }).join('')}</ul>` : `<p class="muted">${esc(member.name)} has no ${esc(i.name)} card in PointWise. Add it in PointWise (Wallet), or switch member.</p>`}
@@ -223,10 +260,11 @@ function renderBank() {
       ${cr ? creditsHtml(cr) : ''}
       <div class="row-actions"><button class="secondary" data-action="credits">Read credits on this page</button>${i.creditsUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.creditsUrl)}">Open credits page</button>` : ''}</div>
     </div>
-    ${i.offersUrl ? `<div class="card"><div class="section-title">Offers</div>
-      <div class="row-actions"><button class="secondary" data-action="offers">Read offers on this page</button><button class="secondary" data-action="open" data-url="${esc(i.offersUrl)}">Open offers page</button></div>
+    <div class="card"><div class="section-title">Offers</div>
+      ${of ? `<p class="small ${of.ok ? '' : 'warn-text'}">${esc(of.message)}</p>${of.ok ? '' : diagHtml(of.diagnostics ?? null, of.facts)}` : ''}
+      <div class="row-actions"><button class="secondary" data-action="offers">Read offers on this page</button>${i.offersUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.offersUrl)}">Open offers page</button>` : ''}</div>
       ${queue.length ? `<p class="small">Approved in PointWise: ${esc(queue.map((q) => q.merchantText).join(', '))}</p><button class="primary" data-action="enroll">Enroll selected (${queue.length})</button>` : ''}
-    </div>` : ''}`;
+    </div>`;
 }
 
 function linksHtml(list: RankedLink[]): string {
@@ -263,19 +301,57 @@ function previewHtml(p: Pending): string {
     </div></div>`;
 }
 
+/** What was read when nothing (or nothing to save) was found: sections and counts, folded away. */
+function diagHtml(d: Diagnostics | null, facts?: PageFacts): string {
+  const f = d?.page ?? facts;
+  const bits = [
+    d?.sections?.length ? `Sections seen: ${d.sections.join(', ')}` : 'No section headings recognised',
+    f ? `${f.frames ?? 1} frame(s), ${f.shadowRoots ?? 0} shadow root(s), ${f.collapsed ?? 0} collapsed section(s), ${f.textLength ?? 0} characters read` : '',
+    d?.crossSells ? `${d.crossSells} product banner(s) skipped` : '',
+  ].filter(Boolean);
+  return `<details class="small muted"><summary>What was read</summary><p>${bits.map(esc).join('<br>')}</p></details>`;
+}
+
+const isCredit = (x: CreditItem) => (x.kind ?? 'CREDIT') === 'CREDIT';
+
+function creditRow(x: CreditItem): string {
+  const total = x.totalCents ?? 0;
+  const used = x.usedCents ?? 0;
+  const amounts = [
+    x.usedCents != null ? `${money(used)}${total ? ` of ${money(total)}` : ''}` : '?',
+    x.periodLabel ? esc(x.periodLabel) : '',
+    x.yearUsedCents != null && x.yearUsedCents !== x.usedCents ? `${money(x.yearUsedCents)} this year` : '',
+    x.addCents ? `+${money(x.addCents)}` : '',
+  ].filter(Boolean);
+  const badges = `${x.status === 'COMPLETED' ? ' <span class="badge imported">Completed</span>' : ''}${x.benefit ? '' : ' <span class="badge never">not in PointWise</span>'}`;
+  return `<li><span title="${esc(x.name)}">${esc(x.benefit?.name ?? x.name)}${badges}</span><span class="small">${amounts.map(esc).join(' · ')}</span>${total ? `<span class="meter"><i style="width:${Math.min(100, Math.round((used / total) * 100))}%"></i></span>` : ''}${x.note ? `<span class="small muted">${esc(x.note)}</span>` : ''}</li>`;
+}
+
+function infoRow(x: CreditItem): string {
+  const what =
+    x.kind === 'VISITS'
+      ? `${x.visitsLeft ?? '?'} of ${x.visitsTotal ?? '?'} visits left`
+      : x.kind === 'SPEND_THRESHOLD'
+        ? `${money(x.usedCents ?? 0)} spent${x.remainingCents != null ? ` · ${money(x.remainingCents)} to go` : ''}`
+        : x.status === 'COMPLETED'
+          ? 'status earned'
+          : 'status';
+  return `<li><span title="${esc(x.name)}">${esc(x.name)}</span><span class="small muted">${esc(what)}</span></li>`;
+}
+
 function creditsHtml(c: CreditsHeld): string {
   if (c.status === 'NEEDS_CARD' && c.candidates?.length)
     return `<div class="card warn"><p>${esc(c.reason ?? 'Choose the card.')}</p><div class="field"><label for="credit-card">Card</label><select id="credit-card">${c.candidates.map((x) => `<option value="${esc(x.walletCardId)}">${cardLine(x)}</option>`).join('')}</select></div><button class="primary" data-action="credits-card">Read for this card</button></div>`;
-  if (!c.items.length) return c.reason ? `<p class="small">${esc(c.reason)}</p>` : '';
-  const unmatched = c.items.filter((x) => !x.benefit).length;
-  return `<ul class="credits">${c.items
-    .map((x) => {
-      const total = x.totalCents ?? 0;
-      const used = x.usedCents ?? 0;
-      return `<li><span title="${esc(x.name)}">${esc(x.benefit?.name ?? x.name)}${x.benefit ? '' : ' <span class="badge never">not in PointWise</span>'}</span><span class="small">${x.usedCents != null ? esc(money(used)) : '?'}${total ? ` / ${esc(money(total))}` : ''}${x.addCents ? ` · +${esc(money(x.addCents))}` : ''}</span>${total ? `<span class="meter"><i style="width:${Math.min(100, Math.round((used / total) * 100))}%"></i></span>` : ''}</li>`;
-    })
-    .join('')}</ul>
-    ${c.status === 'PREVIEW' ? `<p class="small muted">${unmatched ? `${unmatched} credit(s) do not match a benefit of this card and are skipped. ` : ''}Saving records only what PointWise does not have yet; it never lowers what you entered.</p><div class="row-actions"><button class="primary" data-action="credits-save">Save</button><button class="secondary" data-action="credits-discard">Discard</button></div>` : c.reason ? `<p class="small">${esc(c.reason)}</p>` : ''}`;
+  if (!c.items.length) return c.reason ? `<p class="small warn-text">${esc(c.reason)}</p>${diagHtml(c.diagnostics ?? null, c.pageFacts)}` : '';
+  const credit = c.items.filter(isCredit);
+  const going = credit.filter((x) => x.status !== 'COMPLETED');
+  const done = credit.filter((x) => x.status === 'COMPLETED');
+  const info = c.items.filter((x) => !isCredit(x));
+  const unmatched = credit.filter((x) => !x.benefit).length;
+  const list = (title: string, rows: string[]) => (rows.length ? `<div class="small muted">${esc(title)}</div><ul class="credits">${rows.join('')}</ul>` : '');
+  return `${list('Credits', going.map(creditRow))}${list('Completed', done.map(creditRow))}${list('Spend progress, visits and status (shown, not saved)', info.map(infoRow))}
+    ${!credit.length ? `<p class="small">${esc(c.diagnostics?.hint ?? 'No credits to save on this page.')}</p>` : ''}
+    ${c.status === 'PREVIEW' && credit.length ? `<p class="small muted">${unmatched ? `${unmatched} credit(s) do not match a benefit of this card and are skipped. ` : ''}Saving records only what PointWise does not have yet; it never lowers what you entered.</p><div class="row-actions"><button class="primary" data-action="credits-save">Save</button><button class="secondary" data-action="credits-discard">Discard</button></div>` : c.reason ? `<p class="small">${esc(c.reason)}</p>` : ''}`;
 }
 
 /** Site access for the bank (and the server) on this click; also records that the terms note was read. */
@@ -429,32 +505,35 @@ async function readCredits(walletCardId?: string) {
   const i = issuerOf();
   if (!i || !tab?.id || !member || !(await bankAccess(i))) return;
   say('Reading the credits on this page…');
-  let text: string;
+  let read: Awaited<ReturnType<typeof readPage>>;
   try {
-    text = trimText(await readPage(tab.id));
+    read = await readPage(tab.id, i.domains);
   } catch {
     return say('This page could not be read. Reload it and try again.', 'error');
   }
-  if (text.length < 10) return say('The page has no readable text yet. Wait for it to load.', 'error');
+  const text = trimText(read.text);
+  if (text.length < 10) return say(`The page has no readable text yet (${read.facts.frames} frame(s) read). Wait for it to load.`, 'error');
   const pageHash = (await sha256Hex(text)).slice(0, 32);
-  await sendCredits({ memberId: member.id, issuer: i, text, pageHash, walletCardId, items: [], status: '' }, true);
+  await sendCredits({ memberId: member.id, issuer: i, text, pageHash, walletCardId, items: [], status: '', pagePath: read.path || undefined, pageFacts: read.facts }, true);
 }
 
 async function sendCredits(h: CreditsHeld, preview: boolean) {
   if (!server) return;
   if (h.memberId !== member?.id) return say('These credits were read for another member. Switch back to save them.', 'error');
-  const r = await postJson<{ accepted: boolean; status: string; reason?: string; items?: CreditItem[]; updated?: number; candidates?: CreditsHeld['candidates']; card?: { walletCardId: string } }>(server, token, 'card-extension/benefits/snapshot', {
+  const r = await postJson<{ accepted: boolean; status: string; reason?: string; items?: CreditItem[]; updated?: number; candidates?: CreditsHeld['candidates']; card?: { walletCardId: string }; diagnostics?: Diagnostics }>(server, token, 'card-extension/benefits/snapshot', {
     householdMemberId: h.memberId,
     issuerCode: h.issuer.code,
     ...(h.walletCardId ? { walletCardId: h.walletCardId } : {}),
     text: h.text,
     pageHash: h.pageHash,
     preview,
+    ...(h.pagePath ? { pagePath: h.pagePath } : {}),
+    ...(h.pageFacts ? { pageFacts: h.pageFacts } : {}),
   });
   const k = pendingKey(h.memberId, h.issuer.code);
   if (!r.ok) return say(r.message, 'error');
   const b = r.body;
-  const held: CreditsHeld = { ...h, items: b.items ?? [], status: b.status, reason: b.reason, candidates: b.candidates, walletCardId: h.walletCardId ?? b.card?.walletCardId };
+  const held: CreditsHeld = { ...h, items: b.items ?? [], status: b.status, reason: b.reason, candidates: b.candidates, walletCardId: h.walletCardId ?? b.card?.walletCardId, diagnostics: b.diagnostics };
   if (b.status === 'SAVED') {
     credits.set(k, { ...held, reason: b.updated ? `Saved: ${b.updated} credit(s) updated.` : 'PointWise already had these amounts.' });
     void note({ issuer: h.issuer, kind: 'credits', outcome: 'SAVED', message: `${h.issuer.name} credits: ${b.updated ?? 0} updated.`, walletCardId: held.walletCardId });
@@ -463,8 +542,9 @@ async function sendCredits(h: CreditsHeld, preview: boolean) {
   } else {
     credits.set(k, held);
     // everything matched and there is something to add: no need to review
-    if (b.status === 'PREVIEW' && held.items.length && held.items.every((x) => x.benefit) && held.items.some((x) => x.addCents > 0)) return sendCredits(held, false);
-    if (b.status === 'PREVIEW' && !held.items.some((x) => x.addCents > 0)) {
+    const cr = held.items.filter(isCredit);
+    if (b.status === 'PREVIEW' && cr.length && cr.every((x) => x.benefit) && cr.some((x) => x.addCents > 0)) return sendCredits(held, false);
+    if (b.status === 'PREVIEW' && cr.length && !cr.some((x) => x.addCents > 0)) {
       held.status = 'DONE';
       held.reason = 'PointWise already has these amounts.';
     }
@@ -479,15 +559,29 @@ async function readOffers() {
   const i = issuerOf();
   if (!i || !tab?.id || !member || !(await bankAccess(i))) return;
   say('Reading the offers on this page…');
-  const text = trimText(await readPage(tab.id).catch(() => ''));
-  if (text.length < 10) return say('The page has no readable text yet. Wait for it to load.', 'error');
-  const r = await postJson<{ accepted: boolean; accountId?: string; reason?: string; found?: number; added?: number; updated?: number; removed?: number; toAdd?: typeof queue }>(server!, token, 'offer-automation/extension/snapshot', { issuer: i.name, householdMemberId: member.id, text, pageHash: (await sha256Hex(text)).slice(0, 32), capturedAt: new Date().toISOString() });
+  const read = await readPage(tab.id, i.domains).catch(() => null);
+  const text = trimText(read?.text ?? '');
+  if (text.length < 10) return say(`The page has no readable text yet${read ? ` (${read.facts.frames} frame(s) read)` : ''}. Wait for it to load.`, 'error');
+  const k = key();
+  const r = await postJson<{ accepted: boolean; accountId?: string; reason?: string; found?: number; enrolled?: number; crossSells?: number; cardMatched?: boolean; added?: number; updated?: number; removed?: number; toAdd?: typeof queue; diagnostics?: Diagnostics | null }>(server!, token, 'offer-automation/extension/snapshot', {
+    issuer: i.name,
+    householdMemberId: member.id,
+    text,
+    pageHash: (await sha256Hex(text)).slice(0, 32),
+    capturedAt: new Date().toISOString(),
+    ...(read?.path ? { pagePath: read.path } : {}),
+    ...(read ? { pageFacts: read.facts } : {}),
+  });
   if (!r.ok) return say(r.message, 'error');
   offerAccountId = r.body.accountId ?? null;
   queue = r.body.toAdd ?? [];
-  const msg = r.body.accepted ? `${r.body.found ?? 0} offer(s) read, ${r.body.added ?? 0} new, ${r.body.updated ?? 0} changed, ${r.body.removed ?? 0} gone.` : (r.body.reason ?? 'No offers recognised.');
-  void note({ issuer: i, kind: 'offers', outcome: r.body.accepted ? 'SAVED' : 'NOTHING', message: `${i.name} offers: ${msg}` });
-  say(msg, r.body.accepted ? 'ok' : 'error');
+  const b = r.body;
+  const msg = b.accepted
+    ? `${b.found ?? 0} offer(s) read: ${b.enrolled ?? 0} already on the card, ${(b.found ?? 0) - (b.enrolled ?? 0)} to add${b.crossSells ? `, ${b.crossSells} product banner(s) skipped` : ''}. ${b.added ?? 0} new, ${b.updated ?? 0} changed, ${b.removed ?? 0} gone.${b.cardMatched === false ? ' The card could not be told from the page; the offers are kept for the bank.' : ''}`
+    : (b.reason ?? 'No offers recognised.');
+  offersSeen.set(k, { ok: b.accepted, message: msg, diagnostics: b.diagnostics ?? null, facts: read?.facts });
+  void note({ issuer: i, kind: 'offers', outcome: b.accepted ? 'SAVED' : 'NOTHING', message: `${i.name} offers: ${msg}` });
+  say(b.accepted ? msg : 'No offers found. See the Offers section for why.', b.accepted ? 'ok' : 'error');
   render();
 }
 

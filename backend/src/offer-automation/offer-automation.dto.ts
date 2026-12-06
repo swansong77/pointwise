@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, Matches, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 
 const KINDS = ['MOCK', 'EXTENSION', 'EMAIL', 'MANUAL', 'ISSUER_LOGIN'] as const;
 const MFA = ['NONE', 'SMS', 'APP', 'AUTHENTICATOR', 'PASSKEY'] as const;
@@ -82,6 +82,8 @@ export class IngestSnapshotDto {
   @ApiProperty({ description: 'the visible text of the offers page; parsed then discarded' }) @IsString() @MinLength(10) @MaxLength(60_000) text: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) pageHash?: string;
   @ApiPropertyOptional() @IsOptional() @IsDateString() capturedAt?: string;
+  @ApiPropertyOptional({ description: "the captured tab's path, no query string (for the hint when nothing is found)" }) @IsOptional() @Matches(/^\/[^?#\s]{0,200}$/) pagePath?: string;
+  @ApiPropertyOptional({ description: 'counts of what the extension read (frames, shadow roots, collapsed sections)' }) @IsOptional() @IsObject() pageFacts?: Record<string, number>;
 }
 
 export class EnrollResultDto {

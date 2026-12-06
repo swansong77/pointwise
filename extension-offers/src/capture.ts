@@ -67,11 +67,86 @@ export function trimText(text: string): string {
 /** A card's last digits for display and payloads: 4, or 5 for Amex, never more. */
 export const lastDigits = (s: string | null | undefined) => (s ? s.replace(/\D/g, '').slice(-5) || null : null);
 
-/** What the page-side script returns; it runs inside the page, so it must be self-contained. */
-export function pageTextScript(): string {
-  const clone = document.body.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll('script,style,noscript,input,textarea,select,[type=password],iframe').forEach((n) => n.remove());
-  return clone.innerText || clone.textContent || '';
+/** What one frame of the page gave: its visible text (one element per line) and counts of what was read. */
+export interface PageRead {
+  text: string;
+  host: string;
+  /** the page's path, no query string or fragment */
+  path: string;
+  shadowRoots: number;
+  /** collapsed sections (closed accordion panels) read */
+  collapsed: number;
+}
+
+/**
+ * Runs inside the page (each frame): its visible text, one element per line, the way it renders. Unlike innerText it
+ * also reads open shadow roots (web components) and the panels of collapsed accordions (a closed <details>, or an
+ * element whose toggle says aria-expanded="false"), since banks fold credits and offers away. Anything else that is
+ * hidden is skipped. Never reads form fields, passwords, scripts or frames' contents (each frame reads itself).
+ * Self-contained, so it can be injected.
+ */
+export function pageTextScript(): PageRead {
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'IFRAME', 'FRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'CANVAS', 'SVG', 'IMG', 'VIDEO', 'AUDIO', 'HEAD', 'META', 'LINK']);
+  const BLOCK = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIALOG', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'UL', 'BUTTON', 'LABEL']);
+  const controlled = new Set<string>();
+  document.querySelectorAll('[aria-expanded="false"][aria-controls]').forEach((t) => (t.getAttribute('aria-controls') ?? '').split(/\s+/).forEach((id) => id && controlled.add(id)));
+  const parts: string[] = [];
+  let shadowRoots = 0;
+  let collapsed = 0;
+  const nl = () => {
+    if (parts.length && parts[parts.length - 1] !== '\n') parts.push('\n');
+  };
+  const walk = (node: Node, folded: boolean): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const t = node.nodeValue ?? '';
+      if (t.trim()) parts.push(t.replace(/\s+/g, ' '));
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE && node.nodeType !== Node.DOCUMENT_FRAGMENT_NODE) return;
+    const el = node as Element;
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (SKIP.has(el.tagName.toUpperCase()) || el.getAttribute('type') === 'password' || (el as HTMLElement).isContentEditable) return;
+      let inFold = folded;
+      if (!folded) {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') {
+          // a closed accordion's panel is read; anything else hidden is not
+          const fold = (el.id && controlled.has(el.id)) || (el.parentElement?.tagName === 'DETAILS' && !(el.parentElement as HTMLDetailsElement).open && el.tagName !== 'SUMMARY');
+          if (!fold) return;
+          collapsed++;
+          inFold = true;
+        }
+      }
+      const block = BLOCK.has(el.tagName.toUpperCase()) || (!inFold && /^(block|flex|grid|list-item|table|table-row|table-cell)$/.test(getComputedStyle(el).display));
+      if (block) nl();
+      const root = (el as HTMLElement).shadowRoot;
+      if (root) {
+        shadowRoots++;
+        root.childNodes.forEach((c) => walk(c, inFold));
+      } else if (el.tagName === 'SLOT') {
+        const assigned = (el as HTMLSlotElement).assignedNodes({ flatten: true });
+        (assigned.length ? assigned : Array.from(el.childNodes)).forEach((c) => walk(c, inFold));
+      } else el.childNodes.forEach((c) => walk(c, inFold));
+      if (block) nl();
+      return;
+    }
+    el.childNodes.forEach((c) => walk(c, folded));
+  };
+  walk(document.body, false);
+  const text = parts
+    .join('')
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n');
+  return { text, host: location.hostname, path: location.pathname.slice(0, 200), shadowRoots, collapsed };
+}
+
+/** Joins what each frame read: frames on the bank's own domains only, the top frame first; counts for the server. */
+export function joinFrames(reads: Array<PageRead | undefined>, domains: string[]): { text: string; path: string; facts: { frames: number; shadowRoots: number; collapsed: number; textLength: number } } {
+  const ok = reads.filter((r): r is PageRead => !!r && typeof r.text === 'string' && hostMatches(r.host, domains));
+  const text = ok.map((r) => r.text).filter(Boolean).join('\n');
+  return { text, path: ok[0]?.path ?? '', facts: { frames: ok.length, shadowRoots: ok.reduce((n, r) => n + r.shadowRoots, 0), collapsed: ok.reduce((n, r) => n + r.collapsed, 0), textLength: text.length } };
 }
 
 export interface LinkCandidate {

@@ -13,8 +13,9 @@
 .links label { display: grid; grid-template-columns: auto 1fr; gap: 6px; font-weight: 400; min-width: 0; }
 .links span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .credits { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.credits li { display: grid; grid-template-columns: 1fr auto; gap: 6px; min-width: 0; }
-.credits li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.credits li { display: grid; grid-template-columns: 1fr; gap: 2px; min-width: 0; padding: 4px 0; }
+.credits li > span:first-child { font-weight: 600; overflow-wrap: anywhere; }
+.credits li > .meter, .credits li > .small { grid-column: 1 / -1; }
 .meter { height: 4px; border-radius: 2px; background: var(--chip); overflow: hidden; grid-column: 1 / -1; }
 .meter > i { display: block; height: 100%; background: var(--ok); }
 .toggle { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 400; }
@@ -25,3 +26,8 @@
 .list .name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .list .badge { max-width: 9.5em; white-space: normal; text-align: center; }
 .nw { white-space: nowrap; }
+
+/* why a capture found nothing */
+.warn-text { color: var(--warn); }
+details.small summary { cursor: pointer; }
+details.small p { margin: 4px 0 0; overflow-wrap: anywhere; }
