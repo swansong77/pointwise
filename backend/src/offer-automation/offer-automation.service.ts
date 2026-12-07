@@ -1,3 +1,4 @@
+import { capturedAt } from '../domain/captured-at';
 import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { OfferEventType, Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
@@ -404,6 +405,22 @@ export class OfferAutomationService {
   }
 
   /** The extension (or a paste) hands over the text of an offers page. The text is parsed and discarded. */
+  /** Another member's card of this bank on the page, and none of the chosen member's: whose page it is instead. */
+  private async offersMemberMismatch(userId: string, account: { profileId: string | null; issuerId: string }, text: string) {
+    const found = pageDigits(pageLines(text));
+    if (!found.length) return null;
+    const cards = await this.prisma.walletCard.findMany({ where: { wallet: { userId }, status: { not: 'CLOSED' }, card: { issuerId: account.issuerId }, lastFour: { not: null } }, select: { profileId: true, lastFour: true, profile: { select: { id: true, nickname: true, isPrimary: true } } } });
+    const primary = await this.prisma.profile.findFirst({ where: { userId, isPrimary: true }, select: { id: true } });
+    const owner = (c: (typeof cards)[number]) => c.profileId ?? primary?.id ?? null;
+    const me = account.profileId ?? primary?.id ?? null;
+    const shown = cards.filter((c) => found.some((f) => c.lastFour!.endsWith(f.digits.slice(-4)) || f.digits.endsWith(c.lastFour!.slice(-4))));
+    if (!shown.length || shown.some((c) => owner(c) === me)) return null;
+    const others = [...new Set(shown.map(owner))];
+    if (others.length !== 1 || !others[0]) return null;
+    const other = await this.prisma.profile.findFirst({ where: { id: others[0], userId }, select: { id: true, nickname: true } });
+    return other ? { memberId: other.id, memberName: other.nickname, reason: `This page shows ${other.nickname}'s card, not the chosen member's. Switch to ${other.nickname}, or send it anyway.` } : null;
+  }
+
   async ingestSnapshot(userId: string, dto: IngestSnapshotDto, via: 'EXTENSION' | 'USER_ENTERED' | 'EMAIL' = 'EXTENSION') {
     const account = await this.accountForIngest(userId, dto);
     // the card: the digits sent; else the card numbers the page shows (a dashboard lists several: the one shown after
@@ -418,6 +435,11 @@ export class OfferAutomationService {
       cardKey = cardFromDigits(cards, pageDigits(lines), lines, /offers|deals/i)?.id ?? '';
     }
     if (!cardKey && !sent && cards.length === 1) cardKey = cards[0].id;
+    // the page shows another member's card of this bank and none of this member's: nothing is saved (as for credits)
+    if (via === 'EXTENSION' && !sent && !cardKey && !dto.confirmMember) {
+      const mismatch = await this.offersMemberMismatch(userId, account, dto.text);
+      if (mismatch) return { accepted: false, accountId: account.id, reason: mismatch.reason, mismatch, found: 0, diagnostics: null, toAdd: [] as Array<{ externalId: string; cardKey: string }> };
+    }
     const cat = issuerForName(account.issuer.name);
     let items: InvItem[] = [];
     let diagnostics: ReturnType<OfferAutomationService['parsePage']>['diagnostics'] | null = null;
@@ -434,7 +456,7 @@ export class OfferAutomationService {
     const diag = diagnostics ? { sections: diagnostics.sections, blocks: diagnostics.blocks, crossSells: diagnostics.crossSells, unread: diagnostics.unread, creditsPage: diagnostics.creditsPage, textLength: diagnostics.textLength, hint } : null;
     if (items.length === 0) return { accepted: false, accountId: account.id, reason: hint ?? 'No offers were recognised on this page.', found: 0, diagnostics: diag, toAdd: [] as Array<{ externalId: string; cardKey: string }> };
     const result = await this.sync.applyInventory(account, { items, cards: [] }, { source: via, actor: via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', partial: via === 'EMAIL' });
-    await this.prisma.offerAccount.update({ where: { id: account.id }, data: { lastSyncAt: new Date(), syncHealth: 'HEALTHY', lastError: null } });
+    await this.prisma.offerAccount.update({ where: { id: account.id }, data: { lastSyncAt: capturedAt(dto.capturedAt), syncHealth: 'HEALTHY', lastError: null } });
     await this.sync.event(userId, 'SYNC', via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', { action: 'snapshot', accountId: account.id, via, found: items.length, pageHash: dto.pageHash ?? null });
     return { accepted: true, accountId: account.id, found: items.length, enrolled: enrolledCount || items.filter((i) => i.enrolled).length, crossSells: diagnostics?.crossSells ?? 0, cardMatched: !!cardKey, cardLastFour: cards.find((c) => c.id === cardKey)?.lastFour?.slice(-5) ?? null, diagnostics: diag, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
   }

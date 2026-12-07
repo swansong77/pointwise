@@ -103,12 +103,15 @@ export class LoyaltyIngestService {
     return { account, why: account ? null : 'Account not found.' };
   }
 
-  private currentState(a: { provenance: unknown; updatedAt: Date } & Record<string, unknown>, field: AccountField): FieldState | null {
+  private currentState(a: { provenance: unknown; updatedAt: Date; createdAt?: Date; balanceObservedAt?: Date | null } & Record<string, unknown>, field: AccountField): FieldState | null {
     const raw = a[field];
     const empty = raw == null || raw === 0 || raw === '';
     const prov = ((a.provenance ?? {}) as Prov)[field];
     if (prov) return { value: raw, sourceType: prov.sourceType, reliability: prov.reliability, observedAt: new Date(prov.observedAt) };
-    return empty ? null : { value: raw, sourceType: 'MANUAL', reliability: SOURCE_RELIABILITY.MANUAL, observedAt: a.updatedAt };
+    // without provenance, when the value was last known: not updatedAt, which any unrelated edit moves forward and
+    // would make every older e-mail look stale
+    const known = (field === 'balance' ? a.balanceObservedAt : null) ?? a.createdAt ?? a.updatedAt;
+    return empty ? null : { value: raw, sourceType: 'MANUAL', reliability: SOURCE_RELIABILITY.MANUAL, observedAt: known };
   }
 
   /** Applies a batch of observations for one program. Idempotent per evidence hash. */

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import { Body, Controller, Delete, Get, Headers, HttpCode, Injectable, Module, Param, ParseUUIDPipe, Post, Query, UploadedFile, UseInterceptors, BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
@@ -212,9 +213,9 @@ export class LoyaltyIngestController {
   @Post('import/statement')
   @HttpCode(200)
   @ApiConsumes('multipart/form-data')
-  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, apply: { type: 'string', enum: ['true', 'false'] } } } })
+  @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, apply: { type: 'string', enum: ['true', 'false'] }, profileId: { type: 'string', description: 'whose statement it is, when several members hold the program' } } } })
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PDF_BYTES, files: 1, fields: 3 } }))
-  async statement(@CurrentUser() u: AuthUser, @UploadedFile() file?: Upload, @Body('apply') apply?: string) {
+  async statement(@CurrentUser() u: AuthUser, @UploadedFile() file?: Upload, @Body('apply') apply?: string, @Body('profileId') profileId?: string) {
     if (!file?.buffer?.length) throw new BadRequestException('Attach a PDF statement');
     let lines: string[];
     try {
@@ -232,7 +233,10 @@ export class LoyaltyIngestController {
       ...st.activity.map((x): ParsedObservation => ({ entity: 'ACCOUNT', field: 'activity', value: { kind: x.kind, points: x.points, occurredAt: x.occurredAt, balanceAfter: x.balanceAfter, note: x.description }, rule: 'statement.line', ruleConfidence: 90, observedAt: x.occurredAt })),
       ...st.extras,
     ];
-    const r = await this.ingest.apply({ userId: u.sub, programCode: st.program.programCode, sourceType: 'STATEMENT', method: 'statement-pdf', evidenceHash: evidenceHashOf('pdf', evidenceHashOf(file.buffer.toString('base64').slice(0, 200_000))), now: when }, observations);
+    // the same evidence as the e-mailed copy of this file (capture.service), so its lines are never logged twice
+    const fileHash = createHash('sha256').update(file.buffer).digest('hex');
+    const member = profileId && /^[0-9a-f-]{36}$/i.test(profileId) ? profileId : null;
+    const r = await this.ingest.apply({ userId: u.sub, profileId: member, programCode: st.program.programCode, sourceType: 'STATEMENT', method: 'statement-pdf', evidenceHash: evidenceHashOf('pdf', fileHash), memberDigits: st.memberDigits, now: when }, observations);
     return { applied: true, ...summary, result: r };
   }
 

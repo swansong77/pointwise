@@ -45,6 +45,8 @@ export interface ParsedStatement {
   validation: { status: StatementValidation; reasons: string[] };
   /** status, expiry and certificate observations printed on the statement */
   extras: ParsedObservation[];
+  /** the member number's last characters, when the statement prints it (masked or in full): tells two members' statements apart */
+  memberDigits: string | null;
   kind: LoyaltyMailKind;
   parserVersion: string;
 }
@@ -134,9 +136,13 @@ export function parseLoyaltyStatement(lines: string[], fallbackDate: Date): Pars
   }
 
   const when = periodEnd ?? fallbackDate;
-  const extras = parseLoyaltyText(program, '', text, when).observations.filter((o) => ['STATUS', 'CERTIFICATE'].includes(o.entity) || ['statusLevel', 'statusDeadline', 'expiresAt', 'expiringPoints'].includes(o.field));
+  const textRead = parseLoyaltyText(program, '', text, when);
+  const fullNumber = /\b(?:member(?:ship)?|account|rewards?)\s*(?:number|no\.?|#|id)\s*[:#]?\s*([A-Z0-9]{6,16})\b/i.exec(text)?.[1];
+  const memberDigits = textRead.memberDigits ?? (fullNumber && /\d{3}/.test(fullNumber) ? fullNumber.slice(-4).toUpperCase() : null);
+  const extras = textRead.observations.filter((o) => ['STATUS', 'CERTIFICATE'].includes(o.entity) || ['statusLevel', 'statusDeadline', 'expiresAt', 'expiringPoints'].includes(o.field));
   return {
     program,
+    memberDigits,
     periodStart,
     periodEnd,
     opening: open,

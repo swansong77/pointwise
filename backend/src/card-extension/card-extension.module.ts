@@ -7,7 +7,7 @@ import { Body, Controller, Get, Headers, HttpCode, Module, Post, UnauthorizedExc
 import { ApiExcludeController, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsDateString, IsInt, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { Public } from '../common/decorators';
 import { TokensService } from '../ai/ai.controller';
 import { SpendCoreModule } from '../spend/spend.module';
@@ -32,6 +32,7 @@ export class BenefitSnapshotDto {
   @ApiPropertyOptional({ description: 'last 4 or 5 digits of the card the page shows' }) @IsOptional() @Matches(/^\d{4,5}$/) lastFour?: string;
   @ApiProperty({ description: 'the visible text of the benefits page; parsed then discarded' }) @IsString() @MinLength(10) @MaxLength(60_000) text: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(64) pageHash?: string;
+  @ApiPropertyOptional({ description: 'When the extension read the page (ISO time); kept when at most a day old' }) @IsOptional() @IsDateString() capturedAt?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() preview?: boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() confirmMember?: boolean;
   @ApiPropertyOptional({ description: "the captured tab's path, no query string" }) @IsOptional() @Matches(/^\/[^?#\s]{0,200}$/) pagePath?: string;

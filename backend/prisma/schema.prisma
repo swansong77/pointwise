@@ -245,6 +245,8 @@ model Profile {
   householdId          String?
   nickname             String
   email                String?
+  /// other addresses this member's mail arrives at (a work address, an old Gmail): used to tell whose a forwarded e-mail is
+  emailAliases         String[]                 @default([])
   relationship         CardholderRelationship   @default(OTHER)
   birthYear            Int?
   /// self-reported credit score band (optional input to the next-card scorer; never sent to an AI provider)
@@ -776,6 +778,7 @@ enum InboundKind {
 enum InboundStatus {
   PROCESSED
   NEEDS_CARD // which card? (no or ambiguous last digits) — the user assigns it
+  NEEDS_MEMBER // whose? (a loyalty e-mail at a household-wide address, two members hold the program) — the user picks the member
   DUPLICATE
   REJECTED // sender not an allow-listed issuer, or failed authentication
 }
@@ -871,8 +874,13 @@ model InboundEmail {
   note             String?
   confirmationCode String?
   confirmationUrl  String?
+  /// sha-256 of the Message-ID (or sender, subject and date): a re-delivered message is recorded once
+  messageHash      String?       @db.VarChar(64)
+  /// NEEDS_MEMBER only: the parsed facts (program, observations, member digits) to apply once the member is chosen; never the body
+  pending          Json?
   user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, messageHash])
   @@index([userId, receivedAt])
 }
 
