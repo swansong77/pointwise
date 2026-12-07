@@ -47,7 +47,7 @@ export class LoyaltyAutomationService {
       this.householdMembers(userId),
       this.prisma.loyaltyAccount.findMany({
         where: { userId, active: true },
-        select: { id: true, profileId: true, accountLast4: true, balance: true, customName: true, provenance: true, program: { select: { code: true, name: true } }, currency: { select: { code: true, name: true } } },
+        select: { id: true, profileId: true, accountLast4: true, balance: true, customName: true, provenance: true, autoLogin: true, credentialMode: true, archived: true, dontUpdate: true, credential: { select: { id: true } }, program: { select: { code: true, name: true } }, currency: { select: { code: true, name: true } } },
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.loyaltyObservation.groupBy({ by: ['accountId'], where: { userId, outcome: { in: ['CONFLICT', 'PENDING'] }, resolvedAt: null }, _count: { _all: true } }),
@@ -73,6 +73,8 @@ export class LoyaltyAutomationService {
           lastObservedAt: seen?.observedAt ?? null,
           lastSource: seen?.sourceType ?? null,
           needsReview: review.get(a.id) ?? 0,
+          /** the member turned Auto-login on and stored the sign-in: the panel offers Fill sign-in (ADR-036) */
+          autoLogin: a.autoLogin && a.credentialMode === 'SERVER_VAULT' && !!a.credential && !a.archived && !a.dontUpdate,
         };
       }),
     };

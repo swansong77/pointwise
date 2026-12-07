@@ -14,6 +14,7 @@ import { checkCapture, isPlainHttp, normalizeServer, tokenLooksValid, type Captu
 import { activeServer, askAccess, captureOrigins, chromeApi, currentTab, loadSaved, readPage, sendCapture, serverOrigins, type Tab } from './actions.js';
 import { accountNote, defaultMember, fetchHousehold, memberFields, memberLabel, type HouseholdAccount, type HouseholdContext, type HouseholdMember } from './household.js';
 import { PROGRAMS } from './programs.generated.js';
+import { autoFill, fillLoginForm } from './autologin.js';
 import { learnableUrl, originsFor, refreshable, type RefreshStatus } from './refresh.js';
 import { cleanServers } from './servers.js';
 import { cleanAutoSettings } from './common/visit.js';
@@ -174,6 +175,7 @@ function renderPage() {
       ${!member ? '<p class="muted small">Load your household in Settings to choose whose account this is.</p>' : !accts.length ? `<p class="muted">${esc(accountNote(household, member, p))}</p>` : many ? `<fieldset class="field" style="border:0;padding:0;margin:0"><legend class="small muted">Which of ${esc(member.name)}'s accounts?</legend>${accts.map((a) => `<label class="check"><input type="radio" name="acct" value="${esc(a.accountId)}" ${a.accountId === chosenAccount ? 'checked' : ''}/> <span>${accountLine(a)}</span></label>`).join('')}</fieldset>` : `<p>${esc(member.name)}'s account: ${accountLine(accts[0])}</p>`}
       ${ack ? '' : `<label class="check"><input id="ack" type="checkbox"/> <span>Some programs' terms restrict automated tools. This reads only the page I am viewing, on my click.</span></label>`}
       <button class="primary" data-action="capture" ${member && !accts.length ? 'disabled' : ''}>Capture this page</button>
+      ${accts.find((a) => a.accountId === chosenAccount)?.autoLogin ? '<button class="secondary" data-action="fill" title="Fills the stored sign-in on this page; you press Sign in">Fill sign-in</button>' : ''}
       ${match.kind === 'linked' ? '<button class="secondary" data-action="unlink">Unlink this site</button>' : ''}
     </div>${result}`;
 }
@@ -203,6 +205,18 @@ function mismatchHtml(): string {
   return `<div class="card warn"><p>${esc(h.message)}</p>
     <div class="row-actions"><button class="primary" data-action="switch">Switch to ${esc(other ? memberLabel(other) : h.mismatch!.memberName)} and save</button>
     <button class="secondary" data-action="keep">Save to ${esc(h.who ? memberLabel(h.who) : 'this member')} anyway</button></div></div>`;
+}
+
+/** Auto-login (ADR-036): fill the stored sign-in on the program's own page; the member presses Sign in. */
+async function fillSignIn() {
+  if (match.kind !== 'program' && match.kind !== 'linked') return;
+  if (!server || !chosenAccount) return say('Connect to PointWise in Settings first.', 'error');
+  const granted = await askAccess(captureOrigins(server, match.program));
+  if (granted !== true) return say('Allow access to this site to fill the sign-in.', 'error');
+  const r = await autoFill(server, token, chosenAccount, tab, {
+    run: (tabId, login, password) => chromeApi().scripting.executeScript({ target: { tabId }, func: fillLoginForm, args: [login, password] }).then((x) => x[0]?.result as { filled: boolean; reason?: string } | undefined),
+  });
+  say(r.message, r.ok ? 'ok' : 'error');
 }
 
 async function capture() {
@@ -436,6 +450,7 @@ $('member').addEventListener('change', () => chooseMember($<HTMLSelectElement>('
 $('view-page').addEventListener('click', (e) => {
   const a = (e.target as HTMLElement).closest('button')?.dataset.action;
   if (a === 'capture') void capture();
+  else if (a === 'fill') void fillSignIn();
   else if (a === 'link') void linkSite();
   else if (a === 'unlink' && match.kind === 'linked') void unlink(match.link.host, match.link.memberId);
   else if (a === 'cancel') {

@@ -19,7 +19,7 @@ export interface ChromeApi {
   storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> }; onChanged: { addListener(f: (changes: Record<string, unknown>) => void): void } };
   runtime: { sendMessage(m: unknown): Promise<{ started?: boolean; reason?: string } | undefined>; getURL(p: string): string };
   tabs: { query(q: { active: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean }): Promise<Tab[]>; onActivated: { addListener(f: () => void): void }; onUpdated: { addListener(f: (id: number, info: { url?: string; status?: string }) => void): void } };
-  scripting: { executeScript(o: { target: { tabId: number }; func: () => string }): Promise<Array<{ result?: string }>> };
+  scripting: { executeScript<A extends unknown[], R>(o: { target: { tabId: number }; func: (...args: A) => R; args?: A }): Promise<Array<{ result?: R }>> };
   permissions: { request(p: { origins: string[] }): Promise<boolean>; contains(p: { origins: string[] }): Promise<boolean> };
   sidePanel?: { open(o: { windowId: number }): Promise<void> };
   windows: { getCurrent(): Promise<{ id?: number }> };
