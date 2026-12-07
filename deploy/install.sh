@@ -62,7 +62,7 @@ else
   say "Creating $PW_ENV_FILE with fresh secrets"
   umask 077
   cp "$PW_ROOT/deploy/production.env.example" "$PW_ENV_FILE"
-  for k in POSTGRES_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET INTERNAL_API_SECRET NEXTAUTH_SECRET TOKEN_ENC_KEY; do env_set "$k" "$(rand_hex 32)"; done
+  for k in POSTGRES_PASSWORD JWT_ACCESS_SECRET JWT_REFRESH_SECRET INTERNAL_API_SECRET NEXTAUTH_SECRET TOKEN_ENC_KEY CREDENTIAL_ENC_KEY; do env_set "$k" "$(rand_hex 32)"; done
   BACKUP_PASSPHRASE_NEW="$(rand_hex 16)"
   env_set BACKUP_PASSPHRASE "$BACKUP_PASSPHRASE_NEW"
   chmod 600 "$PW_ENV_FILE"

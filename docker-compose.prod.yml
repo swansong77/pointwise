@@ -23,6 +23,8 @@ x-backend-env: &backend-env
   JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env}
   INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?set INTERNAL_API_SECRET in .env}
   TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?set TOKEN_ENC_KEY in .env (32 or more characters)}
+  # stored program sign-ins (ADR-036); leave empty to keep the feature off
+  CREDENTIAL_ENC_KEY: ${CREDENTIAL_ENC_KEY:-}
   # the one public address, e.g. https://pointwise.example.com (no trailing slash)
   APP_URL: ${PW_PUBLIC_URL:?set PW_PUBLIC_URL in .env}
   CORS_ORIGINS: ${PW_PUBLIC_URL}

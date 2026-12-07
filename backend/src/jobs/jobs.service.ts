@@ -54,6 +54,7 @@ export type JobName =
   | "verify-offer-activation"
   | "scan-loyalty-expirations"
   | "snapshot-loyalty-balances"
+  | "refresh-point-values"
   | "refresh-loyalty"
   | "sync-orchestrate"
   | "loyalty-audit"
@@ -95,6 +96,7 @@ export const JOB_NAMES: JobName[] = [
   "loyalty-audit",
   "scan-loyalty-expirations",
   "snapshot-loyalty-balances",
+  "refresh-point-values",
   "offer-sync-due",
   "offer-sync-recover",
   "offer-audit-monthly",
@@ -227,6 +229,9 @@ export class JobsService {
         break;
       case "snapshot-loyalty-balances":
         created = (await this.loyaltyJobs?.snapshotBalances(now)) ?? 0;
+        break;
+      case "refresh-point-values":
+        created = (await this.loyaltyJobs?.refreshPointValues(now)) ?? 0;
         break;
       case "verify-offer-activation":
         created = (await this.offerJobs?.verifyActivations(now)) ?? 0;

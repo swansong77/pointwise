@@ -3,7 +3,7 @@ import { statfsSync, accessSync, constants } from 'fs';
 import { decryptSecret } from '../common/crypto';
 import { PrismaService } from '../common/prisma.service';
 import { ENV_CARRY, ENV_REVIEW } from '../domain/backup-format';
-import { SECRET_COLUMNS, foreignKeys } from '../domain/data-registry';
+import { SECRET_COLUMNS, SECRET_KEY_ENV, foreignKeys, secretKeyFor } from '../domain/data-registry';
 import { BackupService } from './backup.service';
 
 export interface Check {
@@ -23,7 +23,7 @@ export interface EnvRow {
   note: string;
 }
 
-const SECRET_NAMES = new Set(['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'INTERNAL_API_SECRET', 'NEXTAUTH_SECRET', 'INBOUND_EMAIL_SECRET', 'VAPID_PRIVATE_KEY', 'DATABASE_URL', 'REDIS_URL', 'TOKEN_ENC_KEY', 'BACKUP_PASSPHRASE']);
+const SECRET_NAMES = new Set(['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'INTERNAL_API_SECRET', 'NEXTAUTH_SECRET', 'INBOUND_EMAIL_SECRET', 'VAPID_PRIVATE_KEY', 'DATABASE_URL', 'REDIS_URL', 'TOKEN_ENC_KEY', 'CREDENTIAL_ENC_KEY', 'BACKUP_PASSPHRASE']);
 const NOTES: Record<string, string> = {
   JWT_ACCESS_SECRET: 'Same value keeps everyone signed in; a new value signs everyone out.',
   JWT_REFRESH_SECRET: 'Same value keeps refresh sessions working.',
@@ -45,6 +45,7 @@ const NOTES: Record<string, string> = {
   DATABASE_URL: 'Point at the new database.',
   REDIS_URL: 'Point at the new Redis.',
   TOKEN_ENC_KEY: 'May be different on the new server: backups re-encrypt secrets.',
+  CREDENTIAL_ENC_KEY: 'Stored program sign-ins (ADR-036). May be different on the new server: backups re-encrypt them.',
   BACKUP_PASSPHRASE: 'Needed for the nightly backup on the new server.',
 };
 
@@ -121,10 +122,10 @@ export class MigrationService {
           continue;
         }
         try {
-          decryptSecret(rows[0].v);
+          decryptSecret(rows[0].v, secretKeyFor(model));
           checks.push({ id: `secret-${model}-${c}`, label: `${model}.${c} decrypts`, status: 'ok', detail: 'A sample decrypted with this server\'s key.' });
         } catch {
-          checks.push({ id: `secret-${model}-${c}`, label: `${model}.${c} decrypts`, status: 'fail', detail: 'A sample did not decrypt with this server\'s TOKEN_ENC_KEY.' });
+          checks.push({ id: `secret-${model}-${c}`, label: `${model}.${c} decrypts`, status: 'fail', detail: `A sample did not decrypt with this server's ${SECRET_KEY_ENV[model] ?? 'TOKEN_ENC_KEY'}.` });
         }
       }
     }

@@ -65,6 +65,7 @@ export const SCHEDULE: Record<JobName, string> = {
   "scan-loyalty-expirations": "45 13 * * *",
   /** a balance snapshot per account on the 1st */
   "snapshot-loyalty-balances": "30 0 1 * *",
+  "refresh-point-values": "15 4 * * 1",
   /** syncs mailboxes for members with urgent due accounts; nudges about stale data */
   "refresh-loyalty": "10 * * * *",
   /** every 15 minutes: rebuilds the unified sync status and nudges what a connected channel can refresh (mailbox sync, sync-service hint, bank sync) */

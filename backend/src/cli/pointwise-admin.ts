@@ -14,8 +14,10 @@ import { MaintenanceService } from '../data/maintenance.service';
 import { MigrationService } from '../data/migration.service';
 import { RestoreService } from '../data/restore.service';
 import { UserBundleService } from '../data/user-bundle.service';
+import { LoyaltyCatalogService } from '../loyalty/loyalty-catalog.service';
+import { readCatalog } from '../domain/aw-catalog';
 
-@Module({ imports: [PrismaModule, DataCoreModule] })
+@Module({ imports: [PrismaModule, DataCoreModule], providers: [LoyaltyCatalogService] })
 class CliModule {}
 
 const USAGE = `pointwise-admin <command>
@@ -30,6 +32,10 @@ const USAGE = `pointwise-admin <command>
   export-user <email> <out> [--gzip]     write one member's data file
   import-user <email> <file> --mode merge|replace [--apply]
                                          preview (default) or apply a member's data file
+  catalog-import <file> [--apply]        merge an AwardWallet catalog capture into the program catalog (ADR-035);
+                                         preview by default. The file stays local: it is not in git.
+  catalog-map-accounts [--apply]         link accounts typed in by hand to catalog programs of the same name
+  catalog-values [<file>]                store AwardWallet's published point values (the feed, or a saved copy)
 
 Passphrase: PW_PASSPHRASE (or BACKUP_PASSPHRASE) in the environment.`;
 
@@ -93,6 +99,24 @@ async function main(): Promise<number> {
         const on = args[0] === 'on';
         if (!['on', 'off'].includes(args[0] ?? '')) throw new Error('maintenance on|off [reason]');
         print(await app.get(MaintenanceService).set(on, null, args.slice(1).join(' ') || undefined));
+        return 0;
+      }
+      case 'catalog-import': {
+        if (!args[0]) throw new Error('catalog-import <file> [--apply]');
+        const out = await app.get(LoyaltyCatalogService).importCatalog(readCatalog(JSON.parse(readFileSync(args[0], 'utf8'))), flag(args, '--apply'));
+        print({ ...out, links: flag(args, '--verbose') ? out.links : out.links.length });
+        if (!out.applied) print('Preview only: run again with --apply to write it.');
+        return 0;
+      }
+      case 'catalog-map-accounts': {
+        const out = await app.get(LoyaltyCatalogService).mapAccounts(flag(args, '--apply'));
+        print(out);
+        if (!out.applied) print('Preview only: run again with --apply to link them.');
+        return 0;
+      }
+      case 'catalog-values': {
+        const svc = app.get(LoyaltyCatalogService);
+        print(args[0] ? await svc.applyValues(JSON.parse(readFileSync(args[0], 'utf8'))) : { matched: await svc.refreshValues() });
         return 0;
       }
       case 'export-user': {

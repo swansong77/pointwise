@@ -46,8 +46,8 @@ model User {
   refreshTokens        RefreshToken[]
   wallet               Wallet?
   profiles             Profile[]
-  memberProfile        Profile?                @relation("ProfileLogin")
-  cashbackAccounts UserCashbackAccount[]
+  memberProfile        Profile?                 @relation("ProfileLogin")
+  cashbackAccounts     UserCashbackAccount[]
   household            Household?
   bankConnections      BankConnection[]
   emailInbox           EmailInbox?
@@ -92,6 +92,8 @@ model User {
   passkeys             Passkey[]
   statementImports     StatementImport[]
   loyaltyAccounts      LoyaltyAccount[]
+  programCredentials   ProgramCredential[]
+  credentialAudits     CredentialAudit[]
   loyaltyEvents        LoyaltyEvent[]
   loyaltyCertificates  LoyaltyCertificate[]
   eliteStatuses        EliteStatus[]
@@ -352,6 +354,14 @@ model RewardCurrency {
   policyVerified    Boolean               @default(false)
   accounts          LoyaltyAccount[]
   bonusRecords      TransferBonusRecord[]
+  /// the AwardWallet catalog entry for this currency (ADR-035)
+  awId              Int?                  @unique
+  awCode            String?               @unique
+  aliases           String[]              @default([])
+  domains           String[]              @default([])
+  popularity        Float                 @default(0)
+  awValueCents      Decimal?              @db.Decimal(6, 3)
+  awValueAt         DateTime?
 }
 
 model CreditCard {
@@ -397,20 +407,20 @@ model CreditCard {
   createdAt              DateTime          @default(now())
   updatedAt              DateTime          @updatedAt
 
-  issuer           Issuer                 @relation(fields: [issuerId], references: [id])
-  currency         RewardCurrency         @relation(fields: [currencyId], references: [id])
-  rewards          Reward[]
-  features         CardFeature[]
-  walletCards      WalletCard[]
-  productChangesFrom ProductChange[] @relation("ProductChangeFrom")
-  productChangesTo ProductChange[] @relation("ProductChangeTo")
-  offers           Offer[]
-  benefits         Benefit[]
-  dataSources      CardDataSource[]
-  proposals        CardChangeProposal[]
-  researchRuns     CardResearchRun[]
-  offerHistory     CardOffer[]
-  retentionReports RetentionOfferReport[]
+  issuer             Issuer                 @relation(fields: [issuerId], references: [id])
+  currency           RewardCurrency         @relation(fields: [currencyId], references: [id])
+  rewards            Reward[]
+  features           CardFeature[]
+  walletCards        WalletCard[]
+  productChangesFrom ProductChange[]        @relation("ProductChangeFrom")
+  productChangesTo   ProductChange[]        @relation("ProductChangeTo")
+  offers             Offer[]
+  benefits           Benefit[]
+  dataSources        CardDataSource[]
+  proposals          CardChangeProposal[]
+  researchRuns       CardResearchRun[]
+  offerHistory       CardOffer[]
+  retentionReports   RetentionOfferReport[]
 
   @@index([issuerId])
   @@index([name])
@@ -445,21 +455,21 @@ model Category {
 }
 
 model Merchant {
-  id            String        @id @default(uuid())
-  slug          String        @unique
+  id            String             @id @default(uuid())
+  slug          String             @unique
   name          String
   categoryId    String
   hosts         String[] // web domains, e.g. ["example.com"]
   /// other descriptors this merchant appears under on statements (AMZN MKTPLACE, UBR TECHNOLOGIES…)
-  aliases       String[]      @default([])
+  aliases       String[]           @default([])
   /// merchant category codes (ISO 18245)
-  mcc           String[]      @default([])
+  mcc           String[]           @default([])
   parentCompany String?
   industry      String?
   logoUrl       String?
-  isPopular     Boolean       @default(false)
-  createdAt     DateTime      @default(now())
-  category      Category      @relation(fields: [categoryId], references: [id])
+  isPopular     Boolean            @default(false)
+  createdAt     DateTime           @default(now())
+  category      Category           @relation(fields: [categoryId], references: [id])
   locations     Location[]
   rewards       Reward[]
   offers        Offer[]
@@ -1744,6 +1754,31 @@ enum LoyaltyKind {
   ENTERTAINMENT
   /// merchant rewards (Starbucks, Target Circle, CVS ExtraCare...)
   MERCHANT
+  /// rail programs (Amtrak Guest Rewards, Eurostar)
+  TRAIN
+  /// a card issuer's own rewards (catalog category Credit Cards) when it is not a bank currency in the registry
+  CARD_REWARDS
+  SURVEY
+  PARKING
+  ACTIVITY
+}
+
+/// Where a catalog program came from: PointWise's own registry, or the AwardWallet catalog (ADR-035).
+enum ProgramOrigin {
+  POINTWISE
+  AWARDWALLET
+}
+
+/// How PointWise gets an account's sign-in for refreshing it (ADR-036).
+enum CredentialMode {
+  /// the member's own browser and the extension (default; nothing stored)
+  EXTENSION
+  /// encrypted on the PointWise server, for PointWise Sync runs and extension auto-login
+  SERVER_VAULT
+  /// balances from forwarded program e-mails
+  EMAIL
+  /// typed in by the member
+  MANUAL
 }
 
 /// Airline / hotel loyalty program (catalog, admin-curated).
@@ -1769,6 +1804,24 @@ model LoyaltyProgram {
   certificates     LoyaltyCertificate[]
   statuses         EliteStatus[]
   bonusRecords     TransferBonusRecord[]
+  /// catalog metadata (ADR-035): category, other names, sites, how AwardWallet can update it
+  origin           ProgramOrigin         @default(POINTWISE)
+  awId             Int?                  @unique
+  awCode           String?               @unique
+  displayName      String?
+  shortName        String?
+  /// other names people search for (from the catalog's keywords)
+  aliases          String[]              @default([])
+  /// the program's sites (from the catalog's keywords)
+  domains          String[]              @default([])
+  /// 0–100, for the popular grid
+  popularity       Float                 @default(0)
+  /// update methods the catalog lists for it: server, extension, browser
+  syncModes        String[]              @default([])
+  corporate        Boolean               @default(false)
+  /// AwardWallet's published value per point (attribution required, see docs/awardwallet-parity-spec.md)
+  awValueCents     Decimal?              @db.Decimal(6, 3)
+  awValueAt        DateTime?
 }
 
 /// Bank currency → loyalty program transfer (ratio, timing, current bonus).
@@ -2301,9 +2354,67 @@ model LoyaltyAccount {
   refreshPriority         RefreshPriority      @default(NORMAL)
   observations            LoyaltyObservation[]
   syncRuns                LoyaltySyncRun[]
+  /// moved out of the active list but kept, with its history (AwardWallet's Archived)
+  archived                Boolean              @default(false)
+  /// the member says these points do not expire (no expiry alerts)
+  doNotExpire             Boolean              @default(false)
+  /// refresh this account on PointWise's schedule (Background updating)
+  backgroundUpdating      Boolean              @default(true)
+  /// never refresh this account; balances only by hand (Don't update)
+  dontUpdate              Boolean              @default(false)
+  /// let the extension sign in with the stored sign-in (needs SERVER_VAULT)
+  autoLogin               Boolean              @default(false)
+  credentialMode          CredentialMode       @default(EXTENSION)
+  /// Balance Watch: an expected transfer to watch for, checked more often until it lands
+  watchStartedAt          DateTime?
+  watchSource             String?              @db.VarChar(80)
+  watchExpectedPoints     Int?
+  watchRequestedAt        DateTime?
+  /// points the member is saving towards
+  goalPoints              Int?
+  credential              ProgramCredential?
+  credentialAudits        CredentialAudit[]
 
   @@index([userId])
   @@index([profileId])
+}
+
+/// A program sign-in stored for one account (ADR-036). AES-256-GCM under CREDENTIAL_ENC_KEY; never logged or returned
+/// except to the owner after re-entering their PointWise password.
+model ProgramCredential {
+  id          String         @id @default(uuid())
+  userId      String
+  accountId   String         @unique
+  loginEnc    String
+  /// the program's second and third sign-in fields (a last name, a PIN), when it has them
+  login2Enc   String?
+  login3Enc   String?
+  passwordEnc String
+  /// shown in the form: the sign-in with all but its last 4 characters hidden
+  loginMasked String         @db.VarChar(40)
+  lastUsedAt  DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account     LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+/// Every save, reveal, use and removal of a stored program sign-in.
+model CredentialAudit {
+  id        String         @id @default(uuid())
+  userId    String
+  accountId String
+  /// SAVE, REVEAL, REVEAL_DENIED, SYNC_USE, AUTOLOGIN_USE, DELETE
+  action    String         @db.VarChar(20)
+  actor     String         @db.VarChar(40)
+  at        DateTime       @default(now())
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account   LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@index([userId, at])
+  @@index([accountId])
 }
 
 /// Every balance change (and monthly snapshots): the history behind charts, and the redeemed / expired / transferred totals.
@@ -2612,35 +2723,35 @@ enum OfferSyncCadence {
 
 /// One issuer login (or other source) for one household member. Credentials are encrypted (AES-256-GCM), write-only through the API and never logged.
 model OfferAccount {
-  id               String              @id @default(uuid())
-  userId           String
-  profileId        String?
-  issuerId         String
-  holderLabel      String
-  connectorKind    OfferConnectorKind  @default(MANUAL)
-  mfaMethod        OfferMfaMethod      @default(NONE)
-  lastLoginAt      DateTime?
-  lastSyncAt       DateTime?
-  syncHealth       OfferSyncHealth     @default(DISABLED)
-  failedLogins     Int                 @default(0)
-  lockedAt         DateTime?
-  lastError        String?
+  id              String              @id @default(uuid())
+  userId          String
+  profileId       String?
+  issuerId        String
+  holderLabel     String
+  connectorKind   OfferConnectorKind  @default(MANUAL)
+  mfaMethod       OfferMfaMethod      @default(NONE)
+  lastLoginAt     DateTime?
+  lastSyncAt      DateTime?
+  syncHealth      OfferSyncHealth     @default(DISABLED)
+  failedLogins    Int                 @default(0)
+  lockedAt        DateTime?
+  lastError       String?
   /// per-account opt-in to server-side login, with the time the member acknowledged the terms risk
-  automationOptIn  Boolean             @default(false)
-  optInAckAt       DateTime?
-  cadence          OfferSyncCadence    @default(DAILY)
+  automationOptIn Boolean             @default(false)
+  optInAckAt      DateTime?
+  cadence         OfferSyncCadence    @default(DAILY)
   /// local hour (0-23) of the scheduled run, default 2 AM
-  syncHour         Int                 @default(2)
-  timezone         String              @default("America/New_York")
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
-  user             User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  profile          Profile?            @relation(fields: [profileId], references: [id], onDelete: SetNull)
-  issuer           Issuer              @relation(fields: [issuerId], references: [id])
-  cards            OfferAccountCard[]
-  items            OfferSnapshotItem[]
-  snapshots        OfferSnapshot[]
-  runs             OfferSyncRun[]
+  syncHour        Int                 @default(2)
+  timezone        String              @default("America/New_York")
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  user            User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile         Profile?            @relation(fields: [profileId], references: [id], onDelete: SetNull)
+  issuer          Issuer              @relation(fields: [issuerId], references: [id])
+  cards           OfferAccountCard[]
+  items           OfferSnapshotItem[]
+  snapshots       OfferSnapshot[]
+  runs            OfferSyncRun[]
 
   @@index([userId])
   @@index([issuerId])
@@ -3101,42 +3212,42 @@ enum CashbackKind {
 
 /// A cash-back or points shopping site (Rakuten, TopCashback, an airline portal, ...). One shared list for the server, kept by the administrator.
 model CashbackSite {
-  id            String       @id @default(uuid())
+  id               String                @id @default(uuid())
   /// the value PortalRate.portal holds
-  code          String       @unique
-  name          String
-  kind          CashbackKind @default(CASHBACK)
-  homeUrl       String
+  code             String                @unique
+  name             String
+  kind             CashbackKind          @default(CASHBACK)
+  homeUrl          String
   /// where a store page lives, with {slug} (the merchant's short name) or {host} (its web address); used only to read public rates
   storeUrlTemplate String?
   /// what one point is worth, in cents (points sites only)
-  pointCents    Decimal?     @db.Decimal(6, 3)
-  notes         String?
-  isActive      Boolean      @default(true)
+  pointCents       Decimal?              @db.Decimal(6, 3)
+  notes            String?
+  isActive         Boolean               @default(true)
   /// the administrator lets PointWise read this site's public store pages for rates
-  autoRead      Boolean      @default(false)
+  autoRead         Boolean               @default(false)
   // status: a light check of the public home page, and how the last rate read went
-  lastCheckedAt DateTime?
-  reachable     Boolean?
-  httpStatus    Int?
-  lastError     String?
-  lastOkAt      DateTime?
-  failures      Int          @default(0)
-  lastReadAt    DateTime?
-  lastReadNote  String?
+  lastCheckedAt    DateTime?
+  reachable        Boolean?
+  httpStatus       Int?
+  lastError        String?
+  lastOkAt         DateTime?
+  failures         Int                   @default(0)
+  lastReadAt       DateTime?
+  lastReadNote     String?
   /// automatic reads that failed in a row; reading stops by itself after a few
-  readFailures  Int          @default(0)
-  createdAt     DateTime     @default(now())
-  updatedAt     DateTime     @updatedAt
-  accounts      UserCashbackAccount[]
+  readFailures     Int                   @default(0)
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+  accounts         UserCashbackAccount[]
 }
 
 /// A cash-back site a household member has an account on. No credentials are ever stored.
 model UserCashbackAccount {
-  id        String       @id @default(uuid())
-  userId    String
-  profileId String
-  siteId    String
+  id               String        @id @default(uuid())
+  userId           String
+  profileId        String
+  siteId           String
   /// balances the member reports or imports (no site is ever logged into)
   balanceCents     Int           @default(0)
   pendingCents     Int           @default(0)
@@ -3145,10 +3256,10 @@ model UserCashbackAccount {
   expiresAt        DateTime?
   balanceUpdatedAt DateTime?
   balanceSource    LoyaltySource @default(MANUAL)
-  createdAt DateTime     @default(now())
-  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  profile   Profile      @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  site      CashbackSite @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  createdAt        DateTime      @default(now())
+  user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile          Profile       @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  site             CashbackSite  @relation(fields: [siteId], references: [id], onDelete: Cascade)
 
   @@unique([profileId, siteId])
   @@index([userId])
@@ -3214,28 +3325,28 @@ model SyncReceipt {
 /// A connection made through the separate BenefitSync service (docs/benefitsync-architecture.md): a wallet card's
 /// benefits, an offer account's offers, or both. Only remote ids and status; no credentials, no tokens.
 model BenefitSyncLink {
-  id             String    @id @default(uuid())
-  userId         String
-  profileId      String
+  id               String    @id @default(uuid())
+  userId           String
+  profileId        String
   /// the PointWise offer account BenefitSync's offers feed (connectorKind BENEFITSYNC)
-  offerAccountId String?
-  remoteMemberId String    @db.VarChar(64)
-  remoteLinkId   String    @db.VarChar(64)
-  provider       String    @db.VarChar(40)
+  offerAccountId   String?
+  remoteMemberId   String    @db.VarChar(64)
+  remoteLinkId     String    @db.VarChar(64)
+  provider         String    @db.VarChar(40)
   /// API | EMAIL | AGENT
-  tier           String    @db.VarChar(8)
-  status         String    @default("PENDING_CONSENT") @db.VarChar(20)
+  tier             String    @db.VarChar(8)
+  status           String    @default("PENDING_CONSENT") @db.VarChar(20)
   /// what the member allowed on BenefitSync's page (ADD_OFFERS)
-  permissions    String[]  @default([])
-  notice         String?   @db.VarChar(300)
-  actionUrl      String?   @db.VarChar(600)
-  lastEventAt    DateTime?
-  lastSnapshotHash String?  @db.VarChar(64)
-  lastResultAt   DateTime?
-  lastCheckedAt  DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissions      String[]  @default([])
+  notice           String?   @db.VarChar(300)
+  actionUrl        String?   @db.VarChar(600)
+  lastEventAt      DateTime?
+  lastSnapshotHash String?   @db.VarChar(64)
+  lastResultAt     DateTime?
+  lastCheckedAt    DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, remoteLinkId])
   @@index([remoteMemberId])
@@ -3265,17 +3376,16 @@ model SyncPrompt {
 
 /// A wallet card known to BenefitSync (its benefits are tracked there).
 model BenefitSyncCard {
-  id            String   @id @default(uuid())
-  userId        String
-  walletCardId  String   @unique
-  remoteCardId  String   @db.VarChar(64)
-  remoteMemberId String  @db.VarChar(64)
-  createdAt     DateTime @default(now())
+  id             String   @id @default(uuid())
+  userId         String
+  walletCardId   String   @unique
+  remoteCardId   String   @db.VarChar(64)
+  remoteMemberId String   @db.VarChar(64)
+  createdAt      DateTime @default(now())
 
   @@index([remoteCardId])
   @@index([userId])
 }
-
 
 // ───────────────────────────── Unified sync status ─────────────────────────────
 
@@ -3283,34 +3393,34 @@ model BenefitSyncCard {
 /// is kept current. Derived from the channels' own records (observations, usages, offer runs, imports, sync-service
 /// links) by SyncStatusService; the orchestrator adds dispatch attempts and backoff. Holds no balances and no page text.
 model SyncTarget {
-  id           String    @id @default(uuid())
-  userId       String
-  profileId    String?
+  id            String    @id @default(uuid())
+  userId        String
+  profileId     String?
   /// LOYALTY_ACCOUNT | CARD_CREDITS | CARD_OFFERS | CARD_STATEMENT
-  kind         String    @db.VarChar(16)
+  kind          String    @db.VarChar(16)
   /// "<kind>:<id>" (loyalty account, wallet card or offer account)
-  key          String    @db.VarChar(80)
-  label        String    @db.VarChar(120)
+  key           String    @db.VarChar(80)
+  label         String    @db.VarChar(120)
   /// the catalog program (loyalty) or issuer (cards) code, so the browser extensions can match a site to it
-  code         String?   @db.VarChar(40)
-  lastSyncedAt DateTime?
+  code          String?   @db.VarChar(40)
+  lastSyncedAt  DateTime?
   /// API | AGENT | EXTENSION | EMAIL | STATEMENT | BANK | MANUAL
-  lastSource   String?   @db.VarChar(12)
-  nextSyncAt   DateTime?
+  lastSource    String?   @db.VarChar(12)
+  nextSyncAt    DateTime?
   /// OK | DUE | QUEUED | RUNNING | NEEDS_USER | CONFLICT | FAILED
-  status       String    @default("DUE") @db.VarChar(12)
+  status        String    @default("DUE") @db.VarChar(12)
   /// the best way it can be refreshed: SYNC_SERVICE | MAILBOX | BANK | EXTENSION | MANUAL
-  channel      String    @db.VarChar(14)
+  channel       String    @db.VarChar(14)
   /// what the member must do: SIGN_IN | TWO_FACTOR | PICK_MEMBER | PICK_CARD | OPEN_PAGE | RESOLVE_CONFLICT | CONNECT
-  actionKind   String?   @db.VarChar(18)
-  actionText   String?   @db.VarChar(300)
-  actionUrl    String?   @db.VarChar(600)
-  attempts     Int       @default(0)
+  actionKind    String?   @db.VarChar(18)
+  actionText    String?   @db.VarChar(300)
+  actionUrl     String?   @db.VarChar(600)
+  attempts      Int       @default(0)
   lastAttemptAt DateTime?
-  lastError    String?   @db.VarChar(300)
-  updatedAt    DateTime  @updatedAt
-  createdAt    DateTime  @default(now())
-  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lastError     String?   @db.VarChar(300)
+  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime  @default(now())
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, key])
   @@index([status, nextSyncAt])

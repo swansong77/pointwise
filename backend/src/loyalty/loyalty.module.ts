@@ -10,6 +10,9 @@ import { NotificationsModule, NotificationsService } from '../notifications/noti
 import { alertText, alertThreshold } from '../domain/loyalty-expiration';
 import { certState, isLive } from '../domain/loyalty-assets';
 import { expiryPriority } from '../domain/loyalty-expiry-dashboard';
+import { CatalogQuery, CredentialDto, RevealDto } from './loyalty.dto';
+import { LoyaltyCatalogService } from './loyalty-catalog.service';
+import { LoyaltyCredentialsService } from './loyalty-credentials.service';
 import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, ProgramCreditDto, ProgramCreditQuery, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
 import { CreditInfo, LoyaltyService } from './loyalty.service';
 import { LoyaltyIngestModule } from './loyalty-ingest.service';
@@ -30,10 +33,34 @@ export class LoyaltyController {
   constructor(
     private readonly svc: LoyaltyService,
     private readonly benefits: BenefitAuditService,
+    private readonly catalogs: LoyaltyCatalogService,
+    private readonly credentials: LoyaltyCredentialsService,
   ) {}
 
   @Get('programs') programs() {
     return this.svc.registry();
+  }
+
+  /** The "Add a program" dialog: search over names, other names and sites; one category; the popular grid. */
+  @Get('catalog') catalog(@Query() q: CatalogQuery) {
+    return this.catalogs.catalog(q.q ?? '', q.category, q.limit ?? 60);
+  }
+
+  // a stored program sign-in (ADR-036): never returned except by reveal, after the PointWise password
+  @Get('accounts/:id/credential') credential(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.credentials.status(u.sub, id);
+  }
+  @Put('accounts/:id/credential') saveCredential(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CredentialDto) {
+    return this.credentials.save(u.sub, id, dto);
+  }
+  @Delete('accounts/:id/credential') @HttpCode(204) removeCredential(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.credentials.remove(u.sub, id);
+  }
+  @Post('accounts/:id/credential/reveal') @HttpCode(200) revealCredential(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: RevealDto) {
+    return this.credentials.reveal(u.sub, id, dto.password);
+  }
+  @Get('accounts/:id/credential/audit') credentialAudit(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.credentials.auditLog(u.sub, id);
   }
 
   // accounts
@@ -202,7 +229,20 @@ export class LoyaltyController {
 @UseGuards(RolesGuard)
 @Controller('admin/loyalty')
 export class LoyaltyAdminController {
-  constructor(private readonly svc: LoyaltyService) {}
+  constructor(
+    private readonly svc: LoyaltyService,
+    private readonly catalogs: LoyaltyCatalogService,
+  ) {}
+
+  /** Accounts typed in by hand whose name is now a catalog program: a dry run unless apply=true. */
+  @Post('catalog/map-accounts') @HttpCode(200) mapAccounts(@Query('apply') apply?: string) {
+    return this.catalogs.mapAccounts(apply === 'true');
+  }
+
+  /** Fetch AwardWallet's published point values now (otherwise weekly). */
+  @Post('catalog/values') @HttpCode(200) refreshValues() {
+    return this.catalogs.refreshValues().then((matched) => ({ matched }));
+  }
 
   /** Record a transfer bonus seen in the wild, so history and averages improve. */
   @Put('bonus-records') record(@Body() dto: BonusRecordDto) {
@@ -217,7 +257,13 @@ export class LoyaltyJobsService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly svc: LoyaltyService,
+    private readonly catalogs: LoyaltyCatalogService,
   ) {}
+
+  /** Weekly: AwardWallet's published point values (free feed, attribution shown wherever the values appear). */
+  refreshPointValues(now: Date): Promise<number> {
+    return this.catalogs.refreshValues(now);
+  }
 
   /** Alerts at 365 / 180 / 90 / 60 / 30 / 14 / 7 / 1 days for points, certificates, memberships and status. Returns alerts created. */
   async scanExpirations(now: Date): Promise<number> {
@@ -296,7 +342,7 @@ export class LoyaltyJobsService {
 export { certState };
 
 /** Providers only (no controllers): shared by the API, the worker and the AI tools. */
-@Module({ imports: [NotificationsModule, LoyaltyIngestModule], providers: [LoyaltyService, LoyaltyJobsService], exports: [LoyaltyService, LoyaltyJobsService, LoyaltyIngestModule] })
+@Module({ imports: [NotificationsModule, LoyaltyIngestModule], providers: [LoyaltyService, LoyaltyJobsService, LoyaltyCatalogService, LoyaltyCredentialsService], exports: [LoyaltyService, LoyaltyJobsService, LoyaltyCatalogService, LoyaltyCredentialsService, LoyaltyIngestModule] })
 export class LoyaltyCoreModule {}
 
 @Module({ imports: [LoyaltyCoreModule, BenefitAuditModule], controllers: [LoyaltyController, LoyaltyAdminController] })

@@ -21,3 +21,4 @@ process.env.CARD_SOURCE_MIN_INTERVAL_MS ??= '0';
 process.env.INBOUND_EMAIL_DOMAIN ??= 'in.pointwise.test';
 process.env.INBOUND_EMAIL_SECRET ??= 'inbound-test-secret-0123456789';
 process.env.INBOUND_AUTHSERV_ID ??= 'mx.pointwise.test';
+process.env.CREDENTIAL_ENC_KEY ??= "integration-credential-key-0123456789abcdef";

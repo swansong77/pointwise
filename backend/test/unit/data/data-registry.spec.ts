@@ -89,3 +89,13 @@ describe('data registry against the real schema', () => {
     expect(importableColumns(models.find((m) => m.name === 'User')!)).not.toContain('role');
   });
 });
+
+describe('secret keys per model', () => {
+  it('stored program sign-ins use CREDENTIAL_ENC_KEY; everything else TOKEN_ENC_KEY', async () => {
+    const { secretKeyFor } = await import('../../../src/domain/data-registry');
+    expect(secretKeyFor('ProgramCredential', { CREDENTIAL_ENC_KEY: 'k'.repeat(32) })).toBe('k'.repeat(32));
+    expect(secretKeyFor('ProgramCredential', {})).toBeUndefined();
+    expect(secretKeyFor('LoyaltyAccount', { CREDENTIAL_ENC_KEY: 'x' })).toBeUndefined();
+    expect(secretKeyFor('Mailbox')).toBeUndefined();
+  });
+});

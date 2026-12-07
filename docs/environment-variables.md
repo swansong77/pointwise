@@ -75,6 +75,9 @@ Run `bash start.sh --fresh-secrets` or `bash scripts/setup.sh` on a fresh machin
 | `INTERNAL_API_SECRET` | yes | `dev-internal-secret-change-me` | Proves to the API that a request comes from the web app's server (OAuth exchange, sign-in throttling). It must match in both |
 | `NEXTAUTH_SECRET` | yes (web) | `dev-nextauth-secret-…` | Encrypts the web app's session cookie |
 | `TOKEN_ENC_KEY` | yes | `dev-token-encryption-key-…` | AES-256-GCM key for secrets at rest: bank tokens, mailbox tokens, and secrets inside backups (at least 32 characters). **Never change it once there is data** |
+| `CREDENTIAL_ENC_KEY` | no | `dev-credential-encryption-key-…` (dev only) | AES-256-GCM key for stored program sign-ins (ADR-036), separate from `TOKEN_ENC_KEY` (at least 32 characters). Empty turns stored sign-ins off. Backups re-encrypt them; never change it in place once sign-ins are stored |
+| `AW_VALUES_DISABLED` | no | unset | `true` stops the weekly fetch of AwardWallet's published point values |
+| `AW_VALUES_URL` | no | AwardWallet's feed | Another address for the point values feed (a saved copy) |
 | `RATE_LIMIT_PER_MIN` | no | `100` | Requests per minute per client |
 | `AUTH_RATE_LIMIT_PER_MIN` | no | `30` | Sign-in and sign-up requests per minute per client |
 | `LOGIN_FREE_TRIES`, `LOGIN_MAX_DELAY_SEC` | no | `5`, `900` | Wrong passwords allowed before waits start, and the longest wait, per account |

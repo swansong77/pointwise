@@ -1,3 +1,4 @@
+import { AUTOLOGIN_SCOPE } from './loyalty-credentials.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import { PrismaService } from '../common/prisma.service';
@@ -257,11 +258,11 @@ export class LoyaltyAutomationService {
   }
 
   /** A token that can only post loyalty snapshots; shown once, never stored in the clear. */
-  async createToken(userId: string, name: string, expiresInDays = 90) {
+  async createToken(userId: string, name: string, expiresInDays = 90, autoLogin = false) {
     const active = await this.prisma.personalAccessToken.count({ where: { userId, revokedAt: null, scopes: { has: EXTENSION_SCOPE } } });
     if (active >= 5) throw new NotFoundException('Maximum of 5 active extension tokens');
     const token = PAT_PREFIX + randomBytes(32).toString('base64url');
-    const row = await this.prisma.personalAccessToken.create({ data: { userId, name, prefix: token.slice(0, PAT_PREFIX.length + 6), tokenHash: hashToken(token), scopes: [EXTENSION_SCOPE], expiresAt: new Date(Date.now() + expiresInDays * DAY) } });
+    const row = await this.prisma.personalAccessToken.create({ data: { userId, name, prefix: token.slice(0, PAT_PREFIX.length + 6), tokenHash: hashToken(token), scopes: autoLogin ? [EXTENSION_SCOPE, AUTOLOGIN_SCOPE] : [EXTENSION_SCOPE], expiresAt: new Date(Date.now() + expiresInDays * DAY) } });
     return { id: row.id, name: row.name, token, expiresAt: row.expiresAt, scopes: row.scopes };
   }
 

@@ -255,3 +255,37 @@ Format: Context · Options · Decision · Consequences · Status. Evidence and i
 - **Declined from AwardWallet:** server-driven remote control of the browser, cookie and storage export, recording a site's network traffic, CAPTCHA answers, and content scripts on every site.
 - **Status:** accepted (user-confirmed approach, 2026-12-06).
 
+
+## ADR-035 — The program catalog is merged with AwardWallet's; point values from AwardWallet's open feed (amends the card refresh engine's "no copying" rule)
+- **Context:** PointWise knew about 80 programs, spread over four code files. AwardWallet's "Add Award Program to Track" page embeds its whole catalog: 592 programs in 12 categories, with other names, sites and update methods ([awardwallet-parity-spec.md](awardwallet-parity-spec.md)). AwardWallet also publishes average point values as an open feed whose license allows use with attribution.
+- **Decision (user-confirmed, 2026-12-07):**
+  1. **Catalog.** This install may use a capture of AwardWallet's catalog. The capture is a local file (`backend/data/awardwallet-catalog.json`, git-ignored) because the repository is public: the catalog is not redistributed. `pointwise-admin catalog-import <file> [--apply]` merges it:
+     - entries that are PointWise programs or bank currencies are **linked** (a known-code table, then name matching), keeping PointWise's name, value and expiry policy;
+     - the rest are **added** with category, other names, sites, popularity and update methods, and expiry policy UNKNOWN.
+     
+     Logos and art are not copied. Per-program expiry rules and elite tiers were not captured.
+  2. **New kinds:** TRAIN, CARD_REWARDS, SURVEY, PARKING, ACTIVITY (AwardWallet's categories).
+  3. **Accounts typed in by hand** whose name is now a catalog program are linked by `catalog-map-accounts`, a dry run unless `--apply`. Nothing is deleted and balances are unchanged.
+  4. **Values.** The weekly `refresh-point-values` job reads `loyalty.awardwallet.com/v1/point-mile-values/list` (free, no key). The value shown for an account is the account's own value, then the member's, then AwardWallet's, then the program default. Wherever these values appear, PointWise shows *"Point and mile values are calculated and managed by AwardWallet."* with a link to awardwallet.com/point-mile-values.
+- **Unchanged:** nothing is fetched from AwardWallet with the member's session at run time. The catalog import is a one-off local file, and values come from the public feed.
+- **Status:** accepted (user-confirmed approach, 2026-12-07).
+
+## ADR-036 — Program sign-ins may be stored on the PointWise server (amends ADR-019, ADR-031, ADR-034)
+- **Context:** AwardWallet's edit form keeps each program's sign-in, for its own updating and for auto-login. Until now PointWise held no program passwords.
+- **Decision (user-confirmed, 2026-12-07):**
+  1. **Opt-in per account.** A sign-in (login, up to two extra fields, password) is stored in `ProgramCredential`. It is encrypted with AES-256-GCM under `CREDENTIAL_ENC_KEY`, separate from `TOKEN_ENC_KEY`. Without that key the feature is off.
+  2. **Where a sign-in goes.** Only to:
+     - the **owner**, after they re-enter their PointWise password. Five wrong tries in 15 minutes lock reveal.
+     - the **extension**, for auto-login. This needs a `loyalty:autologin` token, which is only issued when asked for, and Auto-login on for that account. The extension fills the program's own sign-in form in the member's browser.
+     - **PointWise Sync runs** for the account (the handoff is wired in Phase 4).
+     
+     The edit form shows only the masked login.
+  3. **Audit.** Every save, reveal, refused reveal, use and removal goes to `CredentialAudit`, and the owner can see it.
+  4. **Never:**
+     - for Chase or Capital One (their terms);
+     - for an archived account, or one set to Don't update;
+     - in logs, API lists or a member's own data export.
+     
+     A system backup keeps the sign-ins, re-encrypted under the restoring server's `CREDENTIAL_ENC_KEY`.
+- **Unchanged:** PointWise's server never signs in to a program site itself, never solves a CAPTCHA, and never automates Chase or Capital One. Household-member scoping applies to every route.
+- **Status:** accepted (user-confirmed approach, 2026-12-07).
