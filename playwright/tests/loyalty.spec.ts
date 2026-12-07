@@ -15,7 +15,7 @@ test.describe('Loyalty assets', () => {
   test('LY-01 add a custom account, see its expiration risk and record activity', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    await page.goto('/loyalty');
+    await page.goto('/loyalty?tab=overview');
     await expect(page.getByTestId('loyalty')).toBeVisible();
     await expect(page.getByText('Nothing tracked yet')).toBeVisible();
 
@@ -86,7 +86,7 @@ test.describe('Loyalty assets', () => {
     await page.getByTestId('certificate-row').filter({ hasText: 'IHG free night' }).getByRole('button', { name: 'Mark used' }).click();
     await expect(page.getByTestId('certificate-row').filter({ hasText: 'IHG free night' })).toContainText('used');
     // valuation is part of the Loyalty overview now
-    await page.goto('/loyalty#valuation');
+    await page.goto('/loyalty?tab=overview#valuation');
     await expect(page.getByTestId('loyalty-overview')).toContainText('Recovered');
     await expect(page.getByTestId('loyalty-overview')).toContainText('$480');
     await expect(page.getByTestId('valuation')).toBeVisible();
@@ -124,7 +124,7 @@ test.describe('Loyalty assets', () => {
     await request.post('/api/v1/loyalty/accounts', { headers: H(u.token), data: { profileId, customName: 'Sky Club Miles', customKind: 'AIRLINE', customCentsPerPoint: 1.5, balance: 90_000, expiresAt: new Date(Date.now() + 20 * DAY).toISOString() } });
     // expirations are part of the Loyalty overview now; a hash-only change is not a new page load, so reload to see
     // the account created through the API after the first visit
-    await page.goto('/loyalty#expirations');
+    await page.goto('/loyalty?tab=overview#expirations');
     await page.reload();
     const item = page.getByTestId('expiration-item').filter({ hasText: 'Sky Club Miles' });
     await expect(item).toContainText('High risk');
@@ -144,7 +144,7 @@ test.describe('Loyalty assets', () => {
     await expect(page.getByTestId('award-travel')).toBeVisible();
     // a custom program has no transfer routes; the plan says so instead of inventing one
     await expect(page.getByText(/No program in reach|Best/i).first()).toBeVisible();
-    await page.goto('/loyalty#by-member');
+    await page.goto('/loyalty?tab=overview#by-member');
     await expect(page.getByTestId('household')).toContainText('Points Combined');
     await expect(page.getByTestId('household-members')).toContainText('90,000');
   });

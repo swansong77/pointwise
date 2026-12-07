@@ -42,7 +42,7 @@ test.describe('Loyalty Membership Tracker', () => {
     await page.getByTestId('loyalty-import').getByRole('button', { name: 'Preview the file' }).click();
     await expect(page.getByTestId('loyalty-tab-LOYALTY')).toContainText('0 new, 0 updated, 2 duplicate');
 
-    await page.goto('/loyalty');
+    await page.goto('/loyalty?tab=overview');
     await expect(page.getByTestId('loyalty-summary')).toContainText('Hilton Honors');
     await expect(page.getByTestId('loyalty-summary')).toContainText('AAdvantage');
 
