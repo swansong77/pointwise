@@ -112,6 +112,8 @@ Run `bash start.sh --fresh-secrets` or `bash scripts/setup.sh` on a fresh machin
 | `MAILBOX_ALLOW_PRIVATE_HOSTS` | no | `false` | Development only: allow IMAP hosts on private networks (blocked to prevent SSRF) |
 | `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` | no | empty | Read-only Gmail connection for importing statements and alerts (your own free app registration) |
 | `MICROSOFT_OAUTH_CLIENT_ID`, `MICROSOFT_OAUTH_CLIENT_SECRET` | no | empty | The same for Outlook |
+| `SYNC_ORCHESTRATOR_ENABLED` | no | `true` | `false` stops the `sync-orchestrate` job from nudging channels (mailbox sync, PointWise Sync hints, bank sync). The sync status is still shown ([sync-orchestrator.md](sync-orchestrator.md)) |
+| `SYNC_ORCHESTRATOR_MAX_PER_RUN` | no | `50` | At most this many targets dispatched per run, across all households |
 
 To try alert e-mails locally:
 

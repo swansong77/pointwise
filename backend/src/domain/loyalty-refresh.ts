@@ -78,10 +78,12 @@ export interface SourceAvailability {
   programHasEmailRules: boolean;
   /** the member created an extension token */
   extension: boolean;
+  /** the account has an active PointWise Sync (LoyaltySync) link */
+  syncService?: boolean;
 }
 
 export interface RefreshAction {
-  kind: 'SYNC_MAILBOX' | 'CONNECT_MAILBOX' | 'CAPTURE_PAGE' | 'FORWARD_STATEMENT' | 'UPDATE_MANUALLY';
+  kind: 'SYNC_SERVICE' | 'SYNC_MAILBOX' | 'CONNECT_MAILBOX' | 'CAPTURE_PAGE' | 'FORWARD_STATEMENT' | 'UPDATE_MANUALLY';
   text: string;
   /** done by PointWise without the member */
   automated: boolean;
@@ -90,6 +92,7 @@ export interface RefreshAction {
 /** What it takes to refresh an account right now, given the sources the member has set up. */
 export function refreshPlan(program: string, fresh: Freshness, sources: SourceAvailability): RefreshAction[] {
   const out: RefreshAction[] = [];
+  if (sources.syncService) out.push({ kind: 'SYNC_SERVICE', text: `PointWise Sync reads ${program} on its schedule; PointWise asks it to read sooner when this is due.`, automated: true });
   if (sources.mailbox && sources.programHasEmailRules) out.push({ kind: 'SYNC_MAILBOX', text: `Sync your mailbox for new ${program} emails.`, automated: true });
   else if (!sources.mailbox) out.push({ kind: 'CONNECT_MAILBOX', text: `Connect a mailbox so ${program} emails update this account automatically.`, automated: false });
   if (fresh === 'STALE' || fresh === 'NEVER' || fresh === 'AGING') {

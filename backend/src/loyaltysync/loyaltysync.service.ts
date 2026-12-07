@@ -138,6 +138,17 @@ export class LoyaltySyncService {
     return sent;
   }
 
+  /**
+   * The sync orchestrator's nudge for a due account: a hint, never a forced run, so the service's own minimum gap, caps
+   * and backoff decide when. Returns when the service plans to read it, or null when the service is not configured.
+   */
+  async hint(userId: string, id: string, fields: string[]): Promise<Date | null> {
+    if (!loyaltySyncConfigured()) return null;
+    const l = await this.own(userId, id);
+    const r = await this.client.hint(l.remoteLinkId, fields);
+    return r?.nextRunAt ? new Date(r.nextRunAt) : null;
+  }
+
   async syncNow(userId: string, id: string, override = false) {
     const l = await this.own(userId, id);
     const r = await this.client.sync(l.remoteLinkId, override);

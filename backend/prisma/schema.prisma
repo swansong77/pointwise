@@ -99,6 +99,7 @@ model User {
   awardTrips           AwardTrip[]
   loyaltyObservations  LoyaltyObservation[]
   loyaltySyncRuns      LoyaltySyncRun[]
+  syncTargets          SyncTarget[]
   loyaltySyncLinks     LoyaltySyncLink[]
   benefitSyncLinks     BenefitSyncLink[]
   syncPrompts          SyncPrompt[]
@@ -3267,3 +3268,40 @@ model BenefitSyncCard {
   @@index([userId])
 }
 
+
+// ───────────────────────────── Unified sync status ─────────────────────────────
+
+/// One thing that can go stale (a loyalty account, a card's credits, an offers account, a card's statements) and how it
+/// is kept current. Derived from the channels' own records (observations, usages, offer runs, imports, sync-service
+/// links) by SyncStatusService; the orchestrator adds dispatch attempts and backoff. Holds no balances and no page text.
+model SyncTarget {
+  id           String    @id @default(uuid())
+  userId       String
+  profileId    String?
+  /// LOYALTY_ACCOUNT | CARD_CREDITS | CARD_OFFERS | CARD_STATEMENT
+  kind         String    @db.VarChar(16)
+  /// "<kind>:<id>" (loyalty account, wallet card or offer account)
+  key          String    @db.VarChar(80)
+  label        String    @db.VarChar(120)
+  lastSyncedAt DateTime?
+  /// API | AGENT | EXTENSION | EMAIL | STATEMENT | BANK | MANUAL
+  lastSource   String?   @db.VarChar(12)
+  nextSyncAt   DateTime?
+  /// OK | DUE | QUEUED | RUNNING | NEEDS_USER | CONFLICT | FAILED
+  status       String    @default("DUE") @db.VarChar(12)
+  /// the best way it can be refreshed: SYNC_SERVICE | MAILBOX | BANK | EXTENSION | MANUAL
+  channel      String    @db.VarChar(14)
+  /// what the member must do: SIGN_IN | TWO_FACTOR | PICK_MEMBER | PICK_CARD | OPEN_PAGE | RESOLVE_CONFLICT | CONNECT
+  actionKind   String?   @db.VarChar(18)
+  actionText   String?   @db.VarChar(300)
+  actionUrl    String?   @db.VarChar(600)
+  attempts     Int       @default(0)
+  lastAttemptAt DateTime?
+  lastError    String?   @db.VarChar(300)
+  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([status, nextSyncAt])
+}
