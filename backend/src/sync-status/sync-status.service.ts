@@ -41,6 +41,8 @@ interface Derived extends TargetState {
   kind: TargetKind;
   key: string;
   label: string;
+  /** catalog program or issuer code */
+  code: string | null;
   profileId: string | null;
   /** what the orchestrator would call to refresh it unattended */
   dispatch?: { kind: 'LOYALTY_LINK' | 'BENEFIT_LINK'; linkId: string; fields: string[] } | { kind: 'MAILBOX' } | { kind: 'BANK'; connectionId: string };
@@ -112,6 +114,7 @@ export class SyncStatusService {
         ...state,
         kind: 'LOYALTY_ACCOUNT',
         key: `loyalty:${r.accountId}`,
+        code: cat?.code ?? code,
         label: `${r.program} · ${r.member}`.slice(0, 120),
         profileId,
         dispatch: state.channel === 'SYNC_SERVICE' && link ? { kind: 'LOYALTY_LINK', linkId: link.id, fields: ['balance'] } : state.channel === 'MAILBOX' ? { kind: 'MAILBOX' } : undefined,
@@ -144,6 +147,7 @@ export class SyncStatusService {
         ...state,
         kind: 'CARD_CREDITS',
         key: `credits:${c.id}`,
+        code: issuer?.code ?? null,
         label: `${cardName(c)} credits · ${nick.get(profileId ?? '') ?? ''}`.trim().slice(0, 120),
         profileId,
         dispatch: state.channel === 'SYNC_SERVICE' && link ? { kind: 'BENEFIT_LINK', linkId: link.id, fields: ['credits'] } : undefined,
@@ -160,6 +164,7 @@ export class SyncStatusService {
         ...state,
         kind: 'CARD_OFFERS',
         key: `offers:${o.id}`,
+        code: issuer?.code ?? null,
         label: `${issuer?.name ?? o.issuer.name} offers · ${nick.get(profileId ?? '') ?? o.holderLabel}`.slice(0, 120),
         profileId,
         dispatch: state.channel === 'SYNC_SERVICE' && link ? { kind: 'BENEFIT_LINK', linkId: link.id, fields: ['offers'] } : state.channel === 'MAILBOX' ? { kind: 'MAILBOX' } : undefined,
@@ -189,6 +194,7 @@ export class SyncStatusService {
         ...state,
         kind: 'CARD_STATEMENT',
         key: `statement:${c.id}`,
+        code: issuer?.code ?? null,
         label: `${cardName(c)} transactions · ${nick.get(profileId ?? '') ?? ''}`.trim().slice(0, 120),
         profileId,
         dispatch: s.via === 'BANK' && s.bank?.connectionId ? { kind: 'BANK', connectionId: s.bank.connectionId } : s.via === 'EMAIL' ? { kind: 'MAILBOX' } : undefined,
@@ -211,6 +217,7 @@ export class SyncStatusService {
         profileId: d.profileId,
         kind: d.kind,
         label: d.label,
+        code: d.code,
         lastSyncedAt: m.lastSyncedAt,
         lastSource: m.lastSource?.slice(0, 12) ?? null,
         nextSyncAt: m.nextSyncAt,
@@ -245,6 +252,7 @@ export class SyncStatusService {
         id: r.id,
         kind: r.kind,
         label: r.label,
+        code: r.code,
         profileId: r.profileId,
         status: r.status,
         channel: r.channel,
@@ -356,9 +364,23 @@ export class SyncStatusService {
     };
   }
 
+  /**
+   * GET /sync-status/extension (an extension's token): the household's targets that a browser extension can help with,
+   * so it can badge a supported site that is due and offer a guided refresh. Labels and codes only, never balances.
+   */
+  async forExtension(scope: Scope, kinds: TargetKind[], now = new Date()) {
+    const { rows } = await this.refresh(scope.ownerId, now);
+    return {
+      generatedAt: now,
+      targets: rows
+        .filter((r) => kinds.includes(r.kind as TargetKind) && (!scope.profileId || r.profileId === scope.profileId))
+        .map((r) => ({ id: r.id, kind: r.kind, key: r.key, code: r.code, label: r.label, profileId: r.profileId, status: r.status, channel: r.channel, due: ['NEEDS_USER', 'FAILED', 'DUE'].includes(r.status), lastSyncedAt: r.lastSyncedAt, url: r.actionUrl })),
+    };
+  }
+
   /** POST /sync-status/extension-progress: one step of a guided refresh, reported by an extension (token-authenticated). */
-  async extensionProgress(ownerId: string, body: { targetId: string; householdMemberId?: string | null; state: string; message?: string | null }) {
-    const row = await this.prisma.syncTarget.findFirst({ where: { id: body.targetId, userId: ownerId } });
+  async extensionProgress(scope: Scope, body: { targetId: string; householdMemberId?: string | null; state: string; message?: string | null }) {
+    const row = await this.prisma.syncTarget.findFirst({ where: { id: body.targetId, userId: scope.ownerId, ...(scope.profileId && { profileId: scope.profileId }) } });
     if (!row) throw new NotFoundException('Not found');
     if (body.householdMemberId && row.profileId && body.householdMemberId !== row.profileId) throw new BadRequestException('This target belongs to another household member.');
     const state = String(body.state).toUpperCase();

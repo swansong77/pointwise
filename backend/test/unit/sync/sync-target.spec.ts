@@ -82,3 +82,27 @@ describe('dispatch, backoff and failure', () => {
     expect(mergeDispatch({ ...due, status: 'OK' }, { status: 'QUEUED', attempts: 3, lastAttemptAt: ago(1), lastError: 'x' }, now).attempts).toBe(0);
   });
 });
+
+describe('the remaining paths', () => {
+  it('a link notice without a code asks to sign in; offers by mail or by hand', () => {
+    const signIn = loyalty({ link: { id: 'l', remoteLinkId: 'r', status: 'NEEDS_ATTENTION', notice: null, actionUrl: null } });
+    expect([signIn.actionKind, signIn.actionText]).toEqual(['SIGN_IN', 'PointWise Sync needs you to sign in again.']);
+    expect(loyalty({ extensionRefresh: false }).actionText).toMatch(/Capture this page/);
+    const base = { issuer: 'Fixture Bank', syncHealth: 'HEALTHY', lastError: null, offersUrl: null, lastSyncAt: null };
+    expect(offersTarget({ ...base, connectorKind: 'EMAIL' }, now)).toMatchObject({ channel: 'MAILBOX', status: 'DUE' });
+    expect(offersTarget({ ...base, connectorKind: 'MANUAL' }, now)).toMatchObject({ channel: 'MANUAL', status: 'NEEDS_USER' });
+    expect(offersTarget({ ...base, connectorKind: 'EXTENSION', syncHealth: 'NEEDS_LOGIN', lastError: 'Signed out' }, now).actionText).toBe('Signed out');
+  });
+
+  it('statements by e-mail, and a card with nothing yet', () => {
+    const base = { issuer: 'Fixture Bank', needsReauth: false, statementDue: false, statementsUrl: null };
+    expect(statementTarget({ ...base, via: 'EMAIL', lastTransactionAt: ago(3), statementsThrough: null }, now)).toMatchObject({ channel: 'MAILBOX', lastSource: 'EMAIL', status: 'OK' });
+    expect(statementTarget({ ...base, via: 'MANUAL', lastTransactionAt: null, statementsThrough: null }, now)).toMatchObject({ lastSyncedAt: null, lastSource: null });
+  });
+
+  it('a target that needs the member keeps its attempts until new data arrives', () => {
+    const needs: TargetState = { status: 'NEEDS_USER', channel: 'EXTENSION', lastSyncedAt: ago(40), lastSource: null, nextSyncAt: null, actionKind: 'OPEN_PAGE', actionText: 'x', actionUrl: null };
+    expect(mergeDispatch(needs, { status: 'RUNNING', attempts: 2, lastAttemptAt: ago(1), lastError: 'e' }, now)).toMatchObject({ attempts: 2, lastError: 'e' });
+    expect(mergeDispatch(needs, null, now)).toMatchObject({ attempts: 0 });
+  });
+});

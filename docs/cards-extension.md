@@ -155,7 +155,10 @@ All Cards endpoints need a bearer token with the `cards:ingest` scope; nothing e
 - `POST /offer-automation/extension/snapshot` also accepts `householdMemberId` together with `issuer`, plus `pagePath` and `pageFacts`. It reads the page with `domain/offer-page.ts`; pasted and emailed offers keep the one-per-line parser. The reply adds `enrolled`, `crossSells`, `cardMatched` and `diagnostics`.
 
 ## Security model
-- **Clicks only:** it runs only when you click; it opens and reads nothing on a timer.
+- **Clicks only:** it runs only when you click; it opens and reads nothing on a timer. Two exceptions, both yours to start:
+  - **Read automatically when I visit** (Settings, off by default, per bank): when you open a ticked bank's credit tracker or offers page yourself, signed in, and it is due, it is read once (at most every 12 hours). Never for banks whose terms allow reading only on your click.
+  - **Refresh stale accounts** in PointWise opens each due card's page in turn. It reads credit trackers and offers pages once you are signed in, and leaves statements, credit checklists and click-only banks for your click ([sync-orchestrator.md](sync-orchestrator.md)).
+- **Badge:** a dot on a bank's own site you gave it access to, or **!** when PointWise says that card is due. Only the address is used.
 - **The download watch:** it lasts 3 minutes at most and catches one file. It never starts, changes or cancels a download.
 - **What it reads:** only the visible text of the page, never form fields, passwords, cookies or storage. It never signs in, types, or clicks anything except the Add buttons of offers you approved.
 - **Where it works:** only on the bank's own https sites, with site access asked per bank on your click.

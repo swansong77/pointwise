@@ -3291,6 +3291,8 @@ model SyncTarget {
   /// "<kind>:<id>" (loyalty account, wallet card or offer account)
   key          String    @db.VarChar(80)
   label        String    @db.VarChar(120)
+  /// the catalog program (loyalty) or issuer (cards) code, so the browser extensions can match a site to it
+  code         String?   @db.VarChar(40)
   lastSyncedAt DateTime?
   /// API | AGENT | EXTENSION | EMAIL | STATEMENT | BANK | MANUAL
   lastSource   String?   @db.VarChar(12)

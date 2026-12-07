@@ -1,4 +1,12 @@
-import { Controller, Get, HttpCode, Module, Param, ParseUUIDPipe, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Post, UnauthorizedException } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
+import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
+import { PrismaService } from '../common/prisma.service';
+import { channelScope } from '../common/channel-scope';
+import { Public } from '../common/decorators';
+import { TokensService } from '../ai/ai.controller';
+import { EXTENSION_SCOPE as LOYALTY_SCOPE } from '../loyalty/loyalty-automation.service';
+import { CARDS_SCOPE } from '../card-extension/card-extension.service';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { AuthUser, CurrentUser, MemberSafe } from '../common/decorators';
 import { CaptureCoreModule } from '../capture/capture.module';
@@ -42,9 +50,55 @@ export class SyncStatusController {
   }
 }
 
+export class ExtensionProgressDto {
+  @IsUUID() targetId: string;
+  @IsOptional() @IsUUID() householdMemberId?: string;
+  @IsIn(['RUNNING', 'DONE', 'SIGN_IN', 'REFUSED', 'MISMATCH', 'SKIPPED', 'FAILED']) state: string;
+  @IsOptional() @IsString() @MaxLength(300) message?: string;
+}
+
+/**
+ * The browser extensions' side (their own tokens): which targets are due, so a supported site can be badged and a
+ * guided refresh offered, and each step of that refresh. The loyalty extension sees loyalty accounts; the Cards
+ * extension sees card credits, offers and statements.
+ */
+@ApiExcludeController()
+@Public()
+@Controller('sync-status/extension')
+export class SyncStatusExtensionController {
+  constructor(
+    private readonly sync: SyncStatusService,
+    private readonly tokens: TokensService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  private async scope(auth: string | undefined): Promise<{ scope: Scope; kinds: Array<'LOYALTY_ACCOUNT' | 'CARD_CREDITS' | 'CARD_OFFERS' | 'CARD_STATEMENT'> }> {
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : undefined;
+    const loyalty = await this.tokens.verify(token, LOYALTY_SCOPE);
+    const cards = loyalty ? null : await this.tokens.verify(token, CARDS_SCOPE);
+    const id = loyalty ?? cards;
+    if (!id) throw new UnauthorizedException('A valid PointWise extension token is required.');
+    const s = await channelScope(this.prisma, id);
+    return { scope: { ownerId: s.ownerId, profileId: s.profileId }, kinds: loyalty ? ['LOYALTY_ACCOUNT'] : ['CARD_CREDITS', 'CARD_OFFERS', 'CARD_STATEMENT'] };
+  }
+
+  @Get()
+  async list(@Headers('authorization') auth: string | undefined) {
+    const { scope, kinds } = await this.scope(auth);
+    return this.sync.forExtension(scope, kinds);
+  }
+
+  @Post('progress')
+  @HttpCode(200)
+  async progress(@Headers('authorization') auth: string | undefined, @Body() dto: ExtensionProgressDto) {
+    const { scope } = await this.scope(auth);
+    return this.sync.extensionProgress(scope, dto);
+  }
+}
+
 /** The service alone, for the job worker. */
 @Module({ imports: [LoyaltyAutomationCoreModule, CaptureCoreModule, MailboxCoreModule, ConnectionsModule, LoyaltySyncModule, BenefitSyncModule], providers: [SyncStatusService], exports: [SyncStatusService] })
 export class SyncStatusCoreModule {}
 
-@Module({ imports: [SyncStatusCoreModule], controllers: [SyncStatusController] })
+@Module({ imports: [SyncStatusCoreModule], controllers: [SyncStatusController, SyncStatusExtensionController], providers: [TokensService] })
 export class SyncStatusModule {}

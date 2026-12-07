@@ -228,3 +228,30 @@ Format: Context · Options · Decision · Consequences · Status. Evidence and i
 - **Unchanged:** the PointWise backend never contacts a bank; the extension never signs in, types, or reads form fields or passwords; household-member scoping; at most the last 4 digits (5 for Amex); no AI sees statement data.
 - **Consequences:** every bank in the registry is detected, and statements from any bank can be dropped. Fetching a statement again works only for same-site https downloads, so blob or one-time downloads fall back to dropping the file. Previews and file bytes are never written to extension storage.
 - **Status:** accepted (user-confirmed approach, 2026-12).
+
+## ADR-034 — Unified sync status; opt-in reading on visit; the page relay (amends ADR-031, ADR-032, ADR-033)
+- **Context:**
+  - Four schedulers each kept their own records (the loyalty refresh engine, offer sync, LoyaltySync/BenefitSync, mailboxes and bank connections), and only loyalty accounts had a refresh view.
+  - Mail at a household-wide address about a program two members hold stopped at "More than one … account".
+  - The extensions acted only on a click in their own panel. An REA pass on AwardWallet ([awardwallet-sync-rea.md](awardwallet-sync-rea.md)) showed a web-app-driven, extension-assisted refresh.
+- **Decision:**
+  1. **One status.** `SyncTarget` holds one row per loyalty account, card's credits, offers account and card's transactions. It is rebuilt from the channels' own records, and the `sync-orchestrate` job nudges only what a channel the member set up can refresh: a mailbox sync, a PointWise Sync hint or a bank sync. Backoff is 1/4/12/24 h, then FAILED after 5 attempts. Everything else becomes an action for the member ([sync-orchestrator.md](sync-orchestrator.md)).
+  2. **Opt-in reading on visit.** Off by default, it is chosen per program or bank in each extension's Settings. A page is read without a click only when every one of these holds:
+     - the site's terms allow reading on the member's behalf (never Chase or Capital One);
+     - the extension already has access to the site;
+     - the tab is the known account, tracker or offers page;
+     - the member is chosen and PointWise says the item is due;
+     - it has not been read automatically in the last 12 hours.
+     
+     Otherwise the visit only sets a badge.
+  3. **Refresh stale accounts** from the web app. The extensions register a relay content script on the member's own PointWise addresses only (the ones in their Settings that they already gave access to). `externally_connectable` cannot list a LAN address or a `*.ts.net` name. The extension checks the sender's origin and the member, then refreshes only what the server's own due list says.
+  4. **Whose e-mail.** A household-wide e-mail is matched by member digits, then by the member's e-mail address or alias, then by the greeting. Otherwise it waits as NEEDS_MEMBER, keeping its parsed facts only, never the body.
+- **Unchanged:**
+  - Neither PointWise nor the extensions ever sign in, type, click on a bank or program site (except the approved offer Add buttons), read sign-in pages, solve CAPTCHAs, run on a timer, or retry a refused page.
+  - Visible text only.
+  - Household-member scoping and mismatch checks.
+  - At most the last 4 digits (5 for Amex).
+  - Nothing reaches an AI provider.
+- **Declined from AwardWallet:** server-driven remote control of the browser, cookie and storage export, recording a site's network traffic, CAPTCHA answers, and content scripts on every site.
+- **Status:** accepted (user-confirmed approach, 2026-12-06).
+

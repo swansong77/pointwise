@@ -404,7 +404,6 @@ export class OfferAutomationService {
     return this.sync.loadAccount(userId, a.id);
   }
 
-  /** The extension (or a paste) hands over the text of an offers page. The text is parsed and discarded. */
   /** Another member's card of this bank on the page, and none of the chosen member's: whose page it is instead. */
   private async offersMemberMismatch(userId: string, account: { profileId: string | null; issuerId: string }, text: string) {
     const found = pageDigits(pageLines(text));
@@ -421,6 +420,7 @@ export class OfferAutomationService {
     return other ? { memberId: other.id, memberName: other.nickname, reason: `This page shows ${other.nickname}'s card, not the chosen member's. Switch to ${other.nickname}, or send it anyway.` } : null;
   }
 
+  /** The extension (or a paste) hands over the text of an offers page. The text is parsed and discarded. */
   async ingestSnapshot(userId: string, dto: IngestSnapshotDto, via: 'EXTENSION' | 'USER_ENTERED' | 'EMAIL' = 'EXTENSION') {
     const account = await this.accountForIngest(userId, dto);
     // the card: the digits sent; else the card numbers the page shows (a dashboard lists several: the one shown after

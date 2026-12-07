@@ -51,3 +51,16 @@ describe('capture time', () => {
     expect(capturedAt('not a date', now)).toBe(now);
   });
 });
+
+describe('the remaining mail paths', () => {
+  it('one member is that member; a greeting nobody has stays open; non-address text is skipped', () => {
+    expect(resolveMailMember([members[0]], { recipients: [], text: '', digitOwners: [] }).profileId).toBe('alex');
+    expect(resolveMailMember(members, { recipients: [], text: 'Dear Morgan,', digitOwners: [] }).profileId).toBeNull();
+    expect(canonicalAddress('not-an-address')).toBe('not-an-address');
+    expect(greetingName('Dear Valued Member, welcome')).toBeNull();
+  });
+  it('capture time without a value is now', () => {
+    const now = new Date('2026-12-06T12:00:00Z');
+    expect(capturedAt(undefined, now)).toBe(now);
+  });
+});

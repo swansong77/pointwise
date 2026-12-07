@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PointWise Cards",
-  "version": "0.2.0",
-  "description": "Your bank's latest statement, benefit credits and offers, sent on your click from your own signed-in tab to your own PointWise server. Never reads passwords or form fields, never signs in for you.",
+  "version": "0.3.0",
+  "description": "Statements, credits and offers from your signed-in bank tab to your own PointWise, on click or opt-in visits. Never signs in.",
   "action": {
     "default_popup": "popup.html",
     "default_title": "PointWise Cards"
@@ -16,7 +16,8 @@
     "storage",
     "tabs",
     "sidePanel",
-    "downloads"
+    "downloads",
+    "notifications"
   ],
   "background": {
     "service_worker": "background.js",

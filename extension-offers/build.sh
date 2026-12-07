@@ -10,4 +10,6 @@ node "$TSC" -p tsconfig.json
 # the panel styles are the loyalty extension's, plus cards.css
 cp manifest.json popup.html panel.html cards.css dist/
 cp ../extension/panel.css dist/panel.css
+# notification icons (shared with the loyalty extension)
+mkdir -p dist/icons && cp ../extension/icons/*.png dist/icons/
 echo "Built extension-offers/dist"

@@ -16,6 +16,7 @@ import { accountNote, defaultMember, fetchHousehold, memberFields, memberLabel, 
 import { PROGRAMS } from './programs.generated.js';
 import { learnableUrl, originsFor, refreshable, type RefreshStatus } from './refresh.js';
 import { cleanServers } from './servers.js';
+import { cleanAutoSettings } from './common/visit.js';
 import { ago, balanceText, CATEGORIES, CATEGORY_LABEL, detectForTab, linkHost, programRows, type CategoryFilter, type Row, type SiteLink, type TabMatch } from './view-model.js';
 
 type View = 'page' | 'programs' | 'activity' | 'settings';
@@ -362,7 +363,10 @@ async function renderActivity() {
 
 // ── Settings ────────────────────────────────────────────────────────────────────
 async function renderSettings() {
-  const s = await chromeApi().storage.local.get(['lastRead']);
+  const s = await chromeApi().storage.local.get(['lastRead', 'autoCapture']);
+  const auto = cleanAutoSettings(s.autoCapture);
+  // programs this member holds whose terms allow reading on their behalf (never Chase or Capital One)
+  const held = PROGRAMS.filter((p) => p.refresh?.auto && (household?.accounts ?? []).some((a) => a.programCode && (a.programCode === p.code || p.aliases?.includes(a.programCode))));
   const last = s.lastRead as { program: string; parsed: ReadField[] } | undefined;
   const http = servers.some(isPlainHttp);
   $('view-settings').innerHTML = `<div class="card"><div class="title">Your PointWise addresses</div>
@@ -376,6 +380,11 @@ async function renderSettings() {
       <button class="primary" data-action="connect">Save and connect</button></div>
     <div class="card"><div class="title">Linked sites</div>
       ${links.length ? links.map((l) => `<div class="addr" style="grid-template-columns:1fr auto"><span>${esc(l.host)} → ${esc(l.name)} (${esc(household?.members.find((m) => m.id === l.memberId)?.name ?? 'member')})</span><button class="secondary" data-action="unlink-host" data-host="${esc(l.host)}" data-member="${esc(l.memberId)}">Remove</button></div>`).join('') : '<p class="muted small">None. On a site PointWise does not know, This page offers to link it to one of your accounts.</p>'}</div>
+    <div class="card"><div class="title">Read automatically when I visit</div>
+      <label class="small"><input type="checkbox" data-auto="on" ${auto.enabled ? 'checked' : ''}/> On for the programs ticked below</label>
+      <p class="muted small">When you open a ticked program's account page yourself, already signed in, and PointWise says it is due, the extension reads it once without a click (at most every 12 hours) and saves it for the household member chosen above. It never signs in, types or clicks; a page that looks like another member's is not saved. Programs whose terms forbid scripts are not offered.</p>
+      ${held.length ? held.map((p) => `<label class="small" style="display:block"><input type="checkbox" data-auto-code="${esc(p.code)}" ${auto.codes.includes(p.code) ? 'checked' : ''} ${auto.enabled ? '' : 'disabled'}/> ${esc(p.name)}</label>`).join('') : '<p class="muted small">None of your programs can be read automatically yet.</p>'}
+    </div>
     <details><summary>Debug: what the last capture read</summary>${last ? `<dl class="kv"><dt>Program</dt><dd>${esc(last.program)}</dd>${last.parsed.map((f) => `<dt>${esc(f.field)}</dt><dd>${esc(f.value)} (${esc(f.confidence)}%)</dd>`).join('')}</dl>` : '<p class="muted small">Nothing yet.</p>'}<p class="muted small">Only the fields read are kept here, never the page's text.</p></details>`;
 }
 
@@ -494,3 +503,18 @@ void chromeApi()
   })
   .then(load)
   .catch(() => say('Something went wrong loading the panel. Close and reopen it.', 'error'));
+
+$('view-settings').addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.dataset.auto === undefined && t.dataset.autoCode === undefined) return;
+  void (async () => {
+    const cur = cleanAutoSettings((await chromeApi().storage.local.get(['autoCapture'])).autoCapture);
+    const codes = new Set(cur.codes);
+    if (t.dataset.autoCode) {
+      if (t.checked) codes.add(t.dataset.autoCode);
+      else codes.delete(t.dataset.autoCode);
+    }
+    await chromeApi().storage.local.set({ autoCapture: { enabled: t.dataset.auto !== undefined ? t.checked : cur.enabled, codes: [...codes] } });
+    void renderSettings();
+  })();
+});

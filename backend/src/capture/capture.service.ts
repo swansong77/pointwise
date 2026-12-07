@@ -770,6 +770,10 @@ export class CaptureService {
           credit: i.credit,
           note: i.note,
         })),
+      // who a waiting loyalty e-mail can be given to: the household, or only the member signed in
+      members: items.some((i) => i.status === "NEEDS_MEMBER")
+        ? (await this.prisma.profile.findMany({ where: { userId: scope.ownerId, ...(scope.profileId && { id: scope.profileId }) }, select: { id: true, nickname: true }, orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] })).map((m) => ({ id: m.id, name: m.nickname }))
+        : [],
       needsMember: items
         .filter((i) => i.status === "NEEDS_MEMBER")
         .map((i) => ({ id: i.id, receivedAt: i.receivedAt, fromDomain: i.fromDomain, subject: i.subject, note: i.note, program: (i.pending as { programCode?: string } | null)?.programCode ?? null })),

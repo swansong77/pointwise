@@ -159,3 +159,26 @@ describe('TC-SYNC-SANITY: an implausible balance drop is held, not applied', () 
     expect(await bal()).toBe(1_000);
   });
 });
+
+describe('TC-SYNC-EXT: what the browser extensions see and report', () => {
+  it('each extension token sees only its kinds; progress is scoped to the member', async () => {
+    const loyaltyToken = (await api(app).post(`${V}/loyalty/tokens`).set(bearer(owner.token)).send({ name: 'loyalty ext' }).expect(201)).body.token;
+    const cardsToken = (await api(app).post(`${V}/offer-automation/tokens`).set(bearer(owner.token)).send({ name: 'cards ext' }).expect(201)).body.token;
+    const l = (await api(app).get(`${V}/sync-status/extension`).set(bearer(loyaltyToken)).expect(200)).body.targets;
+    const c = (await api(app).get(`${V}/sync-status/extension`).set(bearer(cardsToken)).expect(200)).body.targets;
+    expect(l.length).toBeGreaterThan(0);
+    expect(l.every((t: any) => t.kind === 'LOYALTY_ACCOUNT')).toBe(true);
+    expect(l.find((t: any) => t.key === `loyalty:${mailAcct}`).code).toBe('MAR_BONVOY');
+    expect(c.every((t: any) => t.kind !== 'LOYALTY_ACCOUNT')).toBe(true);
+    const credits = c.find((t: any) => t.key === `credits:${rileyCard}`);
+    expect(credits).toMatchObject({ due: true, profileId: riley });
+    // no balances leave the server this way
+    expect(JSON.stringify(l)).not.toMatch(/balance/i);
+    await api(app).get(`${V}/sync-status/extension`).expect(401);
+    // a step reported for the wrong member is refused; the right one is recorded
+    await api(app).post(`${V}/sync-status/extension/progress`).set(bearer(cardsToken)).send({ targetId: credits.id, householdMemberId: alex, state: 'RUNNING' }).expect(400);
+    await api(app).post(`${V}/sync-status/extension/progress`).set(bearer(cardsToken)).send({ targetId: credits.id, householdMemberId: riley, state: 'SIGN_IN', message: 'Waiting for you to sign in' }).expect(200);
+    expect((await prisma.syncTarget.findUniqueOrThrow({ where: { id: credits.id } })).lastError).toBe('Waiting for you to sign in');
+    await api(app).post(`${V}/sync-status/extension/progress`).set(bearer(cardsToken)).send({ targetId: credits.id, state: 'HACK' }).expect(400);
+  });
+});
