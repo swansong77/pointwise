@@ -6,7 +6,8 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { AddProgramDialog } from '@/components/add-program';
 import { BrandLogo } from '@/components/brand-logo';
 import { Button, EmptyState, ErrorText, Field, Input, Spinner } from '@/components/ui';
-import { accountText, type AccountsDashboardData, CARD_TOOLS, dollars, type DashRow, expiryText, filterGroups, signed, STRIPE } from '@/lib/accounts-dashboard';
+import { accountText, type AccountsDashboardData, CARD_TOOLS, type ChangeLog, dollars, type DashRow, eventLine, expiryText, filterGroups, OUTCOME_LABEL, signed, SOURCE_LABEL, STRIPE } from '@/lib/accounts-dashboard';
+import { barHeights, type HistoryResponse } from '@/lib/loyalty';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 
 const KEYS = [['loyalty'], ['sync-status'], ['household']] as const;
@@ -23,6 +24,7 @@ export function AccountsDashboard() {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState<null | 'auto' | 'manual'>(null);
   const [addPerson, setAddPerson] = useState(false);
+  const [history, setHistory] = useState<DashRow | null>(null);
   const path = `/loyalty/dashboard/accounts?tab=${tab}${person ? `&profileId=${person}` : ''}`;
   const d = useAuthedQuery<AccountsDashboardData>(['loyalty', 'dashboard-accounts', tab, person], path);
   const confirm = useApiMutation<{ ids?: string[] }>((b) => ({ path: '/loyalty/changes/confirm', method: 'POST', body: b }), KEYS);
@@ -194,7 +196,7 @@ export function AccountsDashboard() {
                         </tr>
                       )}
                       {p.rows.map((r) => (
-                        <AccountRow key={r.id} r={r} open={open.has(r.id)} onToggle={() => toggle(r.id)} onOk={() => r.unconfirmed && confirm.mutate({ ids: [r.unconfirmed.observationId] })} busy={confirm.isPending} />
+                        <AccountRow key={r.id} r={r} open={open.has(r.id)} onHistory={() => setHistory(r)} onToggle={() => toggle(r.id)} onOk={() => r.unconfirmed && confirm.mutate({ ids: [r.unconfirmed.observationId] })} busy={confirm.isPending} />
                       ))}
                     </Fragment>
                   ))}
@@ -217,11 +219,12 @@ export function AccountsDashboard() {
       </div>
       {adding && <AddProgramDialog initialTab={adding} onClose={() => setAdding(null)} />}
       {addPerson && <AddPersonDialog onClose={() => setAddPerson(false)} />}
+      {history && <HistoryDrawer r={history} onClose={() => setHistory(null)} />}
     </div>
   );
 }
 
-function AccountRow({ r, open, onToggle, onOk, busy }: { r: DashRow; open: boolean; onToggle: () => void; onOk: () => void; busy: boolean }) {
+function AccountRow({ r, open, onToggle, onOk, onHistory, busy }: { r: DashRow; open: boolean; onToggle: () => void; onOk: () => void; onHistory: () => void; busy: boolean }) {
   return (
     <>
       <tr className="border-t border-slate-100 dark:border-slate-800" data-testid="account-row" data-state={r.state}>
@@ -239,6 +242,9 @@ function AccountRow({ r, open, onToggle, onOk, busy }: { r: DashRow; open: boole
             <Link href={`/loyalty/accounts/${r.id}/edit`} className="font-medium text-slate-900 hover:underline dark:text-slate-100">
               {r.programName}
             </Link>
+            <button type="button" onClick={onHistory} className="text-xs text-brand-700 hover:underline dark:text-brand-100" aria-label={`History of ${r.programName}`} data-testid="open-history">
+              History
+            </button>
             {r.watching && <span className="rounded bg-sky-100 px-1.5 text-[10px] font-semibold uppercase text-sky-800 dark:bg-sky-900 dark:text-sky-100">Watch</span>}
           </div>
         </td>
@@ -352,6 +358,75 @@ export function AddPersonDialog({ onClose }: { onClose: () => void }) {
           </form>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A side panel: the balance by month and every change with where it came from. */
+function HistoryDrawer({ r, onClose }: { r: DashRow; onClose: () => void }) {
+  const hist = useAuthedQuery<HistoryResponse>(['loyalty', 'history', r.id], `/loyalty/accounts/${r.id}/history?months=12`);
+  const log = useAuthedQuery<ChangeLog>(['loyalty', 'changes', r.id], `/loyalty/accounts/${r.id}/changes`);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const heights = hist.data ? barHeights(hist.data.months) : [];
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/30" onClick={onClose}>
+      <aside role="dialog" aria-modal="true" aria-labelledby="history-title" className="h-full w-full max-w-md overflow-y-auto bg-white p-5 shadow-xl dark:bg-slate-900" onClick={(e) => e.stopPropagation()} data-testid="history-drawer">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 id="history-title" className="text-lg font-semibold text-slate-900 dark:text-slate-50">
+            {r.programName} · {r.member}
+          </h2>
+          <button type="button" onClick={onClose} aria-label="Close history" className="rounded p-1 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800">
+            ✕
+          </button>
+        </div>
+        {(hist.isLoading || log.isLoading) && <Spinner />}
+        {hist.data && (
+          <section aria-label="Balance by month" className="mb-5">
+            <div className="flex h-24 items-end gap-1" role="img" aria-label={`Balance by month, from ${num(hist.data.growth.startBalance)} to ${num(hist.data.growth.endBalance)}`}>
+              {hist.data.months.map((m, i) => (
+                <div key={m.month} className="flex-1 rounded-t bg-brand-500" style={{ height: `${Math.max(heights[i], 2)}%` }} title={`${m.month}: ${num(m.balance)}`} />
+              ))}
+            </div>
+            <p className="mt-1 text-xs tabular-nums text-slate-600 dark:text-slate-300">
+              {hist.data.months[0]?.month} → {hist.data.months[hist.data.months.length - 1]?.month} · change {signed(hist.data.growth.change) || '0'}
+            </p>
+          </section>
+        )}
+        {log.data && (
+          <>
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">Balance changes</h3>
+            {log.data.events.length === 0 ? (
+              <p className="mb-4 text-sm text-slate-600">None yet.</p>
+            ) : (
+              <ul className="mb-4 space-y-1 text-sm tabular-nums" data-testid="history-events">
+                {log.data.events.map((e, i) => (
+                  <li key={i}>
+                    {eventLine(e)}
+                    {e.note ? <span className="text-slate-600 dark:text-slate-400"> · {e.note}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">What each source reported</h3>
+            {log.data.observations.length === 0 ? (
+              <p className="text-sm text-slate-600">Nothing yet.</p>
+            ) : (
+              <ul className="space-y-1 text-sm" data-testid="history-sources">
+                {log.data.observations.map((o) => (
+                  <li key={o.id}>
+                    {new Date(o.observedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })} · {SOURCE_LABEL[o.sourceType] ?? o.sourceType}: {o.field} {typeof o.value === 'number' ? num(o.value) : String(o.value ?? '')} · {OUTCOME_LABEL[o.outcome] ?? o.outcome.toLowerCase()}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+        <ErrorText error={hist.error ?? log.error} />
+      </aside>
     </div>
   );
 }

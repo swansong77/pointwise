@@ -10,7 +10,8 @@ import { NotificationsModule, NotificationsService } from '../notifications/noti
 import { alertText, alertThreshold } from '../domain/loyalty-expiration';
 import { certState, isLive } from '../domain/loyalty-assets';
 import { expiryPriority } from '../domain/loyalty-expiry-dashboard';
-import { CatalogQuery, ConfirmChangesDto, CredentialDto, DashboardQuery, RevealDto } from './loyalty.dto';
+import { CatalogQuery, ConfirmChangesDto, CredentialDto, DashboardQuery, ProgramPolicyDto, RevealDto } from './loyalty.dto';
+import { watchOutcome } from '../domain/sync-schedule';
 import { LoyaltyCatalogService } from './loyalty-catalog.service';
 import { LoyaltyCredentialsService } from './loyalty-credentials.service';
 import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, ProgramCreditDto, ProgramCreditQuery, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
@@ -87,6 +88,10 @@ export class LoyaltyController {
   }
   @Post('accounts/:id/events') addEvent(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AccountEventDto) {
     return this.svc.addEvent(u.sub, id, dto);
+  }
+  /** The account's change log: balance events and every source's report. */
+  @Get('accounts/:id/changes') changeLog(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.changeLog(u.sub, id);
   }
   @Get('accounts/:id/history') history(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('months') months?: string) {
     return this.svc.history(u.sub, id, months ? Number(months) || 12 : 12);
@@ -248,6 +253,11 @@ export class LoyaltyAdminController {
     return this.catalogs.mapAccounts(apply === 'true');
   }
 
+  /** Correct a program's expiry rule (the expiration rules engine), with where it comes from. */
+  @Put('programs/:code/policy') setPolicy(@Param('code') code: string, @Body() dto: ProgramPolicyDto) {
+    return this.svc.setProgramPolicy(code, dto);
+  }
+
   /** Fetch AwardWallet's published point values now (otherwise weekly). */
   @Post('catalog/values') @HttpCode(200) refreshValues() {
     return this.catalogs.refreshValues().then((matched) => ({ matched }));
@@ -268,6 +278,29 @@ export class LoyaltyJobsService {
     private readonly svc: LoyaltyService,
     private readonly catalogs: LoyaltyCatalogService,
   ) {}
+
+  /**
+   * Hourly: Balance Watch. A watch ends when the expected points have landed (notified) or after 30 days without them
+   * (notified too). The watched account itself is refreshed every 4 hours by the refresh schedule (sync-schedule.ts).
+   */
+  async checkBalanceWatches(now: Date): Promise<number> {
+    const rows = await this.prisma.loyaltyAccount.findMany({ where: { watchStartedAt: { not: null } }, select: { id: true, userId: true, profileId: true, balance: true, watchBaseline: true, watchExpectedPoints: true, watchStartedAt: true, watchSource: true, program: { select: { name: true } }, currency: { select: { name: true } }, customName: true }, take: 5000 });
+    let n = 0;
+    for (const a of rows) {
+      const o = watchOutcome({ baseline: a.watchBaseline, expected: a.watchExpectedPoints, balance: a.balance, startedAt: a.watchStartedAt as Date, now });
+      if (o.state === 'WAITING') continue;
+      const name = a.program?.name ?? a.currency?.name ?? a.customName ?? 'Your account';
+      const from = a.watchSource ? ` from ${a.watchSource}` : '';
+      const [title, body] =
+        o.state === 'ARRIVED'
+          ? [`${name}: transfer arrived`, `${o.gained.toLocaleString('en-US')} points arrived${from}. Balance Watch is off again.`]
+          : [`${name}: transfer not seen`, `The points you expected${from} have not shown up in 30 days. Check with the program; Balance Watch is off.`];
+      await this.notifications.notify(a.userId, 'LOYALTY_WATCH', title, body, `/loyalty/accounts/${a.id}/edit`, `loy:watch:${a.id}:${(a.watchStartedAt as Date).toISOString()}`, { profileId: a.profileId });
+      await this.prisma.loyaltyAccount.update({ where: { id: a.id }, data: { watchStartedAt: null, watchBaseline: null, watchSource: null, watchExpectedPoints: null, watchRequestedAt: null } });
+      n++;
+    }
+    return n;
+  }
 
   /** Weekly: AwardWallet's published point values (free feed, attribution shown wherever the values appear). */
   refreshPointValues(now: Date): Promise<number> {

@@ -1,3 +1,4 @@
+import { accountDue } from '../domain/sync-schedule';
 import { AUTOLOGIN_SCOPE } from './loyalty-credentials.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
@@ -125,6 +126,8 @@ export class LoyaltyAutomationService {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rows: Array<Record<string, any>> = [];
     for (const a of accts) {
+      // archived and Don't update accounts are never refreshed (the edit form)
+      if (a.archived || a.dontUpdate) continue;
       const risky = statuses.some((s) => s.current && s.program === a.programName && s.member === a.member && (s.view.risk === 'HIGH' || s.view.risk === 'MEDIUM'));
       const certSoon = certs.some((c) => (c.view.effectiveStatus === 'AVAILABLE' || c.view.effectiveStatus === 'RESERVED') && c.view.daysLeft != null && c.view.daysLeft <= 60 && (c.accountId === a.id || (!c.accountId && c.program === a.programName && c.member === a.member)));
       const bonus = a.isCurrency && routes.some((r) => r.currency === a.programCode && !!r.activeBonusPercent);
@@ -143,7 +146,9 @@ export class LoyaltyAutomationService {
         lastObservedAt: a.lastObservedAt,
         lastSuccessfulRefreshAt: a.lastSuccessfulRefreshAt,
         nextRefreshAt: next,
-        due: next.getTime() <= now.getTime(),
+        // Background updating and Balance Watch (sync-schedule.ts)
+        due: accountDue({ nextRefreshAt: next, now, backgroundUpdating: a.backgroundUpdating, dontUpdate: a.dontUpdate, archived: a.archived, watching: !!a.balanceWatch, lastObservedAt: a.lastObservedAt }).due,
+        watching: !!a.balanceWatch,
         refreshConfidence: a.refreshConfidence,
         source: a.balanceSource,
         reliability: a.balanceReliability,

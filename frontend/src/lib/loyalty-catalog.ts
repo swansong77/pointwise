@@ -58,6 +58,24 @@ export interface AccountSettingsView {
   catalogCode: string | null;
   syncModes: string[];
   programDomain: string | null;
+  /** the program's own expiry rule, beside an account's override (Phase 4) */
+  programPolicy?: { type: string; months: number | null; verified: boolean; source: string | null };
+}
+
+export type ExpiryRule = '' | 'NEVER' | 'ACTIVITY' | 'FIXED' | 'WHILE_CARD_OPEN';
+export const EXPIRY_RULES: Array<{ id: ExpiryRule; label: string }> = [
+  { id: '', label: "Follow the program's rule" },
+  { id: 'NEVER', label: 'Never expire' },
+  { id: 'ACTIVITY', label: 'Expire after months without activity' },
+  { id: 'FIXED', label: 'Expire a fixed number of months after earning' },
+  { id: 'WHILE_CARD_OPEN', label: 'Kept while the card is open' },
+];
+
+/** "Expires after 18 months without activity (not verified)" */
+export function ruleText(p: { type: string; months: number | null; verified?: boolean } | undefined): string {
+  if (!p) return 'Unknown';
+  const t = p.type === 'NEVER' ? 'Never expires' : p.type === 'ACTIVITY' ? `Expires after ${p.months ?? '?'} months without activity` : p.type === 'FIXED' ? `Expires ${p.months ?? '?'} months after earning` : p.type === 'WHILE_CARD_OPEN' ? 'Kept while the card is open' : 'Rule not known';
+  return p.verified === false && p.type !== 'UNKNOWN' ? `${t} (not verified)` : t;
 }
 
 export type EditableAccount = AccountView & AccountSettingsView & { notes?: string | null };
@@ -89,6 +107,8 @@ export interface SettingsForm {
   archived: boolean;
   goalPoints: string;
   notes: string;
+  expiryRule: ExpiryRule;
+  expiryMonths: string;
 }
 
 const ymd = (s: string | null | undefined) => (s ? s.slice(0, 10) : '');
@@ -111,6 +131,8 @@ export function formFromAccount(a: EditableAccount): SettingsForm {
     archived: a.archived,
     goalPoints: a.goalPoints != null ? String(a.goalPoints) : '',
     notes: a.notes ?? '',
+    expiryRule: (a.policy as { origin?: string }).origin === 'ACCOUNT' ? (a.policy.type as ExpiryRule) : '',
+    expiryMonths: (a.policy as { origin?: string }).origin === 'ACCOUNT' && a.policy.months ? String(a.policy.months) : '',
   };
 }
 
@@ -122,6 +144,7 @@ export function validateSettings(f: SettingsForm, credentialStored: boolean): Pa
   if (f.watchPoints && !(Number(f.watchPoints) > 0)) e.watchPoints = 'Enter the number of points you expect.';
   if (f.goalPoints && !(Number(f.goalPoints) >= 0)) e.goalPoints = 'Enter a number of points.';
   if (f.accountNumber && f.accountNumber.trim().length < 2) e.accountNumber = 'Enter the full account number.';
+  if ((f.expiryRule === 'ACTIVITY' || f.expiryRule === 'FIXED') && !(Number(f.expiryMonths) >= 1 && Number(f.expiryMonths) <= 240)) e.expiryMonths = 'Enter the number of months (1–240).';
   return e;
 }
 
@@ -147,6 +170,10 @@ export function settingsPatch(before: SettingsForm, f: SettingsForm): Record<str
   }
   if (f.goalPoints !== before.goalPoints) out.goalPoints = f.goalPoints ? Number(f.goalPoints) : null;
   if (f.notes !== before.notes) out.notes = f.notes;
+  if (f.expiryRule !== before.expiryRule || f.expiryMonths !== before.expiryMonths) {
+    out.expiryPolicyType = f.expiryRule || null;
+    out.expiryPolicyMonths = (f.expiryRule === 'ACTIVITY' || f.expiryRule === 'FIXED') && f.expiryMonths ? Number(f.expiryMonths) : null;
+  }
   return out;
 }
 

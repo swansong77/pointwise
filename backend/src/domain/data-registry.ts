@@ -122,6 +122,7 @@ export const DATA_RULES: Record<string, ModelRule> = {
   Membership: { cls: 'USER', scope: U, refs: { linkedWalletCardId: 'WalletCard' } },
   AwardTrip: { cls: 'USER', scope: U },
   LoyaltyObservation: { cls: 'USER', scope: U, natural: ['userId', 'dedupeKey'] },
+  Itinerary: { cls: 'USER', scope: U, natural: ['userId', 'evidenceHash'] },
   // stored program sign-ins (ADR-036): kept in a system backup (re-encrypted under CREDENTIAL_ENC_KEY), never in a member's own export
   ProgramCredential: { cls: 'USER', importable: false, drop: ['loginEnc', 'login2Enc', 'login3Enc', 'passwordEnc'] },
   CredentialAudit: { cls: 'USER', scope: U, importable: false },

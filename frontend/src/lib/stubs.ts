@@ -44,11 +44,6 @@ export const STUBS: Record<string, StubInfo> = {
     description: 'Points earned and redeemed over time, and the cents-per-point you achieved.',
     related: [{ href: '/loyalty#valuation', label: 'Asset valuation' }],
   },
-  '/analytics/spending': {
-    title: 'Spending analytics',
-    description: 'Spending by category and card, and the rewards you left on the table.',
-    related: [{ href: '/spending', label: 'Spending' }],
-  },
   '/analytics/forecasting': {
     title: 'Forecasting',
     description: 'Expected points, credits and fees over the next twelve months.',

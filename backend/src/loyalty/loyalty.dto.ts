@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
-import { CertificateCategory, CredentialMode, LoyaltyEventKind, LoyaltyKind, LoyaltySource, MembershipKind, StatusKind } from '@prisma/client';
+import { CertificateCategory, CredentialMode, ExpirationPolicyType, LoyaltyEventKind, LoyaltyKind, LoyaltySource, MembershipKind, StatusKind } from '@prisma/client';
 
 const str = (max: number) => [IsString(), MaxLength(max)];
 void str;
@@ -54,6 +54,17 @@ export class UpdateAccountDto {
   @ApiPropertyOptional({ enum: CredentialMode }) @IsOptional() @IsEnum(CredentialMode) credentialMode?: CredentialMode;
   @ApiPropertyOptional({ type: () => BalanceWatchDto, nullable: true, description: 'null stops watching' }) @IsOptional() @ValidateNested() @Type(() => BalanceWatchDto) balanceWatch?: BalanceWatchDto | null;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) goalPoints?: number | null;
+  @ApiPropertyOptional({ enum: ExpirationPolicyType, nullable: true, description: "this account's own expiry rule; null follows the program" }) @IsOptional() @IsEnum(ExpirationPolicyType) expiryPolicyType?: ExpirationPolicyType | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(1) @Max(240) expiryPolicyMonths?: number | null;
+}
+
+export class ProgramPolicyDto {
+  @ApiProperty({ enum: ExpirationPolicyType }) @IsEnum(ExpirationPolicyType) policyType: ExpirationPolicyType;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(240) months?: number;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) resetConditions?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(300) note?: string;
+  @ApiProperty({ description: 'where the rule comes from (a terms page)' }) @IsString() @MinLength(3) @MaxLength(300) source: string;
+  @ApiPropertyOptional({ default: true }) @IsOptional() @IsBoolean() verified?: boolean;
 }
 
 /** Balance Watch: an expected transfer of points into this account. */

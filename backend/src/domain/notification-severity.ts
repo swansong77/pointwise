@@ -11,6 +11,7 @@ export type Severity = 'CRITICAL' | 'NORMAL';
 
 export const SEVERITY: Record<NotificationType, Severity> = {
   LOYALTY_STALE: 'NORMAL',
+  LOYALTY_WATCH: 'NORMAL',
   LOYALTY_EXPIRING: 'CRITICAL',
   BENEFIT_EXPIRING: 'CRITICAL',
   OFFER_EXPIRING: 'NORMAL',
