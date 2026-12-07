@@ -13,6 +13,7 @@ import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, 
 import { money, shortDate } from '@/lib/format';
 import { BrandLogo } from '@/components/brand-logo';
 import { AddProgramDialog } from '@/components/add-program';
+import { AccountsDashboard } from '@/components/accounts-dashboard';
 import { HealthPanel, ImportsAndConflicts, RefreshHealth, SourceBadge } from '@/components/loyalty-automation';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import {
@@ -705,6 +706,7 @@ function LoyaltyTabs() {
           </p>
         </>
       )}
+      {tab === 'accounts' && <AccountsDashboard />}
       {tab === 'programs' && <Programs />}
       {tab === 'credits' && <ProgramCreditsTab />}
       {tab === 'status' && <StatusAndMemberships />}

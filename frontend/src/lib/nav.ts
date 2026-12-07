@@ -98,6 +98,7 @@ export const SECTIONS: NavSection[] = [
     // one level only: the Loyalty page has no tab bar of its own (docs/navigation-review.md, "Loyalty")
     tabs: [
       { href: '/loyalty', label: 'Overview', searchLabel: 'Loyalty Assets' },
+      { href: '/loyalty?tab=accounts', label: 'Accounts', searchLabel: 'Loyalty Accounts' },
       // the old Hotels, Bank Rewards and Directory pages redirect here; Shopping Programs (/cashback) is its own page
       { href: '/loyalty?tab=programs', label: 'Programs & Balances', match: ['/loyalty/hotels', '/loyalty/bank-rewards', '/loyalty/directory', '/cashback'] },
       { href: '/loyalty?tab=credits', label: 'Program Credits' },

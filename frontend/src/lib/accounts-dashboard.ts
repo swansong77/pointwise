@@ -1,0 +1,117 @@
+/** The accounts dashboard (AwardWallet parity, Phase 3): response types and the small pure helpers the view uses. */
+
+export type RowState = 'OK' | 'UNCONFIRMED' | 'STALE' | 'NEVER' | 'DISABLED' | 'ARCHIVED';
+
+export interface SubAccount {
+  kind: 'CERTIFICATE' | 'STATUS' | 'CARD';
+  name: string;
+  last4: string | null;
+  balance: number | null;
+  valueCents: number | null;
+  expiresAt: string | null;
+  expiringSoon: boolean;
+}
+
+export interface DashRow {
+  id: string;
+  programName: string;
+  programCode: string | null;
+  nickname: string | null;
+  last4: string | null;
+  memberId: string;
+  member: string;
+  state: RowState;
+  stateText: string;
+  statusLevel: string | null;
+  balance: number;
+  unit: string;
+  valueCents: number;
+  unconfirmed: { observationId: string; from: number; to: number; delta: number; source: string; observedAt: string } | null;
+  lastChange: { points: number; at: string } | null;
+  expiresAt: string | null;
+  daysLeft: number | null;
+  expiringSoon: boolean;
+  lastUpdatedAt: string | null;
+  watching: boolean;
+  subAccounts: SubAccount[];
+}
+
+export interface Totals {
+  accounts: number;
+  valueCents: number;
+  change: number;
+}
+
+export interface DashGroup {
+  category: string;
+  label: string;
+  persons: Array<{ memberId: string; member: string; rows: DashRow[]; totals: Totals }>;
+  totals: Totals;
+}
+
+export interface AccountsDashboardData {
+  tab: 'active' | 'archived';
+  persons: Array<{ id: string | null; name: string; count: number }>;
+  portfolio: { valueCents: number; accounts: number };
+  archivedCount: number;
+  activeCount: number;
+  unconfirmed: Array<{ accountId: string; observationId: string; programName: string; member: string; from: number; to: number; delta: number }>;
+  expiringWithinYear: { accounts: number; points: number; valueCents: number; next: Array<{ accountId: string; programName: string; member: string; daysLeft: number | null; expiresAt: string | null }> };
+  groups: DashGroup[];
+  totals: Totals;
+}
+
+/** The status stripe on the row's left edge. */
+export const STRIPE: Record<RowState, string> = {
+  OK: 'bg-emerald-500',
+  UNCONFIRMED: 'bg-sky-500',
+  STALE: 'bg-amber-500',
+  NEVER: 'bg-slate-300 dark:bg-slate-600',
+  DISABLED: 'bg-slate-400 dark:bg-slate-500',
+  ARCHIVED: 'bg-slate-300 dark:bg-slate-600',
+};
+
+/** "+2,500" / "−350" / "" (a real minus sign; zero shows nothing). */
+export function signed(n: number): string {
+  if (!n) return '';
+  return `${n > 0 ? '+' : '−'}${Math.abs(n).toLocaleString('en-US')}`;
+}
+
+/** "$1,234" from cents, without cents. */
+export const dollars = (cents: number) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+
+/** The Expire column: a date, or "in N days" when close, or a dash. */
+export function expiryText(r: Pick<DashRow, 'expiresAt' | 'daysLeft'>): string {
+  if (!r.expiresAt || r.daysLeft == null) return '—';
+  if (r.daysLeft < 0) return 'Expired';
+  if (r.daysLeft <= 60) return `in ${r.daysLeft} day${r.daysLeft === 1 ? '' : 's'}`;
+  return new Date(r.expiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
+/** The Account column: nickname, then "••1234". */
+export function accountText(r: Pick<DashRow, 'nickname' | 'last4'>): string {
+  return [r.nickname, r.last4 ? `••${r.last4}` : null].filter(Boolean).join(' · ') || '—';
+}
+
+/** The toolbar's filter: program, member, nickname or the last digits. */
+export function filterGroups(groups: DashGroup[], q: string): DashGroup[] {
+  const t = q.trim().toLowerCase();
+  if (!t) return groups;
+  const hit = (r: DashRow) => [r.programName, r.member, r.nickname ?? '', r.last4 ?? ''].some((x) => x.toLowerCase().includes(t));
+  return groups
+    .map((g) => {
+      const persons = g.persons.map((p) => ({ ...p, rows: p.rows.filter(hit) })).filter((p) => p.rows.length > 0);
+      const rows = persons.flatMap((p) => p.rows);
+      return { ...g, persons, totals: { accounts: rows.length, valueCents: rows.reduce((s, r) => s + r.valueCents, 0), change: rows.reduce((s, r) => s + (r.unconfirmed?.delta ?? 0), 0) } };
+    })
+    .filter((g) => g.persons.length > 0);
+}
+
+/** Links in the sidebar's Credit Card Optimization Tools (all PointWise pages). */
+export const CARD_TOOLS: Array<{ href: string; label: string }> = [
+  { href: '/analytics/spending', label: 'Spend Analysis' },
+  { href: '/merchants', label: 'Merchant Lookup' },
+  { href: '/spending', label: 'Transaction Analyzer' },
+  { href: '/calculator', label: 'Best card for a purchase' },
+  { href: '/loyalty?tab=transfers', label: 'Transfer partners & bonuses' },
+];

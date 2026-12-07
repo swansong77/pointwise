@@ -39,8 +39,8 @@ function useDebounced(v: string, ms = 200) {
 }
 
 /** "Add a program": search the catalog (names, other names, sites), pick a category, or start from the popular grid. */
-export function AddProgramDialog({ onClose }: { onClose: () => void }) {
-  const [tab, setTab] = useState<Tab>('auto');
+export function AddProgramDialog({ onClose, initialTab = 'auto' }: { onClose: () => void; initialTab?: Tab }) {
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [picked, setPicked] = useState<CatalogEntry | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

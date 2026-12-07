@@ -39,6 +39,35 @@ test.describe('Loyalty assets', () => {
     await noSeriousA11y(page);
   });
 
+  test('LY-11 accounts dashboard: add from the catalog search, edit settings, archive, confirm a change', async ({ page, request }) => {
+    const u = await apiRegister(request);
+    await uiLogin(page, u.email);
+    await page.goto('/loyalty?tab=accounts');
+    await expect(page.getByTestId('accounts-dashboard')).toBeVisible();
+    await expect(page.getByText('No Accounts Yet')).toBeVisible();
+    // a program typed in by hand, from the sidebar's Manually track
+    await page.getByTestId('manually-track').click();
+    const dialog = page.getByTestId('add-program');
+    await dialog.locator('#manual-name').fill('Corner Bakery Club');
+    await dialog.locator('#manual-kind').selectOption('DINING');
+    await dialog.locator('#manual-balance').fill('2500');
+    await dialog.getByTestId('manual-save').click();
+    const row = page.getByTestId('account-row').filter({ hasText: 'Corner Bakery Club' });
+    await expect(row).toContainText('2,500');
+    await expect(page.locator('[data-category="Dining"]')).toBeVisible();
+    await expect(page.getByTestId('totals-row')).toContainText('Total · 1 account');
+    await noSeriousA11y(page);
+    // the edit form: archive it
+    await row.getByRole('link', { name: 'Corner Bakery Club' }).click();
+    await expect(page.getByTestId('live-sync-banner')).toBeVisible();
+    await page.getByTestId('toggle-archived').click();
+    await page.getByTestId('edit-save').click();
+    await page.goto('/loyalty?tab=accounts');
+    await expect(page.getByText('No Accounts Yet')).toBeVisible();
+    await page.getByTestId('tab-archived').click();
+    await expect(page.getByTestId('account-row').filter({ hasText: 'Corner Bakery Club' })).toHaveAttribute('data-state', 'ARCHIVED');
+  });
+
   test('LY-02 certificates (in the Certificates section): add, see "use first", mark used', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);

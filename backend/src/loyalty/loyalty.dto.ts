@@ -74,6 +74,15 @@ export class RevealDto {
   @ApiProperty({ description: 'your PointWise password' }) @IsString() @MinLength(1) @MaxLength(200) password: string;
 }
 
+export class DashboardQuery {
+  @ApiPropertyOptional({ enum: ['active', 'archived'] }) @IsOptional() @IsIn(['active', 'archived']) tab?: 'active' | 'archived';
+  @ApiPropertyOptional({ description: 'one household member' }) @IsOptional() @IsUUID() profileId?: string;
+}
+
+export class ConfirmChangesDto {
+  @ApiPropertyOptional({ type: [String], description: 'the changes to confirm; all unconfirmed balance changes when left out' }) @IsOptional() @IsArray() @ArrayMaxSize(500) @IsUUID('4', { each: true }) ids?: string[];
+}
+
 export class CatalogQuery {
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) q?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) category?: string;
