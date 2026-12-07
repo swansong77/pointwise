@@ -122,6 +122,9 @@ export const DATA_RULES: Record<string, ModelRule> = {
   Membership: { cls: 'USER', scope: U, refs: { linkedWalletCardId: 'WalletCard' } },
   AwardTrip: { cls: 'USER', scope: U },
   LoyaltyObservation: { cls: 'USER', scope: U, natural: ['userId', 'dedupeKey'] },
+  // stored program sign-ins (ADR-036): kept in a system backup (re-encrypted under CREDENTIAL_ENC_KEY), never in a member's own export
+  ProgramCredential: { cls: 'USER', importable: false, drop: ['loginEnc', 'login2Enc', 'login3Enc', 'passwordEnc'] },
+  CredentialAudit: { cls: 'USER', scope: U, importable: false },
   LoyaltySyncRun: { cls: 'USER', scope: U },
   /** remote ids and status only; the connection itself lives in LoyaltySync and is re-made after a move */
   LoyaltySyncLink: { cls: 'USER', scope: U, importable: false },
@@ -186,10 +189,17 @@ export const SECRET_COLUMNS: Record<string, string[]> = {
   Mailbox: ['secretEnc'],
   LoyaltyAccount: ['accountNumberEnc'],
   Membership: ['memberNumberEnc'],
+  ProgramCredential: ['loginEnc', 'login2Enc', 'login3Enc', 'passwordEnc'],
   AiProvider: ['apiKeyEnc'],
   McpServer: ['authSecretEnc'],
   TwoFactor: ['secretEnc'],
 };
+
+/** Secret columns encrypted under a key other than TOKEN_ENC_KEY: the environment variable that holds it. */
+export const SECRET_KEY_ENV: Record<string, string> = { ProgramCredential: 'CREDENTIAL_ENC_KEY' };
+
+/** The key a model's secret columns are encrypted with (undefined: TOKEN_ENC_KEY). */
+export const secretKeyFor = (model: string, env: Record<string, string | undefined> = process.env): string | undefined => (SECRET_KEY_ENV[model] ? env[SECRET_KEY_ENV[model]] : undefined);
 
 /** Columns that are always stripped from a member export, whatever the model rule says. */
 export const ALWAYS_DROP = ['passwordHash', 'tokenHash', 'token', 'p256dh', 'auth', 'endpoint', 'providerCustomerId', 'providerSubId'];

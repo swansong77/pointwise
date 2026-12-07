@@ -12,6 +12,7 @@ import { ProgramCreditsTab } from '@/components/loyalty-credits';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Panel, Select, Spinner } from '@/components/ui';
 import { money, shortDate } from '@/lib/format';
 import { BrandLogo } from '@/components/brand-logo';
+import { AddProgramDialog } from '@/components/add-program';
 import { HealthPanel, ImportsAndConflicts, RefreshHealth, SourceBadge } from '@/components/loyalty-automation';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import {
@@ -165,76 +166,16 @@ function Overview() {
 
 // ───────────── points ─────────────
 
-function AddAccount() {
-  const reg = useAuthedQuery<Registry>(['loyalty', 'programs'], '/loyalty/programs');
-  const [member, setMember] = useState('');
-  const [which, setWhich] = useState('');
-  const [custom, setCustom] = useState('');
-  const [balance, setBalance] = useState('');
-  const [last, setLast] = useState('');
-  const [number, setNumber] = useState('');
-  const create = useApiMutation<Record<string, unknown>>((b) => ({ path: '/loyalty/accounts', method: 'POST', body: b }), KEYS);
-  const isCurrency = which.startsWith('c:');
-  const code = which.slice(2);
-  const members = useMembers();
-  const profileId = member || members.data?.[0]?.id || '';
+/** Opens the "Add a program" dialog (catalog search, manual tracking, vouchers). */
+function AddProgramButton() {
+  const [open, setOpen] = useState(false);
   return (
-    <Panel title="Add a loyalty account" data-testid="add-account">
-      <form
-        className="grid gap-3 sm:grid-cols-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const body: Record<string, unknown> = { profileId, balance: Number(balance) || 0, ...(last ? { lastActivityAt: new Date(last).toISOString() } : {}), ...(number ? { accountNumber: number } : {}) };
-          if (custom.trim()) body.customName = custom.trim();
-          else if (isCurrency) body.currencyCode = code;
-          else body.programCode = code;
-          create.mutate(body, { onSuccess: () => { setBalance(''); setCustom(''); setNumber(''); } });
-        }}
-      >
-        <Field label="Member" htmlFor="la-member">
-          <MemberSelect id="la-member" value={member} onChange={setMember} />
-        </Field>
-        <Field label="Program" htmlFor="la-program" hint="Or type a program that is not listed.">
-          <Select id="la-program" value={which} onChange={(e) => setWhich(e.target.value)} disabled={!!custom.trim()}>
-            <option value="">Choose…</option>
-            {(['AIRLINE', 'HOTEL', 'OTHER'] as const).map((k) => (
-              <optgroup key={k} label={KIND_LABEL[k]}>
-                {(reg.data?.programs ?? []).filter((p) => (k === 'OTHER' ? !['AIRLINE', 'HOTEL'].includes(p.kind) : p.kind === k)).map((p) => (
-                  <option key={p.code} value={`p:${p.code}`}>
-                    {p.name}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-            <optgroup label="Bank rewards">
-              {(reg.data?.currencies ?? []).map((c) => (
-                <option key={c.code} value={`c:${c.code}`}>
-                  {c.name}
-                </option>
-              ))}
-            </optgroup>
-          </Select>
-        </Field>
-        <Field label="Other program (optional)" htmlFor="la-custom">
-          <Input id="la-custom" value={custom} onChange={(e) => setCustom(e.target.value)} placeholder="Future or local program" />
-        </Field>
-        <Field label="Current balance" htmlFor="la-balance">
-          <Input id="la-balance" type="number" min="0" value={balance} onChange={(e) => setBalance(e.target.value)} />
-        </Field>
-        <Field label="Last activity (optional)" htmlFor="la-last" hint="Used to predict expiration.">
-          <Input id="la-last" type="date" max={today()} value={last} onChange={(e) => setLast(e.target.value)} />
-        </Field>
-        <Field label="Account number (optional)" htmlFor="la-number" hint="Stored encrypted; only the last 4 are shown.">
-          <Input id="la-number" value={number} onChange={(e) => setNumber(e.target.value)} autoComplete="off" />
-        </Field>
-        <div className="sm:col-span-3">
-          <Button type="submit" loading={create.isPending} disabled={!profileId || (!which && !custom.trim())} data-testid="save-account">
-            Add account
-          </Button>
-          <ErrorText error={create.error} />
-        </div>
-      </form>
-    </Panel>
+    <>
+      <Button type="button" onClick={() => setOpen(true)} data-testid="open-add-program">
+        + Add a program
+      </Button>
+      {open && <AddProgramDialog onClose={() => setOpen(false)} />}
+    </>
   );
 }
 
@@ -261,6 +202,9 @@ function AccountRow({ a }: { a: AccountView }) {
         <button type="button" className="text-xs text-brand-700 hover:underline" onClick={() => setOpen(!open)} aria-expanded={open}>
           {open ? 'Close' : 'Details'}
         </button>
+        <Link href={`/loyalty/accounts/${a.id}/edit`} className="text-xs text-brand-700 hover:underline" data-testid="edit-account">
+          Edit
+        </Link>
       </div>
       {open && (
         <div className="mt-2 space-y-3 rounded-lg bg-slate-50 p-3 text-sm" data-testid="account-details">
@@ -350,7 +294,7 @@ function Accounts({ type }: { type: Exclude<ProgramType, 'directory'> }) {
   return (
     <div className="space-y-5" data-testid={`accounts-${type}`}>
       {summary && <LoyaltySummaryView only={summary} />}
-      <AddAccount />
+      <AddProgramButton />
       {q.isLoading && <Spinner />}
       {q.data && q.data.length === 0 && <EmptyState title="No accounts yet">Add an airline, hotel or bank rewards account above.</EmptyState>}
       {q.data && q.data.length > 0 && (

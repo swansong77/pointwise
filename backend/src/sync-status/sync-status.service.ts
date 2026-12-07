@@ -70,7 +70,8 @@ export class SyncStatusService {
   async derive(ownerId: string, now: Date): Promise<Derived[]> {
     const [members, accounts, refresh, conflicts, lsLinks, bsLinks, mailboxes, cards, offerAccounts, capture] = await Promise.all([
       this.prisma.profile.findMany({ where: { userId: ownerId }, select: { id: true, nickname: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
-      this.prisma.loyaltyAccount.findMany({ where: { userId: ownerId }, select: { id: true, profileId: true, program: { select: { code: true } }, currency: { select: { code: true } } } }),
+      // archived accounts and accounts set to Don't update are never refreshed (the account edit form)
+      this.prisma.loyaltyAccount.findMany({ where: { userId: ownerId, archived: false, dontUpdate: false }, select: { id: true, profileId: true, program: { select: { code: true } }, currency: { select: { code: true } } } }),
       this.loyalty.refreshStatus(ownerId, now),
       this.prisma.loyaltyObservation.groupBy({ by: ['accountId'], where: { userId: ownerId, outcome: { in: ['CONFLICT', 'PENDING'] }, resolvedAt: null }, _count: true }),
       this.prisma.loyaltySyncLink.findMany({ where: { userId: ownerId, status: { in: ['ACTIVE', 'NEEDS_ATTENTION'] } }, select: { id: true, remoteLinkId: true, loyaltyAccountId: true, status: true, notice: true, actionUrl: true } }),
@@ -92,6 +93,7 @@ export class SyncStatusService {
     const acct = new Map(accounts.map((a) => [a.id, a]));
     for (const r of refresh.accounts as Array<Record<string, any>>) {
       const a = acct.get(r.accountId);
+      if (!a) continue;
       const code = a?.program?.code ?? a?.currency?.code ?? null;
       const cat = catalogByCode(code);
       const link = lsLinks.find((l) => l.loyaltyAccountId === r.accountId) ?? null;

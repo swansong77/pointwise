@@ -20,10 +20,12 @@ test.describe('Loyalty assets', () => {
     await expect(page.getByText('Nothing tracked yet')).toBeVisible();
 
     await page.goto('/loyalty?tab=programs');
-    const form = page.getByTestId('add-account');
-    await form.locator('#la-custom').fill('Corner Cafe Club');
-    await form.locator('#la-balance').fill('5000');
-    await form.getByTestId('save-account').click();
+    await page.getByTestId('open-add-program').click();
+    const dialog = page.getByTestId('add-program');
+    await dialog.getByTestId('add-tab-manual').click();
+    await dialog.locator('#manual-name').fill('Corner Cafe Club');
+    await dialog.locator('#manual-balance').fill('5000');
+    await dialog.getByTestId('manual-save').click();
     const row = page.getByTestId('account').filter({ hasText: 'Corner Cafe Club' });
     await expect(row).toContainText('5,000 points');
     await row.getByRole('button', { name: 'Details' }).click();

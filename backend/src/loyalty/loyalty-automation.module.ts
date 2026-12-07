@@ -8,6 +8,7 @@ import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { PrismaService } from '../common/prisma.service';
 import { TokensService } from '../ai/ai.controller';
+import { AUTOLOGIN_SCOPE, LoyaltyCredentialsService } from './loyalty-credentials.service';
 import { BenefitAuditModule, BenefitAuditService } from '../benefit-audit/benefit-audit.module';
 import { MailboxCoreModule } from '../mailbox/mailbox.module';
 import { MailboxService } from '../mailbox/mailbox.service';
@@ -70,6 +71,7 @@ export class ResolveDto {
 export class TokenDto {
   @ApiProperty() @IsString() @MinLength(1) @MaxLength(60) name: string;
   @ApiPropertyOptional({ default: 90 }) @IsOptional() @IsInt() @Min(1) @Max(365) expiresInDays?: number;
+  @ApiPropertyOptional({ description: 'also let this extension fetch stored sign-ins for accounts with Auto-login on (ADR-036)' }) @IsOptional() @IsBoolean() autoLogin?: boolean;
 }
 
 export class ObservationQuery {
@@ -104,7 +106,22 @@ export class LoyaltyIngestController {
     private readonly ingest: LoyaltyIngestService,
     private readonly auto: LoyaltyAutomationService,
     private readonly tokens: TokensService,
+    private readonly credentials: LoyaltyCredentialsService,
   ) {}
+
+  /**
+   * Auto-login (ADR-036): with a `loyalty:autologin` extension token, the stored sign-in of one account whose member
+   * turned Auto-login on. The extension fills the program's own sign-in form in the member's browser; PointWise's
+   * server never signs in. Every hand-out is audited.
+   */
+  @Public()
+  @Get('ingest/credential/:accountId')
+  async autoLogin(@Headers('authorization') auth: string | undefined, @Param('accountId', ParseUUIDPipe) accountId: string) {
+    const token = auth?.startsWith('Bearer ') ? auth.slice(7).trim() : undefined;
+    const userId = await this.tokens.verify(token, AUTOLOGIN_SCOPE);
+    if (!userId) throw new UnauthorizedException('An extension token with auto-login is required');
+    return this.credentials.use(userId, accountId, 'extension');
+  }
 
   /**
    * Called by the browser extension with a `loyalty:ingest` token. The page text is parsed with the same rules as
@@ -251,7 +268,7 @@ export class LoyaltyIngestController {
     return this.auto.listTokens(u.sub);
   }
   @ApiBearerAuth() @Post('tokens') createToken(@CurrentUser() u: AuthUser, @Body() dto: TokenDto) {
-    return this.auto.createToken(u.sub, dto.name, dto.expiresInDays);
+    return this.auto.createToken(u.sub, dto.name, dto.expiresInDays, dto.autoLogin);
   }
   @ApiBearerAuth() @Delete('tokens/:id') @HttpCode(204) revokeToken(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.auto.revokeToken(u.sub, id);

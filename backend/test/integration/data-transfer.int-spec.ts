@@ -25,6 +25,8 @@ const PASS = 'a-long-backup-passphrase-for-tests';
 const MOCK_PASSWORD = 'mock-issuer-password-xyz';
 const ORIGINAL_KEY = process.env.TOKEN_ENC_KEY!;
 const OTHER_KEY = 'a-completely-different-encryption-key-0123456789';
+const CRED_KEY = process.env.CREDENTIAL_ENC_KEY as string;
+const OTHER_CRED_KEY = 'another-credential-encryption-key-0123456789';
 
 let app: INestApplication;
 let backups: BackupService;
@@ -79,6 +81,8 @@ beforeAll(async () => {
   await prisma.offerAlert.create({ data: { userId: a.userId, keywords: ['hotel'], issuerIds: [] } });
   for (let i = 0; i < 3; i++) await prisma.transaction.create({ data: { userId: a.userId, walletCardId: cardA, amountCents: 1000 + i, description: `Coffee ${i}`, externalId: i === 2 ? null : `ext-${i}` } });
   const lp = await prisma.loyaltyAccount.create({ data: { userId: a.userId, profileId: spouse.id, customName: 'My Miles', balance: 12_345, accountNumberEnc: encryptSecret('MEMBER-9999') } });
+  // a stored program sign-in (ADR-036), under its own key
+  await prisma.programCredential.create({ data: { userId: a.userId, accountId: lp.id, loginEnc: encryptSecret('PROGRAM-LOGIN-1', CRED_KEY), passwordEnc: encryptSecret('program-password-1', CRED_KEY), loginMasked: '••••IN-1' } });
   await prisma.loyaltyEvent.create({ data: { userId: a.userId, accountId: lp.id, kind: 'EARN', balanceAfter: 12_345 } });
   await prisma.notificationPreference.upsert({ where: { userId: a.userId }, update: { emailDigest: false, expiringDays: 21 }, create: { userId: a.userId, emailDigest: false, expiringDays: 21 } });
   await prisma.aiSettings.upsert({ where: { userId: a.userId }, update: { consentedAt: new Date(), monthlyTokenBudget: 5000 }, create: { userId: a.userId, consentedAt: new Date(), monthlyTokenBudget: 5000 } });
@@ -117,7 +121,7 @@ describe('member data export', () => {
     expect(bundle.models.WalletCard).toHaveLength(2);
     expect(bundle.models.NotificationPreference[0].expiringDays).toBe(21);
     expect(bundle.models.EnrollmentPolicy[0].mode).toBe('AUTO');
-    for (const bad of [MOCK_PASSWORD, 'MEMBER-9999', 'plaid-access-token-1', 'imap-password-1', 'passwordHash', 'accessTokenEnc', 'credentialEnc', 'secretEnc', 'sessionEnc', 'tokenHash', 'integration-pass-1', a.email]) expect(bundleText).not.toContain(bad);
+    for (const bad of [MOCK_PASSWORD, 'MEMBER-9999', 'PROGRAM-LOGIN-1', 'program-password-1', 'passwordEnc', 'loginEnc', 'plaid-access-token-1', 'imap-password-1', 'passwordHash', 'accessTokenEnc', 'credentialEnc', 'secretEnc', 'sessionEnc', 'tokenHash', 'integration-pass-1', a.email]) expect(bundleText).not.toContain(bad);
     expect(bundle.models.AiSettings[0].consentedAt).toBeUndefined();
     // no issuer login is kept anywhere in PointWise any more (BenefitSync connections are listed when there are any)
     expect(bundle.needsReconnect.map((r: { kind: string }) => r.kind)).toEqual(expect.arrayContaining(['bank', 'mailbox', 'aiConsent']));
@@ -335,6 +339,7 @@ describe('system backup and restore', () => {
     await prisma.walletCard.deleteMany({ where: { wallet: { userId: b.userId } } });
     await post('/admin/maintenance', { on: true, reason: 'restoring' }, admin.token).expect(201);
     process.env.TOKEN_ENC_KEY = OTHER_KEY; // the new server has another key
+    process.env.CREDENTIAL_ENC_KEY = OTHER_CRED_KEY; // and another key for stored sign-ins
     const r = await post(`/admin/backups/${file}/restore`, { passphrase: PASS, confirm: 'RESTORE' }, admin.token).expect(201);
     expect(r.body.rows).toBeGreaterThan(500);
     expect(r.body.preBackup).toMatch(/^pre-restore-/);
@@ -348,10 +353,15 @@ describe('system backup and restore', () => {
     expect(decryptSecret((await prisma.loyaltyAccount.findFirstOrThrow({ where: { userId: a.userId } })).accountNumberEnc!)).toBe('MEMBER-9999');
     expect(decryptSecret((await prisma.aiProvider.findFirstOrThrow({ where: { apiKeyEnc: { not: null } } })).apiKeyEnc!)).toBe('provider-key-1');
     expect(() => decryptSecret(bank.accessTokenEnc, ORIGINAL_KEY)).toThrow();
+    const cred = await prisma.programCredential.findFirstOrThrow({ where: { userId: a.userId } });
+    expect(decryptSecret(cred.passwordEnc, OTHER_CRED_KEY)).toBe('program-password-1');
+    expect(decryptSecret(cred.loginEnc, OTHER_CRED_KEY)).toBe('PROGRAM-LOGIN-1');
+    expect(() => decryptSecret(cred.passwordEnc, CRED_KEY)).toThrow();
     // the migration checks agree
     const verified = (await get('/admin/migration/verify', admin.token).expect(200)).body as Array<{ id: string; status: string }>;
     expect(verified.every((c) => c.status !== 'fail')).toBe(true);
-    expect(verified.map((c) => c.id)).toEqual(expect.arrayContaining(['fk', 'admin', 'secret-BankConnection-accessTokenEnc']));
+    expect(verified.map((c) => c.id)).toEqual(expect.arrayContaining(['fk', 'admin', 'secret-BankConnection-accessTokenEnc', 'secret-ProgramCredential-passwordEnc']));
+    process.env.CREDENTIAL_ENC_KEY = CRED_KEY;
     // maintenance mode was part of the old state and is off again; members can use the system
     expect((await get('/admin/maintenance', admin.token).expect(200)).body.on).toBe(false);
     expect((await get('/wallet/cards', a.token)).status).toBe(200);

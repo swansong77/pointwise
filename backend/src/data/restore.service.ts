@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { encryptSecret } from '../common/crypto';
 import { PrismaService } from '../common/prisma.service';
 import { BackupHeader, DigestBook, manifestProblems, parseLine, rowLine } from '../domain/backup-format';
-import { DATA_RULES, ModelMeta, SECRET_COLUMNS, insertOrder } from '../domain/data-registry';
+import { DATA_RULES, ModelMeta, SECRET_COLUMNS, insertOrder, secretKeyFor } from '../domain/data-registry';
 import { decodeRow } from '../domain/data-serialize';
 import { BackupService, decryptedLines } from './backup.service';
 import { MaintenanceService } from './maintenance.service';
@@ -113,7 +113,7 @@ export class RestoreService {
           }
           book.add(line.m, rowLine(line.m, line.r));
           const encoded = { ...(line.r as Record<string, never>) };
-          for (const c of SECRET_COLUMNS[line.m] ?? []) if (typeof encoded[c] === 'string') encoded[c] = encryptSecret(encoded[c] as unknown as string) as never;
+          for (const c of SECRET_COLUMNS[line.m] ?? []) if (typeof encoded[c] === 'string') encoded[c] = encryptSecret(encoded[c] as unknown as string, secretKeyFor(line.m)) as never;
           const idField = meta.fields.find((f) => f.isId)!.name;
           const defers = deferred.filter((d) => d.model === line.m);
           const data = decodeRow(meta, encoded);

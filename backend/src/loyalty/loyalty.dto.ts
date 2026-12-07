@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
-import { CertificateCategory, LoyaltyEventKind, LoyaltyKind, LoyaltySource, MembershipKind, StatusKind } from '@prisma/client';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { CertificateCategory, CredentialMode, LoyaltyEventKind, LoyaltyKind, LoyaltySource, MembershipKind, StatusKind } from '@prisma/client';
 
 const str = (max: number) => [IsString(), MaxLength(max)];
 void str;
@@ -44,6 +44,40 @@ export class UpdateAccountDto {
   @ApiPropertyOptional({ description: 'your own value per point for this account; null uses the program value' }) @IsOptional() @IsNumber() @Min(0) @Max(100) customCentsPerPoint?: number | null;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() active?: boolean;
   @ApiPropertyOptional({ description: 'replace a higher-confidence stored value with this manual entry' }) @IsOptional() @IsBoolean() force?: boolean;
+  // the edit form's settings
+  @ApiPropertyOptional({ description: 'move the account to another household member (Account Owner)' }) @IsOptional() @IsUUID() profileId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() archived?: boolean;
+  @ApiPropertyOptional({ description: "Don't expire: no expiry prediction or alerts" }) @IsOptional() @IsBoolean() doNotExpire?: boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() backgroundUpdating?: boolean;
+  @ApiPropertyOptional({ description: "Don't update: never refreshed; turns off Background updating, Balance Watch and Auto-login" }) @IsOptional() @IsBoolean() dontUpdate?: boolean;
+  @ApiPropertyOptional({ description: 'needs a stored sign-in' }) @IsOptional() @IsBoolean() autoLogin?: boolean;
+  @ApiPropertyOptional({ enum: CredentialMode }) @IsOptional() @IsEnum(CredentialMode) credentialMode?: CredentialMode;
+  @ApiPropertyOptional({ type: () => BalanceWatchDto, nullable: true, description: 'null stops watching' }) @IsOptional() @ValidateNested() @Type(() => BalanceWatchDto) balanceWatch?: BalanceWatchDto | null;
+  @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) goalPoints?: number | null;
+}
+
+/** Balance Watch: an expected transfer of points into this account. */
+export class BalanceWatchDto {
+  @ApiPropertyOptional({ description: 'where the points come from, e.g. Amex Membership Rewards' }) @IsOptional() @IsString() @MaxLength(80) source?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) @Max(1_000_000_000) expectedPoints?: number;
+  @ApiPropertyOptional() @IsOptional() @IsDateString() requestedAt?: string;
+}
+
+export class CredentialDto {
+  @ApiProperty({ description: 'the program sign-in (member number, user name or e-mail)' }) @IsString() @MinLength(1) @MaxLength(120) login: string;
+  @ApiPropertyOptional({ description: "the program's second sign-in field (a last name, a PIN)" }) @IsOptional() @IsString() @MaxLength(120) login2?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) login3?: string;
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(200) password: string;
+}
+
+export class RevealDto {
+  @ApiProperty({ description: 'your PointWise password' }) @IsString() @MinLength(1) @MaxLength(200) password: string;
+}
+
+export class CatalogQuery {
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) q?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) category?: string;
+  @ApiPropertyOptional() @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
 }
 
 export class AccountEventDto {

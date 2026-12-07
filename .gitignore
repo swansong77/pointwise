@@ -60,3 +60,6 @@ extension-offers/dist/
 
 # transfer settings (host and path of the other server)
 docker/transfer.env
+
+# the AwardWallet catalog capture (ADR-035): used by this install only, never redistributed
+backend/data/awardwallet-catalog*.json

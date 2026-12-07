@@ -7,6 +7,13 @@ import { ParsedObservation } from '../domain/loyalty-email';
 import { freshness, Priority } from '../domain/loyalty-refresh';
 import { refreshConfidence, SourceType } from '../domain/loyalty-provenance';
 import { decryptSecret, encryptSecret } from '../common/crypto';
+import { effectiveCentsPerPoint } from '../domain/aw-catalog';
+
+/** AwardWallet's published value for the account's program or currency, if any. */
+const src_aw = (a: { program: { awValueCents: Prisma.Decimal | null } | null; currency: { awValueCents: Prisma.Decimal | null } | null }) => {
+  const v = a.program?.awValueCents ?? a.currency?.awValueCents ?? null;
+  return v == null ? null : Number(v);
+};
 import { alertText, ExpiryPrediction, lotsFromEvents, predictExpiration, preservationAdvice } from '../domain/loyalty-expiration';
 import { growthSummary, monthlyHistory, trackingTotals } from '../domain/loyalty-tracking';
 import { certificateMetrics, type CertWorthRow } from '../domain/certificate-metrics';
@@ -49,6 +56,8 @@ const accountInclude = {
   // transfer partners: a currency that transfers is a bank's (currency-kind.ts)
   currency: { include: { _count: { select: { transferPartners: true } } } },
   events: { select: { kind: true, points: true, balanceAfter: true, occurredAt: true }, orderBy: { occurredAt: 'asc' as const } },
+  // whether a sign-in is stored (masked only; never the sign-in)
+  credential: { select: { loginMasked: true, updatedAt: true } },
 } satisfies Prisma.LoyaltyAccountInclude;
 type AccountRow = Prisma.LoyaltyAccountGetPayload<{ include: typeof accountInclude }>;
 
@@ -94,7 +103,9 @@ export class LoyaltyService {
 
   private view(a: AccountRow, now: Date) {
     const src = a.program ?? a.currency;
-    const cpp = Number(a.customCentsPerPoint ?? a.program?.centsPerPoint ?? a.currency?.centsPerPoint ?? 1);
+    // the account's own value, then AwardWallet's published value, then the program's default (aw-catalog.ts)
+    const valued = effectiveCentsPerPoint({ account: a.customCentsPerPoint == null ? null : Number(a.customCentsPerPoint), awardWallet: src_aw(a), program: Number(a.program?.centsPerPoint ?? a.currency?.centsPerPoint ?? 1) });
+    const cpp = valued.cents;
     // a co-brand currency (Frontier Miles, Delta SkyMiles) is that airline's or hotel's account, not bank points
     const ck = a.currency ? currencyKind({ code: a.currency.code, name: a.currency.name, transferPartners: a.currency._count.transferPartners }) : null;
     const kind = a.program?.kind ?? a.customKind ?? (ck === 'AIRLINE' || ck === 'HOTEL' ? ck : 'OTHER');
@@ -102,13 +113,14 @@ export class LoyaltyService {
     const lots = lotsFromEvents(a.events, a.balance);
     const prediction = predictExpiration({
       balance: a.balance,
-      policyType: (src?.policyType ?? 'UNKNOWN') as never,
+      // "Don't expire" in the edit form: the member says these points do not expire
+      policyType: (a.doNotExpire ? 'NEVER' : src?.policyType ?? 'UNKNOWN') as never,
       policyMonths: src?.policyMonths ?? null,
       policyVerified: src?.policyVerified ?? false,
       policySource: src?.policySource ?? null,
       resetConditions: src?.resetConditions ?? [],
       lastActivityAt: a.lastActivityAt,
-      expiresAtOverride: a.expiresAt,
+      expiresAtOverride: a.doNotExpire ? null : a.expiresAt,
       lots,
       centsPerPoint: cpp,
       now,
@@ -133,7 +145,23 @@ export class LoyaltyService {
       refreshPriority: priority,
       freshness: freshness(lastObservedAt, priority, now),
       id: a.id,
-      active: a.active,
+      /** in use and not archived: counted in totals, values and alerts */
+      active: a.active && !a.archived,
+      archived: a.archived,
+      doNotExpire: a.doNotExpire,
+      backgroundUpdating: a.backgroundUpdating,
+      dontUpdate: a.dontUpdate,
+      autoLogin: a.autoLogin,
+      credentialMode: a.credentialMode,
+      credentialStored: !!a.credential,
+      loginMasked: a.credential?.loginMasked ?? null,
+      balanceWatch: a.watchStartedAt ? { startedAt: a.watchStartedAt, source: a.watchSource, expectedPoints: a.watchExpectedPoints, requestedAt: a.watchRequestedAt } : null,
+      goalPoints: a.goalPoints,
+      valueSource: valued.source,
+      catalogCode: a.program?.awCode ?? a.currency?.awCode ?? null,
+      /** how the catalog says this program can be updated: server, extension, browser */
+      syncModes: a.program?.syncModes ?? [],
+      programDomain: (a.program?.domains ?? a.currency?.domains ?? [])[0] ?? null,
       profileId: a.profileId,
       member: a.profile.nickname,
       programCode: a.program?.code ?? a.currency?.code ?? null,
@@ -250,6 +278,7 @@ export class LoyaltyService {
     if (dto.notes !== undefined) data.notes = dto.notes;
     if (dto.customCentsPerPoint !== undefined) data.customCentsPerPoint = dto.customCentsPerPoint;
     if (dto.active !== undefined) data.active = dto.active;
+    Object.assign(data, await this.settingsData(userId, a, dto));
     if (Object.keys(data).length) await this.prisma.loyaltyAccount.update({ where: { id }, data });
     const now = new Date();
     const obs: ParsedObservation[] = [];
@@ -267,6 +296,36 @@ export class LoyaltyService {
     if (obs.length) outcome = await this.ingest.apply({ userId, programCode: 'MANUAL', sourceType: 'MANUAL', method: 'manual-edit', evidenceHash: evidenceHashOf('manual', id, obs.map((o) => `${o.field}=${String(o.value)}`).join(','), now.getTime()), now, accountId: id, force: dto.force }, obs);
     const row = await this.ownedAccount(userId, id);
     return { ...this.view(row, new Date()), ingest: outcome };
+  }
+
+  /**
+   * The edit form's settings: owner, Don't expire, Background updating, Don't update, Archived, Auto-login, how the
+   * sign-in is kept, Balance Watch and a goal. Don't update turns off Background updating, Balance Watch and Auto-login.
+   */
+  private async settingsData(userId: string, a: AccountRow, dto: UpdateAccountDto): Promise<Prisma.LoyaltyAccountUpdateInput> {
+    const data: Prisma.LoyaltyAccountUpdateInput = {};
+    if (dto.profileId !== undefined && dto.profileId !== a.profileId) {
+      await this.profile(userId, dto.profileId);
+      data.profile = { connect: { id: dto.profileId } };
+    }
+    for (const f of ['archived', 'doNotExpire', 'backgroundUpdating', 'dontUpdate'] as const) if (dto[f] !== undefined) data[f] = dto[f];
+    if (dto.goalPoints !== undefined) data.goalPoints = dto.goalPoints;
+    if (dto.credentialMode !== undefined) {
+      if (dto.credentialMode === 'SERVER_VAULT' && !a.credential) throw new BadRequestException('Save the sign-in first to keep it on the server');
+      if (dto.credentialMode !== 'SERVER_VAULT' && a.credential) throw new BadRequestException('Remove the stored sign-in first');
+      data.credentialMode = dto.credentialMode;
+    }
+    if (dto.autoLogin === true && !a.credential) throw new BadRequestException('Auto-login needs a stored sign-in');
+    if (dto.autoLogin !== undefined) data.autoLogin = dto.autoLogin;
+    if (dto.balanceWatch !== undefined) {
+      if (dto.balanceWatch === null) Object.assign(data, { watchStartedAt: null, watchSource: null, watchExpectedPoints: null, watchRequestedAt: null });
+      else {
+        if (dto.dontUpdate ?? a.dontUpdate) throw new BadRequestException("Balance Watch needs updating: turn off Don't update first");
+        Object.assign(data, { watchStartedAt: a.watchStartedAt ?? new Date(), watchSource: dto.balanceWatch.source ?? null, watchExpectedPoints: dto.balanceWatch.expectedPoints ?? null, watchRequestedAt: date(dto.balanceWatch.requestedAt) });
+      }
+    }
+    if (dto.dontUpdate === true) Object.assign(data, { backgroundUpdating: false, autoLogin: false, watchStartedAt: null, watchSource: null, watchExpectedPoints: null, watchRequestedAt: null });
+    return data;
   }
 
   async deleteAccount(userId: string, id: string) {

@@ -10,7 +10,7 @@ import { decryptSecret } from '../common/crypto';
 import { PrismaService } from '../common/prisma.service';
 import { BackupCryptoError, DecryptStream, EncryptStream, passphraseProblem } from '../domain/backup-crypto';
 import { BackupHeader, BackupManifest, DigestBook, Line, backupFileName, carriedEnv, envLine, headerLine, headerProblem, manifestLine, manifestProblems, parseLine, rowLine, safeBackupName, toPrune } from '../domain/backup-format';
-import { DATA_RULES, ModelMeta, SECRET_COLUMNS, idOf, insertOrder } from '../domain/data-registry';
+import { DATA_RULES, ModelMeta, SECRET_COLUMNS, idOf, insertOrder, secretKeyFor } from '../domain/data-registry';
 import { encodeRow } from '../domain/data-serialize';
 
 export interface CreateOptions {
@@ -146,7 +146,7 @@ export class BackupService {
             const v = enc[c];
             if (typeof v === 'string') {
               try {
-                enc[c] = decryptSecret(v);
+                enc[c] = decryptSecret(v, secretKeyFor(model));
               } catch {
                 enc[c] = null;
                 warnings.push(`${model}.${c} of ${String(row[id])} could not be decrypted with this server's key and was left out`);

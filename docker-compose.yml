@@ -52,6 +52,8 @@ x-backend-env: &backend-env
   INBOUND_EXTRA_SENDER_DOMAINS: ${INBOUND_EXTRA_SENDER_DOMAINS:-}
   # AES-256-GCM key for bank access tokens at rest (≥ 32 chars)
   TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:-dev-token-encryption-key-change-me-0123456789}
+  # stored program sign-ins (ADR-036); unset turns the feature off
+  CREDENTIAL_ENC_KEY: ${CREDENTIAL_ENC_KEY:-dev-credential-encryption-key-change-me-012345}
   # backups: the encrypted files are written here (a named volume); the nightly backup runs only when BACKUP_PASSPHRASE is set
   BACKUP_DIR: /var/backups/pointwise
   BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
