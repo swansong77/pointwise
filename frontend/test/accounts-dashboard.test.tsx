@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountsDashboard, AddPersonDialog } from '../src/components/accounts-dashboard';
-import { accountText, dollars, type DashGroup, expiryText, filterGroups, signed } from '../src/lib/accounts-dashboard';
+import { accountText, ago, dollars, type DashGroup, type DashRow, expiryText, filterGroups, signed, statusView } from '../src/lib/accounts-dashboard';
 
 /** AwardWallet parity, Phase 3: the accounts dashboard and Add New Person. Synthetic data only. */
 vi.mock('next-auth/react', () => ({ useSession: () => ({ status: 'authenticated', data: { accessToken: 't', user: { role: 'USER' } } }) }));
@@ -50,6 +50,8 @@ const row = (o: Record<string, unknown>) => ({
   expiringSoon: false,
   lastUpdatedAt: null,
   watching: false,
+  sync: null,
+  canRefresh: true,
   subAccounts: [],
   ...o,
 });
@@ -136,7 +138,15 @@ describe('Accounts dashboard', () => {
     expect(screen.getByTestId('totals-row').textContent).toContain('Total · 3 accounts');
     expect(screen.getByTestId('totals-row').textContent).toContain('+2,500');
     expect(screen.getByTestId('totals-row').textContent).toContain('$960');
-    expect(within(screen.getByTestId('card-tools')).getByText('Spend Analysis').getAttribute('href')).toBe('/analytics/spending');
+    fireEvent.click(screen.getByTestId('tools-menu'));
+    const tools = screen.getByTestId('card-tools');
+    expect(within(tools).getAllByRole('menuitem').map((a) => a.textContent)).toEqual(['Spend Analysis', 'Merchant Lookup', 'Transaction Analyzer', 'Best Card for a Purchase', 'Transfer Partners & Bonuses', 'Trips & Bookings']);
+    expect(within(tools).getByText('Spend Analysis').getAttribute('href')).toBe('/analytics/spending');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('card-tools')).toBeNull();
+    // the light theme only: nothing switches with the system's dark mode, and there is no second sidebar
+    expect(document.body.innerHTML).not.toContain('dark:');
+    expect(screen.queryByRole('complementary', { name: 'Persons and tools' })).toBeNull();
   });
 
   it('OK confirms one change, Confirm all confirms every change, Update all refreshes', async () => {
@@ -147,7 +157,7 @@ describe('Accounts dashboard', () => {
     fireEvent.click(screen.getByTestId('confirm-all'));
     await waitFor(() => expect(calls.filter((c) => c.url.includes('/changes/confirm')).at(-1)?.body).toEqual({}));
     fireEvent.click(screen.getByTestId('toolbar-refresh'));
-    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/loyalty/refresh') && c.method === 'POST')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith('/sync-status/refresh-stale') && c.method === 'POST')).toBe(true));
   });
 
   it('expands sub-accounts, filters, picks a person and switches to Archived', async () => {
@@ -180,7 +190,9 @@ describe('Accounts dashboard', () => {
   it('opens the add-program dialog on the manual tab from Manually track, and Add New Person', async () => {
     stub((u) => (u.includes('/loyalty/dashboard/accounts') ? ok(dash()) : u.includes('/loyalty/catalog') ? ok({ total: 0, categories: [], results: [], popular: [], attribution: { text: 'x', url: 'y' } }) : u.endsWith('/household/members') ? ok([]) : null));
     wrap(<AccountsDashboard />);
-    fireEvent.click(await screen.findByTestId('manually-track'));
+    fireEvent.click(await screen.findByTestId('add-menu'));
+    expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Add Award Program (Catalog)', 'Manually Track Unlisted Program', 'Track Gift Card / Voucher / Certificate']);
+    fireEvent.click(screen.getByTestId('manually-track'));
     expect(screen.getByTestId('add-tab-manual').getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByLabelText('Close'));
     fireEvent.click(screen.getByTestId('add-person'));
@@ -238,5 +250,95 @@ describe('Add New Person', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('Accounts dashboard: update status and Refresh on a row', () => {
+  const now = new Date('2026-12-07T12:00:00Z');
+  const base = row({ id: 'x', lastUpdatedAt: '2026-12-07T10:00:00Z' }) as unknown as DashRow;
+
+  it('says how long ago, and what each state looks like', () => {
+    expect(ago('2026-12-07T11:59:40Z', now)).toBe('just now');
+    expect(ago('2026-12-07T11:55:00Z', now)).toBe('5 min ago');
+    expect(ago('2026-12-07T10:00:00Z', now)).toBe('2h ago');
+    expect(ago('2026-11-30T12:00:00Z', now)).toBe('7 d ago');
+    expect(ago(null, now)).toBeNull();
+    expect(statusView(base, now)).toMatchObject({ tone: 'good', label: 'Up to date', detail: '2h ago' });
+    expect(statusView(base, now, true)).toMatchObject({ tone: 'busy', label: 'Updating…', detail: 'last 2h ago' });
+    expect(statusView({ ...base, state: 'STALE' }, now)).toMatchObject({ tone: 'warn', label: 'Out of date' });
+    expect(statusView({ ...base, state: 'NEVER', lastUpdatedAt: null }, now)).toMatchObject({ tone: 'muted', label: 'Not updated yet' });
+    expect(statusView({ ...base, state: 'UNCONFIRMED', unconfirmed: { observationId: 'o', from: 1, to: 55, delta: 54, source: 'EMAIL', observedAt: '' } }, now).label).toBe('Changed +54');
+    const err = statusView({ ...base, state: 'ERROR', sync: { targetId: 't', status: 'NEEDS_USER', channel: 'SYNC_SERVICE', action: { kind: 'TWO_FACTOR', text: 'Enter the code in PointWise Sync.', url: '/loyalty?tab=sync' }, error: null } }, now);
+    expect(err).toMatchObject({ tone: 'bad', label: 'Needs 2-step code', fix: { text: 'Enter the code in PointWise Sync.', url: '/loyalty?tab=sync' } });
+    expect(statusView({ ...base, state: 'ERROR', sync: { targetId: 't', status: 'FAILED', channel: 'MAILBOX', action: null, error: 'timeout' } }, now)).toMatchObject({ label: 'Update failed', fix: { text: 'timeout', url: null } });
+  });
+
+  it('Refresh asks for that one account, shows Updating while it runs, and polls until the row is done', async () => {
+    let state = 'OK';
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((res) => (release = res));
+    stub((u) => {
+      if (u.includes('/sync-status/loyalty/h1/retry')) return null;
+      if (u.includes('/loyalty/dashboard/accounts')) return ok(dash({ groups: [{ ...groups[1], persons: [{ ...groups[1].persons[0], rows: [row({ id: 'h1', programName: 'Stay Club', state, sync: { targetId: 't', status: state === 'UPDATING' ? 'RUNNING' : 'OK', channel: 'SYNC_SERVICE', action: null, error: null } })] }] }] }));
+      return null;
+    });
+    // hold the retry open to see the in-flight state
+    const real = globalThis.fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal('fetch', vi.fn(async (u: string, i?: RequestInit) => {
+      if (String(u).includes('/retry')) {
+        calls.push({ url: String(u), method: i?.method });
+        await gate;
+        state = 'UPDATING';
+        return ok({ dispatched: true, status: 'RUNNING', channel: 'SYNC_SERVICE', action: null, message: 'Asked PointWise Sync to update it.' });
+      }
+      return real(u, i);
+    }));
+    wrap(<AccountsDashboard />);
+    const btn = await screen.findByTestId('refresh-row');
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.getByTestId('account-row').getAttribute('data-state')).toBe('UPDATING'));
+    expect(screen.getByTestId('row-status').textContent).toContain('Updating…');
+    expect((screen.getByTestId('refresh-row') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('refresh-row'));
+    release();
+    await waitFor(() => expect(calls.filter((c) => c.url.includes('/retry'))).toHaveLength(1));
+    expect(calls.find((c) => c.url.includes('/retry'))).toMatchObject({ url: expect.stringContaining('/sync-status/loyalty/h1/retry'), method: 'POST' });
+    // the row reloads in place and stays Updating while the server says RUNNING
+    await waitFor(() => expect(calls.filter((c) => c.url.includes('/loyalty/dashboard/accounts')).length).toBeGreaterThanOrEqual(2));
+    expect(screen.getByTestId('account-row').getAttribute('data-state')).toBe('UPDATING');
+    expect(screen.queryByTestId('refresh-note')).toBeNull();
+  });
+
+  it('says what to do when nothing can refresh it unattended, and Refresh is off for Don\'t update', async () => {
+    stub((u) => {
+      if (u.includes('/retry')) return ok({ dispatched: false, status: 'NEEDS_USER', channel: 'EXTENSION', action: { kind: 'OPEN_PAGE', text: 'Open stayclub.example with the PointWise extension.', url: 'https://www.stayclub.example/account' }, message: 'Open stayclub.example with the PointWise extension.' });
+      if (u.includes('/loyalty/dashboard/accounts')) return ok(dash({ groups: [{ ...groups[1], persons: [{ ...groups[1].persons[0], rows: [row({ id: 'h1', programName: 'Stay Club' }), row({ id: 'off', programName: 'Paused Club', state: 'DISABLED', canRefresh: false })] }] }] }));
+      return null;
+    });
+    wrap(<AccountsDashboard />);
+    const [first, second] = await screen.findAllByTestId('refresh-row');
+    expect((second as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(first);
+    const note = await screen.findByTestId('refresh-note');
+    expect(note.textContent).toContain('Open stayclub.example with the PointWise extension.');
+    expect(within(note).getByText('Open it').getAttribute('href')).toBe('https://www.stayclub.example/account');
+    expect(within(note).getByText('Update it by hand').getAttribute('href')).toBe('/loyalty/accounts/h1/edit');
+    fireEvent.click(within(note).getByLabelText('Dismiss'));
+    expect(screen.queryByTestId('refresh-note')).toBeNull();
+  });
+
+  it('a row that needs the member shows a red stripe and a Fix link; History and Edit are icon buttons', async () => {
+    const onHistory = { opened: false };
+    stub((u) => (u.includes('/loyalty/dashboard/accounts') ? ok(dash({ groups: [{ ...groups[1], persons: [{ ...groups[1].persons[0], rows: [row({ id: 'h1', programName: 'Stay Club', state: 'ERROR', sync: { targetId: 't', status: 'NEEDS_USER', channel: 'SYNC_SERVICE', action: { kind: 'SIGN_IN', text: 'Sign in again in PointWise Sync.', url: '/loyalty?tab=sync' }, error: null } })] }] }] })) : u.includes('/history') ? ok({ months: [], growth: { startBalance: 0, endBalance: 0, change: 0 } }) : u.includes('/changes') ? ok({ events: [], observations: [] }) : null));
+    wrap(<AccountsDashboard />);
+    const tr = await screen.findByTestId('account-row');
+    expect(tr.querySelector('td')?.className).toContain('bg-red-500');
+    const cell = within(tr).getByTestId('row-status');
+    expect(within(cell).getByText('Needs sign-in')).toBeTruthy();
+    expect(within(cell).getByText('Fix').getAttribute('href')).toBe('/loyalty?tab=sync');
+    expect(within(tr).getByLabelText('Edit Stay Club').getAttribute('href')).toBe('/loyalty/accounts/h1/edit');
+    fireEvent.click(within(tr).getByLabelText('History of Stay Club'));
+    onHistory.opened = !!(await screen.findByTestId('history-drawer'));
+    expect(onHistory.opened).toBe(true);
   });
 });

@@ -357,7 +357,7 @@ export class LoyaltyService {
    */
   async accountsDashboard(userId: string, opts: { archived?: boolean; profileId?: string | null } = {}, now = new Date()) {
     if (opts.profileId) await this.profile(userId, opts.profileId);
-    const [accounts, members, pending, changes, certs, statuses, cards] = await Promise.all([
+    const [accounts, members, pending, changes, certs, statuses, cards, targets] = await Promise.all([
       this.accounts(userId, now),
       this.prisma.profile.findMany({ where: { userId }, select: { id: true, nickname: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }] }),
       this.prisma.loyaltyObservation.findMany({ where: { userId, entity: 'ACCOUNT', field: 'balance', outcome: { in: ['PENDING', 'CONFLICT'] }, resolvedAt: null, accountId: { not: null } }, select: { id: true, accountId: true, value: true, sourceType: true, observedAt: true } }),
@@ -365,6 +365,8 @@ export class LoyaltyService {
       this.certificates(userId, undefined, now),
       this.statuses(userId, now),
       this.prisma.walletCard.findMany({ where: { wallet: { userId }, status: { not: 'CLOSED' } }, select: { profileId: true, nickname: true, lastFour: true, card: { select: { name: true, currency: { select: { code: true } } } } } }),
+      // how each account is refreshed and how the last try went (SyncStatusService keeps these, key loyalty:<accountId>)
+      this.prisma.syncTarget.findMany({ where: { userId, kind: 'LOYALTY_ACCOUNT' }, select: { id: true, key: true, status: true, channel: true, actionKind: true, actionText: true, actionUrl: true, lastError: true } }),
     ]);
     const key = (program: string | null | undefined, member: string) => `${(program ?? '').toLowerCase()}|${member}`;
     const byProgram = new Map(accounts.map((a) => [key(a.programName, a.member), a.id]));
@@ -389,6 +391,7 @@ export class LoyaltyService {
       pending: pending.filter((p) => typeof p.value === 'number').map((p) => ({ observationId: p.id, accountId: p.accountId as string, value: p.value as number, source: p.sourceType, observedAt: p.observedAt })),
       changes,
       subAccounts: subs,
+      sync: targets.filter((t) => t.key.startsWith('loyalty:')).map((t) => ({ accountId: t.key.slice('loyalty:'.length), targetId: t.id, status: t.status, channel: t.channel, actionKind: t.actionKind, actionText: t.actionText, actionUrl: t.actionUrl, lastError: t.lastError })),
       archived: !!opts.archived,
       profileId: opts.profileId ?? null,
       now,

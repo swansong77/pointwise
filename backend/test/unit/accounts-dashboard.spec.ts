@@ -147,3 +147,37 @@ describe('accounts dashboard: building', () => {
     expect(d.groups[0].persons[0].rows.map((r) => r.programName)).toEqual(['A', 'B']);
   });
 });
+
+describe('accounts dashboard: sync status on a row', () => {
+  const base = { archived: false, dontUpdate: false, freshness: 'FRESH' as const };
+  it('a run in flight is Updating; a failure or a needed sign-in is an error; a backoff wait is neither', () => {
+    expect(rowState(base, false, { status: 'RUNNING', actionKind: null })).toBe('UPDATING');
+    expect(rowState(base, false, { status: 'FAILED', actionKind: 'OPEN_PAGE' })).toBe('ERROR');
+    expect(rowState(base, false, { status: 'NEEDS_USER', actionKind: 'TWO_FACTOR' })).toBe('ERROR');
+    expect(rowState(base, false, { status: 'NEEDS_USER', actionKind: 'OPEN_PAGE' })).toBe('OK');
+    expect(rowState({ ...base, freshness: 'STALE' }, false, { status: 'QUEUED', actionKind: null })).toBe('STALE');
+    // an unconfirmed change and Don't update still win
+    expect(rowState(base, true, { status: 'FAILED', actionKind: null })).toBe('UNCONFIRMED');
+    expect(rowState({ ...base, dontUpdate: true }, false, { status: 'RUNNING', actionKind: null })).toBe('DISABLED');
+  });
+
+  it('carries the target, its action and whether Refresh applies', () => {
+    const d = buildAccountsDashboard({
+      accounts: [acct({ id: 'a1' }), acct({ id: 'a2', dontUpdate: true })],
+      members,
+      pending: [],
+      changes: [],
+      subAccounts: [],
+      sync: [{ accountId: 'a1', targetId: 't1', status: 'NEEDS_USER', channel: 'SYNC_SERVICE', actionKind: 'SIGN_IN', actionText: 'Sign in again in PointWise Sync.', actionUrl: '/loyalty?tab=sync', lastError: null }],
+      archived: false,
+      now,
+    });
+    const rows = d.groups.flatMap((g) => g.persons.flatMap((p) => p.rows));
+    const a1 = rows.find((r) => r.id === 'a1')!;
+    expect(a1.state).toBe('ERROR');
+    expect(a1.sync).toEqual({ targetId: 't1', status: 'NEEDS_USER', channel: 'SYNC_SERVICE', action: { kind: 'SIGN_IN', text: 'Sign in again in PointWise Sync.', url: '/loyalty?tab=sync' }, error: null });
+    expect(a1.canRefresh).toBe(true);
+    const a2 = rows.find((r) => r.id === 'a2')!;
+    expect([a2.sync, a2.canRefresh]).toEqual([null, false]);
+  });
+});

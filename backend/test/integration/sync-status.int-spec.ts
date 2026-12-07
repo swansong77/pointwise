@@ -182,3 +182,46 @@ describe('TC-SYNC-EXT: what the browser extensions see and report', () => {
     await api(app).post(`${V}/sync-status/extension/progress`).set(bearer(cardsToken)).send({ targetId: credits.id, state: 'HACK' }).expect(400);
   });
 });
+
+describe('TC-SYNC: one account from the Accounts page (Refresh on a row)', () => {
+  const reset = (id: string) => prisma.syncTarget.updateMany({ where: { userId: owner.userId, key: `loyalty:${id}` }, data: { status: 'OK', attempts: 0, lastAttemptAt: null, lastError: null } });
+
+  it('asks PointWise Sync for a linked account even when it is not due, and the dashboard row shows Updating', async () => {
+    await reset(linkedAcct);
+    hint.mockClear();
+    const r = (await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(owner.token)).expect(200)).body;
+    expect([r.dispatched, r.status, r.channel]).toEqual([true, 'RUNNING', 'SYNC_SERVICE']);
+    expect(hint).toHaveBeenCalledWith(owner.userId, linkId, ['balance']);
+    const d = (await api(app).get(`${V}/loyalty/dashboard/accounts`).set(bearer(owner.token)).expect(200)).body;
+    const row = d.groups.flatMap((g: any) => g.persons.flatMap((p: any) => p.rows)).find((x: any) => x.id === linkedAcct);
+    expect([row.state, row.sync.status, row.sync.channel, row.canRefresh]).toEqual(['UPDATING', 'RUNNING', 'SYNC_SERVICE', true]);
+    // a second click while it runs does not ask again
+    hint.mockClear();
+    expect((await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(owner.token)).expect(200)).body.message).toBe('Already updating.');
+    expect(hint).not.toHaveBeenCalled();
+  });
+
+  it('reads the mailbox for a mailbox account and leaves nothing in flight', async () => {
+    await reset(mailAcct);
+    mailboxSync.mockClear();
+    const r = (await api(app).post(`${V}/sync-status/loyalty/${mailAcct}/retry`).set(bearer(owner.token)).expect(200)).body;
+    expect([r.dispatched, r.channel]).toEqual([true, 'MAILBOX']);
+    expect(r.status).not.toBe('RUNNING');
+    expect(mailboxSync).toHaveBeenCalled();
+    expect((await byKey(`loyalty:${mailAcct}`)).status).not.toBe('RUNNING');
+  });
+
+  it('says what to do for an account nothing can refresh unattended', async () => {
+    const manual = (await api(app).post(`${V}/loyalty/accounts`).set(bearer(owner.token)).send({ profileId: riley, customName: 'Fixture Coffee Club', customKind: 'DINING', balance: 300 }).expect(201)).body.id;
+    const r = (await api(app).post(`${V}/sync-status/loyalty/${manual}/retry`).set(bearer(owner.token)).expect(200)).body;
+    expect(r.dispatched).toBe(false);
+    expect(typeof r.message).toBe('string');
+    expect(r.message.length).toBeGreaterThan(10);
+  });
+
+  it("is scoped: a member's own sign-in cannot refresh someone else's account, nor can another household", async () => {
+    await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(memberToken)).expect(404);
+    const other = await register(app);
+    await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(other.token)).expect(404);
+  });
+});
