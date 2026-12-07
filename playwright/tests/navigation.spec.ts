@@ -35,7 +35,7 @@ test.describe('Section navigation', () => {
     ['find a card (new user)', 'cards', 'Wallet', /\/wallet/],
     ['find an offer (optimizer)', 'cards', 'Offers', /\/offers$/],
     ['find a certificate (travel user)', 'certificates', 'Overview', /\/certificates/],
-    ['review points balances (travel user)', 'loyalty', 'Points Balances', /\/loyalty\?tab=points/],
+    ['review points balances (travel user)', 'loyalty', 'Accounts', /\/loyalty$/],
     ['ask AI for advice (copilot user)', 'copilot', 'AI Chat', /\/assistant/],
     ['plan a purchase (power user)', 'planning', 'Shopping Planner', /\/offers\/plan/],
     ['plan a trip (travel user)', 'planning', 'Travel Planner', /\/travel/],

@@ -51,7 +51,7 @@ What we looked at and the pattern we took from each. Sources checked in this rev
 |---|---|---|---|
 | 1 | 🏠 **Home** | `/dashboard` | Today · Action Center · Chief of Staff · Notifications |
 | 2 | 💳 **Cards & Benefits** | `/cards` (hub) | Overview · Wallet · Portfolio · Benefits (All · Audit · Reconcile) · Offers (My offers · Inventory · Expirations · Savings · Automation · Market · Intelligence · Merchants) · Credits* · Annual Fees* · Applications · 5/24 · Spending |
-| 3 | ✈️ **Loyalty** | `/loyalty` | Overview · Programs & Balances · Program Credits · Status & Memberships · Transfer Bonuses · Sync & Imports (see [Loyalty](#loyalty-one-level)) |
+| 3 | ✈️ **Loyalty** | `/loyalty` | Accounts · Overview · Programs & Balances · Program Credits · Status & Memberships · Transfer Bonuses · Sync & Imports (see [Loyalty](#loyalty-one-level)) |
 | 4 | 🎟️ **Certificates** | `/certificates` (hub) | Overview · Free Nights · Companion · Upgrades · Travel Credits · Expirations · Redemption Opportunities |
 | 5 | 🗺️ **Planning** | `/planning` (hub) | Overview · Shopping Planner · Travel Planner · Award Planner · Goals* · Opportunities* · Nearby · Calculator |
 | 6 | 📈 **Analytics** | `/analytics` (hub) | Overview · Value Created · Household* · Offers* · Rewards* · Spending* · Forecasting* |

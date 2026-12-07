@@ -10,7 +10,7 @@ import { useAuthedQuery } from '@/lib/queries';
 const SHORTCUTS: Array<[string, string, string]> = [
   ['/offers/expirations', 'Expiring offers', '🏷️'],
   ['/certificates/expirations', 'Expiring certificates', '🎟️'],
-  ['/loyalty#expirations', 'Expiring points', '⏳'],
+  ['/loyalty?tab=overview#expirations', 'Expiring points', '⏳'],
   ['/benefits', 'Unused benefits', '🎁'],
   ['/next-card', 'Recommended applications', '💳'],
   ['/travel', 'Travel opportunities', '✈️'],

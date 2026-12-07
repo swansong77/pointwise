@@ -5,7 +5,7 @@ import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useTabParam } from '@/lib/use-tab-param';
-import { accountOfType, LEGACY_LOYALTY_TABS, LOYALTY_HEADERS, LOYALTY_TABS, PROGRAM_TYPES, programTypeOf, type LoyaltyTab, type ProgramType } from '@/lib/loyalty-nav';
+import { accountOfType, LEGACY_LOYALTY_TABS, LOYALTY_HEADERS, LOYALTY_TABS, OVERVIEW_SECTIONS, PROGRAM_TYPES, programTypeOf, type LoyaltyTab, type ProgramType } from '@/lib/loyalty-nav';
 import { LoyaltySummaryView, ProgramDirectory } from '@/components/loyalty-tracker';
 import type { LoyaltySummary } from '@/lib/loyalty-tracker';
 import { ProgramCreditsTab } from '@/components/loyalty-credits';
@@ -666,10 +666,16 @@ export default function LoyaltyPage() {
 }
 
 function LoyaltyTabs() {
-  const [tab] = useTabParam<LoyaltyTab>(LOYALTY_TABS, 'overview');
+  const [tab] = useTabParam<LoyaltyTab>(LOYALTY_TABS, 'accounts');
   const params = useSearchParams();
   const router = useRouter();
-  const legacy = LEGACY_LOYALTY_TABS[params?.get('tab') ?? ''];
+  // an old /loyalty#valuation (#expirations, #by-member) link: those sections are on the Overview now
+  const [oldHash, setOldHash] = useState('');
+  useEffect(() => {
+    const h = window.location.hash.slice(1);
+    if (!params?.get('tab') && OVERVIEW_SECTIONS.includes(h)) setOldHash(h);
+  }, [params]);
+  const legacy = LEGACY_LOYALTY_TABS[params?.get('tab') ?? ''] ?? (oldHash ? `/loyalty?tab=overview#${oldHash}` : undefined);
   // an old address (a bookmark, a notification, the old second menu): go where that view lives now
   useEffect(() => {
     if (legacy) router.replace(legacy);

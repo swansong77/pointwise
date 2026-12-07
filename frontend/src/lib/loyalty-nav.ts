@@ -5,7 +5,7 @@
 
 export type LoyaltyTab = 'overview' | 'accounts' | 'programs' | 'credits' | 'status' | 'transfers' | 'sync' | 'award';
 /** award is reached from Planning → Award Planner, at the address it always had */
-export const LOYALTY_TABS: LoyaltyTab[] = ['overview', 'accounts', 'programs', 'credits', 'status', 'transfers', 'sync', 'award'];
+export const LOYALTY_TABS: LoyaltyTab[] = ['accounts', 'overview', 'programs', 'credits', 'status', 'transfers', 'sync', 'award'];
 
 /** Each Loyalty view's own header: no view repeats another's title, and only Programs & Balances has the type filter. */
 export const LOYALTY_HEADERS: Record<LoyaltyTab, { title: string; subtitle: string }> = {
@@ -19,12 +19,15 @@ export const LOYALTY_HEADERS: Record<LoyaltyTab, { title: string; subtitle: stri
   award: { title: 'Award planner', subtitle: 'Plan an award trip with the points the household already has.' },
 };
 
+/** The sections of the Overview that old /loyalty#… links point at. */
+export const OVERVIEW_SECTIONS = ['valuation', 'expirations', 'by-member'];
+
 /** Old ?tab= values (bookmarks, notifications, the old second menu) → where that view lives now. */
 export const LEGACY_LOYALTY_TABS: Record<string, string> = {
-  dashboard: '/loyalty',
-  valuation: '/loyalty#valuation',
-  expirations: '/loyalty#expirations',
-  household: '/loyalty#by-member',
+  dashboard: '/loyalty?tab=overview',
+  valuation: '/loyalty?tab=overview#valuation',
+  expirations: '/loyalty?tab=overview#expirations',
+  household: '/loyalty?tab=overview#by-member',
   miles: '/loyalty?tab=programs&type=airlines',
   points: '/loyalty?tab=programs',
   refresh: '/loyalty?tab=sync',

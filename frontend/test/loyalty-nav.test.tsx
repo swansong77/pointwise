@@ -41,7 +41,7 @@ afterEach(() => {
 describe('Loyalty navigation', () => {
   it('has seven tabs, none of them another section’s page', () => {
     const loyalty = SECTIONS.find((s) => s.id === 'loyalty')!;
-    expect(loyalty.tabs.map((t) => t.label)).toEqual(['Overview', 'Accounts', 'Programs & Balances', 'Program Credits', 'Status & Memberships', 'Transfer Bonuses', 'Sync & Imports']);
+    expect(loyalty.tabs.map((t) => t.label)).toEqual(['Accounts', 'Overview', 'Programs & Balances', 'Program Credits', 'Status & Memberships', 'Transfer Bonuses', 'Sync & Imports']);
     const hrefs = SECTIONS.flatMap((s) => s.tabs.map((t) => t.href));
     expect(new Set(hrefs).size).toBe(hrefs.length);
     expect(loyalty.tabs.some((t) => /certificates|household|award/i.test(t.href + t.label))).toBe(false);
@@ -49,7 +49,9 @@ describe('Loyalty navigation', () => {
 
   it('marks the right tab for every Loyalty address, old and new', () => {
     const tab = (path: string, q = '') => locate(path, q)?.tab?.label;
-    expect(tab('/loyalty')).toBe('Overview');
+    expect(tab('/loyalty')).toBe('Accounts');
+    expect(tab('/loyalty', 'tab=overview')).toBe('Overview');
+    expect(tab('/loyalty/accounts/a1/edit')).toBe('Accounts');
     expect(tab('/loyalty', 'tab=programs&type=hotels')).toBe('Programs & Balances');
     expect(tab('/loyalty/hotels')).toBe('Programs & Balances');
     expect(tab('/loyalty/directory')).toBe('Programs & Balances');
@@ -82,6 +84,7 @@ describe('Loyalty navigation', () => {
 
 describe('Loyalty page', () => {
   it('has no tab bar of its own', async () => {
+    search = 'tab=overview';
     wrap(<LoyaltyPage />);
     await screen.findByTestId('loyalty');
     expect(screen.queryByRole('tablist', { name: 'Loyalty' })).toBeNull();
@@ -97,12 +100,20 @@ describe('Loyalty page', () => {
     ['miles', '/loyalty?tab=programs&type=airlines'],
     ['refresh', '/loyalty?tab=sync'],
     ['certificates', '/certificates'],
-    ['valuation', '/loyalty#valuation'],
+    ['valuation', '/loyalty?tab=overview#valuation'],
+    ['dashboard', '/loyalty?tab=overview'],
   ])('an old ?tab=%s goes to %s', async (old, to) => {
     search = `tab=${old}`;
     wrap(<LoyaltyPage />);
     await waitFor(() => expect(replace).toHaveBeenCalledWith(to));
     expect(screen.queryByTestId('loyalty')).toBeNull();
+  });
+
+  it('an old /loyalty#expirations link opens that section of the Overview', async () => {
+    window.location.hash = '#expirations';
+    wrap(<LoyaltyPage />);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/loyalty?tab=overview#expirations'));
+    window.location.hash = '';
   });
 
   it('Programs & Balances: a type filter (a filter, not a menu) and the filtered accounts', async () => {
@@ -117,8 +128,9 @@ describe('Loyalty page', () => {
   });
 
   it.each([
-    ['', 'overview', 'Loyalty Overview'],
+    ['', 'accounts', 'Accounts'],
     ['tab=accounts', 'accounts', 'Accounts'],
+    ['tab=overview', 'overview', 'Loyalty Overview'],
     ['tab=programs', 'programs', 'Programs & Balances'],
     ['tab=credits', 'credits', 'Program Credits'],
     ['tab=status', 'status', 'Status & Memberships'],

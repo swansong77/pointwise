@@ -97,8 +97,9 @@ export const SECTIONS: NavSection[] = [
     href: '/loyalty',
     // one level only: the Loyalty page has no tab bar of its own (docs/navigation-review.md, "Loyalty")
     tabs: [
-      { href: '/loyalty', label: 'Overview', searchLabel: 'Loyalty Assets' },
-      { href: '/loyalty?tab=accounts', label: 'Accounts', searchLabel: 'Loyalty Accounts' },
+      // the accounts dashboard opens first (docs/awardwallet-parity-spec.md); the overview of values and expirations is next
+      { href: '/loyalty', label: 'Accounts', searchLabel: 'Loyalty Accounts', match: ['/loyalty/accounts'] },
+      { href: '/loyalty?tab=overview', label: 'Overview', searchLabel: 'Loyalty Assets' },
       // the old Hotels, Bank Rewards and Directory pages redirect here; Shopping Programs (/cashback) is its own page
       { href: '/loyalty?tab=programs', label: 'Programs & Balances', match: ['/loyalty/hotels', '/loyalty/bank-rewards', '/loyalty/directory', '/cashback'] },
       { href: '/loyalty?tab=credits', label: 'Program Credits' },
@@ -211,9 +212,9 @@ export const SEARCH_ALIASES: Array<NavItem & { section: string }> = [
   { href: '/loyalty?tab=programs&type=bank', label: 'Bank Rewards', icon: '✈️', section: 'loyalty' },
   { href: '/loyalty?tab=programs&type=directory', label: 'Program Directory', icon: '✈️', section: 'loyalty' },
   { href: '/cashback', label: 'Shopping Programs (cash-back sites)', icon: '✈️', section: 'loyalty' },
-  { href: '/loyalty#valuation', label: 'Asset Valuation', icon: '✈️', section: 'loyalty' },
-  { href: '/loyalty#expirations', label: 'Points Expirations', icon: '✈️', section: 'loyalty' },
-  { href: '/loyalty#by-member', label: 'Household Points', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty?tab=overview#valuation', label: 'Asset Valuation', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty?tab=overview#expirations', label: 'Points Expirations', icon: '✈️', section: 'loyalty' },
+  { href: '/loyalty?tab=overview#by-member', label: 'Household Points', icon: '✈️', section: 'loyalty' },
 ];
 
 /** The phone's bottom bar; "More" opens the full section list. */
