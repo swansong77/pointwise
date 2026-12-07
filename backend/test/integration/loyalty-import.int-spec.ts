@@ -287,7 +287,7 @@ describe('TC-LTI: v2 tracker (nine tabs, Me / Spouse, Credits)', () => {
       r.on('end', () => cb(null, Buffer.concat(chunks)));
     }).expect(200);
     const sheets = await readUpload(res.body as Buffer, 'template.xlsx');
-    expect(sheets.map((s) => s.name)).toEqual(['Summary', 'Loyalty_Programs', 'Certificates', 'Credits', 'Elite Status', 'Cashback', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists']);
+    expect(sheets.map((s) => s.name)).toEqual(['Summary', 'Loyalty_Programs', 'Certificates', 'Credits', 'Elite Status', 'Cashback', 'Trips', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists']);
     const job = await upload(res.body as Buffer);
     expect(job.errors).toEqual([]);
     expect(job.rows).toEqual([]);
@@ -303,6 +303,7 @@ describe('TC-LTI: v2 tracker (nine tabs, Me / Spouse, Credits)', () => {
         { name: 'Credits', rows: 3 },
         { name: 'Elite Status', rows: 1 },
         { name: 'Cashback', rows: 2 },
+        { name: 'Trips', rows: 0 },
       ],
       programs: { NEW: 5, UPDATE: 0, DUPLICATE: 0, ERROR: 0 },
       certificates: { NEW: 1, DUPLICATE: 0 },
@@ -346,7 +347,7 @@ describe('TC-LTI: v2 tracker (nine tabs, Me / Spouse, Credits)', () => {
       r.on('end', () => cb(null, Buffer.concat(chunks)));
     }).expect(200);
     const sheets = await readUpload(exported.body as Buffer, 'export.xlsx');
-    expect(sheets.map((s) => s.name)).toHaveLength(9);
+    expect(sheets.map((s) => s.name)).toHaveLength(10);
     const back = await upload(exported.body as Buffer);
     expect(back.errors).toEqual([]);
     expect(back.summary.newMembers).toEqual([]);
@@ -488,6 +489,7 @@ describe('TC-LTI-V5: v5 tracker (children, e-mail in Account Number, Owner "Chil
         { name: 'Credits', rows: 2 },
         { name: 'Elite Status', rows: 0 },
         { name: 'Cashback', rows: 1 },
+        { name: 'Trips', rows: 0 },
       ],
       programs: { NEW: 5, DUPLICATE: 0, ERROR: 0 },
       certificates: { NEW: 4, DUPLICATE: 0, SKIPPED: 1, ERROR: 0 },

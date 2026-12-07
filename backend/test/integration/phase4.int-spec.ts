@@ -1,6 +1,8 @@
 import { INestApplication } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import { LoyaltyJobsService } from "../../src/loyalty/loyalty.module";
+import { buildTrackerWorkbook } from "../../src/loyalty/loyalty-workbook";
+import { LoyaltyService } from "../../src/loyalty/loyalty.service";
 import { api, bearer, createApp, register } from "./helpers";
 
 /**
@@ -175,5 +177,53 @@ describe("TC-AWP4: trips", () => {
     expect(trips[0]).toMatchObject({ kind: "HOTEL", confirmationLast4: "2345", source: "EMAIL", provider: "Expedia" });
     const stranger = Buffer.from(raw.toString().replace(/expedia\.com/g, "unknown-travel.example").replace(`p4trip-${RUN}`, `p4trip2-${RUN}`));
     expect((await api(app).post(`${V}/inbound/email`).set("x-inbound-secret", SECRET).set("x-envelope-to", address).set("content-type", "message/rfc822").send(stranger).expect(202)).body.status).toBe("REJECTED");
+  });
+});
+
+describe("TC-AWP5: the tracker workbook carries the settings, the expiry rule and trips", () => {
+  it("exports them, and an import into another household brings them back", async () => {
+    await patch(`/loyalty/accounts/${acct}`, { archived: true, backgroundUpdating: false, goalPoints: 90_000, expiryPolicyType: "ACTIVITY", expiryPolicyMonths: 30 }).expect(200);
+    await post("/trips", { kind: "FLIGHT", provider: "United", title: "Flight SFO → EWR", startAt: "2030-01-14T00:00:00Z", endAt: "2030-01-21T00:00:00Z", confirmation: "WB5QX2B", pointsUsed: 25_000, profileId: me }).expect(201);
+    const csv = (await get("/loyalty/export.csv?sheet=trips").expect(200)).text;
+    expect(csv.split("\r\n")[0]).toBe("Owner,Kind,Provider,Trip,From,To,Origin,Destination,Confirmation (last 4),Points Used,Cash Paid,Notes");
+    expect(csv).toContain("Flight SFO → EWR");
+    expect(csv).not.toContain("WB5QX2B");
+    const programs = (await get("/loyalty/export.csv?sheet=programs").expect(200)).text;
+    expect(programs.split("\r\n")[0]).toContain("Archived,Don't Expire,Updating,Goal (points)");
+    expect(programs).toContain("Expires after 30 months without activity");
+
+    // the whole workbook, imported by someone else
+    const data = await app.get(LoyaltyService).trackerData(userId);
+    const b = await register(app);
+    const job = (await api(app).post(`${V}/imports/loyalty`).set(bearer(b.token)).attach("file", await buildTrackerWorkbook(data), "tracker.xlsx").expect(201)).body;
+    const mine = (data.trips ?? []).length;
+    expect(mine).toBeGreaterThanOrEqual(1);
+    expect(job.summary.trips).toMatchObject({ NEW: mine });
+    const res = (await api(app).post(`${V}/imports/loyalty/${job.id}/commit`).set(bearer(b.token)).send({}).expect(201)).body;
+    expect(res.tripsCreated).toBe(mine);
+    const theirs = (await api(app).get(`${V}/loyalty/accounts`).set(bearer(b.token)).expect(200)).body.find((a: { programCode: string }) => a.programCode === CODE);
+    expect(theirs).toMatchObject({ archived: true, backgroundUpdating: false, dontUpdate: false, goalPoints: 90_000, policy: { type: "ACTIVITY", months: 30, origin: "ACCOUNT" } });
+    const trips = (await api(app).get(`${V}/trips?when=all`).set(bearer(b.token)).expect(200)).body;
+    expect(trips).toHaveLength(mine);
+    expect(trips).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "FLIGHT", title: "Flight SFO → EWR", confirmationLast4: "QX2B", pointsUsed: 25_000 })]));
+    // a second import of the same trip is a duplicate
+    const again = (await api(app).post(`${V}/imports/loyalty`).set(bearer(b.token)).attach("file", await buildTrackerWorkbook(data), "tracker.xlsx").expect(201)).body;
+    expect(again.summary.trips).toMatchObject({ NEW: 0, DUPLICATE: mine });
+    await patch(`/loyalty/accounts/${acct}`, { archived: false, backgroundUpdating: true, expiryPolicyType: null }).expect(200);
+  });
+});
+
+describe("TC-AWP5: the extension learns which accounts offer Fill sign-in", () => {
+  it("marks an account with Auto-login on and a stored sign-in", async () => {
+    process.env.CREDENTIAL_ENC_KEY ??= "integration-credential-key-0123456789abcdef";
+    const t = (await post("/loyalty/tokens", { name: "ext" }).expect(201)).body.token;
+    const ctx = async () => (await api(app).get(`${V}/loyalty/ingest/context`).set("Authorization", `Bearer ${t}`).expect(200)).body.accounts.find((a: { accountId: string }) => a.accountId === acct);
+    expect((await ctx()).autoLogin).toBe(false);
+    await put(`/loyalty/accounts/${acct}/credential`, { login: "P5LOGIN1234", password: "pw" }).expect(200);
+    await patch(`/loyalty/accounts/${acct}`, { autoLogin: true }).expect(200);
+    expect((await ctx()).autoLogin).toBe(true);
+    expect(JSON.stringify(await ctx())).not.toContain("P5LOGIN1234");
+    await patch(`/loyalty/accounts/${acct}`, { dontUpdate: true }).expect(200);
+    expect((await ctx()).autoLogin).toBe(false);
   });
 });

@@ -12,6 +12,13 @@ import { buildAccountsDashboard, SubAccountInput } from '../domain/accounts-dash
 import { effectivePolicy, PolicyType } from '../domain/sync-schedule';
 
 /** AwardWallet's published value for the account's program or currency, if any. */
+/** The workbook's Expiry Months / Expiry Rule for an account's own rule (the program's rule is not written back). */
+const accountRuleOut = (p: { type: string; months: number | null; origin?: string }) => {
+  if (p.origin !== 'ACCOUNT') return {};
+  const text = p.type === 'NEVER' ? 'Never expires' : p.type === 'ACTIVITY' ? `Expires after ${p.months} months without activity` : p.type === 'FIXED' ? `Expires ${p.months} months after earning` : p.type === 'WHILE_CARD_OPEN' ? 'Kept while the card is open' : null;
+  return { expiryMonths: p.type === 'ACTIVITY' ? p.months : null, expiryRule: text };
+};
+
 const src_aw = (a: { program: { awValueCents: Prisma.Decimal | null } | null; currency: { awValueCents: Prisma.Decimal | null } | null }) => {
   const v = a.program?.awValueCents ?? a.currency?.awValueCents ?? null;
   return v == null ? null : Number(v);
@@ -842,13 +849,14 @@ export class LoyaltyService {
 
   /** Everything the tracker workbook holds, in its own column order. */
   async trackerData(userId: string, now = new Date()): Promise<TrackerData> {
-    const [accounts, certificates, statuses, cashback, members, memberships] = await Promise.all([
+    const [accounts, certificates, statuses, cashback, members, memberships, trips] = await Promise.all([
       this.accounts(userId, now),
       this.certificates(userId, undefined, now),
       this.statuses(userId, now),
       this.cashbackAccounts(userId),
       this.prisma.profile.findMany({ where: { userId }, select: { nickname: true, relationship: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
       this.prisma.membership.findMany({ where: { userId }, select: { name: true, expiresAt: true, memberLast4: true, notes: true, profile: { select: { nickname: true } } }, orderBy: [{ createdAt: 'asc' }] }),
+      this.prisma.itinerary.findMany({ where: { userId }, include: { profile: { select: { nickname: true } } }, orderBy: { startAt: 'asc' }, take: 2000 }),
     ]);
     // Owner on Certificates, Credits, Elite Status and Cashback: the role ("Me", "Spouse") when only one member has
     // it, else the name ("Jo" of three children). Household Member on Loyalty_Programs: always the role.
@@ -861,7 +869,7 @@ export class LoyaltyService {
     return {
       owners: members.map((m) => ({ name: m.nickname, label: who(m.nickname), role: role.get(m.nickname) as string })),
       programs: [
-        ...accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: role.get(a.member) ?? who(a.member), accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active, lastActivityAt: a.lastActivityAt, notes: a.notes })),
+        ...accounts.map((a) => ({ type: programTypeLabel(a.kind, a.isBankCurrency), program: a.programName, owner: a.member, member: role.get(a.member) ?? who(a.member), accountLast4: a.accountLast4, tier: a.statusLevel, balance: a.balance, centsPerPoint: a.centsPerPoint, lastUpdated: a.balanceObservedAt ?? a.refreshedAt, expiresAt: a.expiresAt ?? a.prediction.expiresAt, statusExpiresAt: a.statusDeadline, active: a.active, lastActivityAt: a.lastActivityAt, notes: a.notes, ...accountRuleOut(a.policy), archived: a.archived, doNotExpire: a.doNotExpire, updating: a.dontUpdate ? "Don't update" : a.backgroundUpdating ? 'Background' : 'Manual only', goalPoints: a.goalPoints })),
         // memberships (Global Entry, a passport…) are Loyalty_Programs rows of type Membership, with no points
         ...memberships.map((m) => ({ type: 'Membership', program: m.name, owner: m.profile.nickname, member: role.get(m.profile.nickname) ?? who(m.profile.nickname), accountLast4: m.memberLast4, tier: null, balance: null, centsPerPoint: null, lastUpdated: null, expiresAt: m.expiresAt, statusExpiresAt: null, active: true, lastActivityAt: null, notes: m.notes })),
       ],
@@ -872,6 +880,8 @@ export class LoyaltyService {
       }),
       statuses: statuses.filter((s) => s.current).map((s) => ({ owner: who(s.member), program: s.program, level: s.level, earnedAt: s.earnedAt, expiresAt: s.expiresAt, lifetime: s.lifetime, progress: s.required > 0 ? `${s.progress}/${s.required}${s.metric ? ` ${s.metric}` : ''}` : null, valueCents: s.valueCents, benefits: s.benefits })),
       cashback: cashback.map((c) => ({ owner: who(c.member), merchant: c.site, balanceCents: c.balanceCents, pendingCents: c.pendingCents, lifetimeCents: c.lifetimeCents, expiresAt: c.expiresAt })),
+      // a trip for the whole household is the primary member's on the sheet (the import reads "Me" back as them)
+      trips: trips.map((t) => ({ owner: t.profile ? who(t.profile.nickname) : 'Me', kind: cap(t.kind), provider: t.provider, title: t.title, startAt: t.startAt, endAt: t.endAt, origin: t.origin, destination: t.destination, confirmationLast4: t.confirmationLast4, pointsUsed: t.pointsUsed, cashCents: t.cashCents, notes: t.notes })),
     };
   }
 

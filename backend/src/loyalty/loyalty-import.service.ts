@@ -25,6 +25,7 @@ import {
   ParsedCertificate,
   ParsedCredit,
   ParsedProgram,
+  ParsedTrip,
   ParsedStatus,
   membershipKey,
   membershipKindOf,
@@ -47,6 +48,10 @@ type Target =
   | { to: 'CURRENCY'; code: string; name: string }
   | { to: 'CASHBACK_SITE'; code: string; name: string }
   | { to: 'CUSTOM'; name: string; kind: string };
+
+interface TripRow {
+  parsed: ParsedTrip;
+}
 
 interface ProgramRow {
   parsed: ParsedProgram;
@@ -81,7 +86,7 @@ interface CashRow {
   existingId?: string | null;
 }
 
-export const LOYALTY_KINDS = ['LOYALTY', 'MEMBERSHIP', 'CERTIFICATE', 'CREDIT', 'STATUS', 'CASHBACK'] as const;
+export const LOYALTY_KINDS = ['LOYALTY', 'MEMBERSHIP', 'CERTIFICATE', 'CREDIT', 'STATUS', 'CASHBACK', 'TRIP'] as const;
 /** How a row is named in messages: its sheet and spreadsheet row. */
 const label = (sheet: string, row: number) => `${sheet} row ${row}`;
 const money = (cents: number | null | undefined) => `$${((cents ?? 0) / 100).toFixed(2)}`;
@@ -183,7 +188,7 @@ export class LoyaltyImportService {
     const parsed = parseLoyaltyWorkbook(sheets, primary.nickname);
     // "Me", the primary member's name, a role word ("Spouse") and the name it stands for all resolve to one person
     const resolve = ownerResolver(
-      [...parsed.programs, ...parsed.certificates, ...parsed.credits, ...parsed.statuses, ...parsed.cashback],
+      [...parsed.programs, ...parsed.certificates, ...parsed.credits, ...parsed.statuses, ...parsed.cashback, ...parsed.trips],
       members.map((m) => ({ nickname: m.nickname, relationship: m.relationship, isPrimary: m.isPrimary })),
     );
     const own = <T extends { owner: string; relationship: ParsedProgram['relationship'] }>(r: T): T => {
@@ -193,7 +198,7 @@ export class LoyaltyImportService {
     const errors = new Map<string, ImportIssue[]>();
     for (const i of parsed.issues) errors.set(`${i.sheet}:${i.row}`, [...(errors.get(`${i.sheet}:${i.row}`) ?? []), i]);
     // "Child" in a family with several children: refused, so it never becomes a new member called "Child"
-    for (const r of [...parsed.programs, ...parsed.certificates, ...parsed.credits, ...parsed.statuses, ...parsed.cashback]) {
+    for (const r of [...parsed.programs, ...parsed.certificates, ...parsed.credits, ...parsed.statuses, ...parsed.cashback, ...parsed.trips]) {
       const who = resolve(r.owner, r.relationship);
       if (!who.ambiguous) continue;
       const names = who.ambiguous.length > 1 ? `${who.ambiguous.slice(0, -1).join(', ')} or ${who.ambiguous[who.ambiguous.length - 1]}` : who.ambiguous[0];
@@ -361,6 +366,19 @@ export class LoyaltyImportService {
       push('CASHBACK', c.rowNumber, { parsed: c, siteCode: null, existingId: cls.match?.id ?? null } satisfies CashRow, result, message, cls.match?.id ?? null);
     }
 
+    // trips: the same trip (owner, what, start date) already in Trips, or twice in the file, is a duplicate
+    const trips = await this.prisma.itinerary.findMany({ where: { userId }, select: { title: true, startAt: true, profile: { select: { nickname: true } } } });
+    const tripKey = (t: { owner: string; title: string; startAt: Date }) => `${norm(t.owner)}|${norm(t.title)}|${day(t.startAt)}`;
+    const tripRows = parsed.trips.map(own);
+    const tripDupes = duplicatesWithin(tripRows, tripKey);
+    for (const t of tripRows) {
+      const errs = errText(t.sheet, t.rowNumber);
+      const dupe = tripDupes.get(t);
+      const known = trips.some((x) => tripKey({ owner: x.profile?.nickname ?? t.owner, title: x.title, startAt: x.startAt }) === tripKey(t));
+      const result: RowResult = errs ? 'ERROR' : dupe || known ? 'DUPLICATE' : 'NEW';
+      push('TRIP', t.rowNumber, { parsed: t } satisfies TripRow, result, errs || (dupe ? sameAs(dupe) : known ? 'already in Trips' : 'new trip'));
+    }
+
     const count = (kind: string) => {
       const of = rows.filter((r) => r.kind === kind);
       return { NEW: of.filter((r) => r.result === 'NEW').length, UPDATE: of.filter((r) => r.result === 'UPDATE').length, DUPLICATE: of.filter((r) => r.result === 'DUPLICATE').length, ERROR: of.filter((r) => r.result === 'ERROR').length, SKIPPED: of.filter((r) => r.result === 'SKIPPED').length };
@@ -378,6 +396,7 @@ export class LoyaltyImportService {
       credits: count('CREDIT'),
       statuses: count('STATUS'),
       cashback: count('CASHBACK'),
+      trips: count('TRIP'),
     };
     const job = await this.prisma.cardImportJob.create({
       data: {
@@ -428,7 +447,7 @@ export class LoyaltyImportService {
     const claimed = await this.prisma.cardImportJob.updateMany({ where: { id, status: 'PREVIEW' }, data: { status: 'COMMITTED', committedAt: now } });
     if (claimed.count === 0) throw new ConflictException('Import was already committed');
     const todo = job.rows.filter((r) => r.result === 'NEW' || r.result === 'UPDATE').map((r) => ({ ...r, data: revive<{ parsed: { owner: string; relationship: string | null } }>(r.data) }));
-    const res = { accountsCreated: 0, accountsUpdated: 0, membershipsCreated: 0, membershipsUpdated: 0, accountsMovedToMemberships: 0, certificatesCreated: 0, creditsCreated: 0, creditsUpdated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, membersCreated: 0, failed: [] as Array<{ kind: string; row: number; message: string }> };
+    const res = { accountsCreated: 0, accountsUpdated: 0, membershipsCreated: 0, membershipsUpdated: 0, accountsMovedToMemberships: 0, certificatesCreated: 0, creditsCreated: 0, creditsUpdated: 0, statusesCreated: 0, statusesUpdated: 0, cashbackUpdated: 0, tripsCreated: 0, membersCreated: 0, failed: [] as Array<{ kind: string; row: number; message: string }> };
     const before = (await this.households.members(userId)).length;
     let memberFor: Map<string, Profile>;
     try {
@@ -444,8 +463,19 @@ export class LoyaltyImportService {
         const member = memberFor.get(norm(r.data.parsed.owner)) as Profile;
         if (r.kind === 'LOYALTY') {
           const { parsed: p, target, existingId } = r.data as unknown as ProgramRow;
+          // the edit form's settings, when the sheet has the columns
+          const settings = {
+            ...(p.archived != null && { archived: p.archived }),
+            ...(p.doNotExpire != null && { doNotExpire: p.doNotExpire }),
+            ...(p.updating === 'OFF' && { dontUpdate: true }),
+            ...(p.updating === 'MANUAL' && { dontUpdate: false, backgroundUpdating: false }),
+            ...(p.updating === 'BACKGROUND' && { dontUpdate: false, backgroundUpdating: true }),
+            ...(p.goalPoints != null && { goalPoints: p.goalPoints }),
+            ...(p.expiryRule && { expiryPolicyType: p.expiryRule.type as never, expiryPolicyMonths: p.expiryRule.months }),
+          };
           if (existingId) {
             await this.loyalty.updateAccount(userId, existingId, {
+              ...settings,
               balance: p.balance,
               ...(p.statusLevel && { statusLevel: p.statusLevel }),
               ...(p.statusExpiresAt && { statusDeadline: iso(p.statusExpiresAt) }),
@@ -457,7 +487,7 @@ export class LoyaltyImportService {
             });
             res.accountsUpdated++;
           } else {
-            await this.loyalty.createAccount(userId, {
+            const created = await this.loyalty.createAccount(userId, {
               profileId: member.id,
               ...(target.to === 'PROGRAM' && { programCode: target.code }),
               ...(target.to === 'CURRENCY' && { currencyCode: target.code }),
@@ -473,6 +503,7 @@ export class LoyaltyImportService {
               source: 'IMPORT',
               active: p.active,
             });
+            if (Object.keys(settings).length) await this.loyalty.updateAccount(userId, created.id, settings);
             res.accountsCreated++;
           }
         } else if (r.kind === 'MEMBERSHIP') {
@@ -556,6 +587,12 @@ export class LoyaltyImportService {
             });
             res.statusesCreated++;
           }
+        } else if (r.kind === 'TRIP') {
+          const { parsed: t } = r.data as unknown as TripRow;
+          await this.prisma.itinerary.create({
+            data: { userId, profileId: member.id, kind: t.kind, provider: t.provider, title: t.title, startAt: new Date(t.startAt), endAt: t.endAt ? new Date(t.endAt) : null, origin: t.origin, destination: t.destination, confirmationLast4: t.confirmationLast4, pointsUsed: t.pointsUsed, cashCents: t.cashCents, notes: t.notes, source: 'MANUAL' },
+          });
+          res.tripsCreated++;
         } else if (r.kind === 'CASHBACK') {
           const { parsed: c, siteCode, existingId } = r.data as unknown as CashRow;
           if (!siteCode) {

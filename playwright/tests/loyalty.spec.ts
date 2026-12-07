@@ -122,8 +122,10 @@ test.describe('Loyalty assets', () => {
     const members = await (await request.get('/api/v1/household/members', { headers: H(u.token) })).json();
     const profileId = members[0].id;
     await request.post('/api/v1/loyalty/accounts', { headers: H(u.token), data: { profileId, customName: 'Sky Club Miles', customKind: 'AIRLINE', customCentsPerPoint: 1.5, balance: 90_000, expiresAt: new Date(Date.now() + 20 * DAY).toISOString() } });
-    // expirations are part of the Loyalty overview now
+    // expirations are part of the Loyalty overview now; a hash-only change is not a new page load, so reload to see
+    // the account created through the API after the first visit
     await page.goto('/loyalty#expirations');
+    await page.reload();
     const item = page.getByTestId('expiration-item').filter({ hasText: 'Sky Club Miles' });
     await expect(item).toContainText('High risk');
     await expect(item).toContainText('expire in');

@@ -37,6 +37,15 @@ export interface ProgramOut {
   active: boolean;
   lastActivityAt?: Date | null;
   notes?: string | null;
+  /** the account's own expiry rule (Expiry Months is filled for an activity rule, so Expiration Date can be worked out) */
+  expiryMonths?: number | null;
+  expiryRule?: string | null;
+  /** the edit form's settings (AwardWallet parity, Phase 5) */
+  archived?: boolean;
+  doNotExpire?: boolean;
+  /** Background, Manual only or Don't update */
+  updating?: string | null;
+  goalPoints?: number | null;
 }
 export interface CertificateOut {
   owner: string;
@@ -91,12 +100,28 @@ export interface OwnerOut {
   /** "Household Member" on Loyalty_Programs: Me, Spouse, Child… */
   role: string;
 }
+export interface TripOut {
+  owner: string;
+  kind: string;
+  provider: string;
+  title: string;
+  startAt: Date;
+  endAt: Date | null;
+  origin: string | null;
+  destination: string | null;
+  confirmationLast4: string | null;
+  pointsUsed: number | null;
+  cashCents: number | null;
+  notes: string | null;
+}
+
 export interface TrackerData {
   programs: ProgramOut[];
   certificates: CertificateOut[];
   credits?: CreditOut[];
   statuses: StatusOut[];
   cashback: CashbackOut[];
+  trips?: TripOut[];
   /** the household, for the Summary columns and the owner drop-downs (the template has none) */
   owners?: OwnerOut[];
 }
@@ -108,18 +133,23 @@ export const SHEETS = {
   credits: 'Credits',
   status: 'Elite Status',
   cashback: 'Cashback',
+  trips: 'Trips',
   dashboard: 'Expiration Dashboard',
   dropdowns: 'Dropdown options',
   dependent: 'Dependent lists',
 } as const;
 
 export const COLUMNS = {
-  programs: ['Program Type', 'Program Name', 'Account Owner', 'Household Member', 'Account Number', 'Status Tier', 'Points Balance', 'Point Value (CPP)', 'Estimated Value', 'Last Updated', 'Expiration Date', 'Status Expiration', 'Active', 'Last Activity', 'Expiry Months', 'Expiry Rule', 'Cards / Notes', 'Credit Balance ($)', 'Total Value (points + credit)'],
+  programs: ['Program Type', 'Program Name', 'Account Owner', 'Household Member', 'Account Number', 'Status Tier', 'Points Balance', 'Point Value (CPP)', 'Estimated Value', 'Last Updated', 'Expiration Date', 'Status Expiration', 'Active', 'Last Activity', 'Expiry Months', 'Expiry Rule', 'Cards / Notes', 'Credit Balance ($)', 'Total Value (points + credit)', 'Archived', "Don't Expire", 'Updating', 'Goal (points)'],
   certificates: ['Owner', 'Program', 'Certificate Type', 'Quantity', 'Issue Date', 'Expiration Date', 'Estimated Value', 'Restrictions', 'Status', 'Notes'],
   credits: ['Owner', 'Program', 'Credit Type', 'Balance ($)', 'Expiration Date', 'Status', 'Source / Card', 'Annual Value ($)', 'Resets', 'Last Updated', 'Days left', 'Notes'],
   status: ['Owner', 'Program', 'Status Level', 'Earned Date', 'Expiration Date', 'Lifetime Status', 'Progress to Next Level', 'Estimated Value', 'Benefits'],
   cashback: ['Owner', 'Merchant', 'Balance', 'Pending', 'Lifetime Earned', 'Expiration Date'],
+  trips: ['Owner', 'Kind', 'Provider', 'Trip', 'From', 'To', 'Origin', 'Destination', 'Confirmation (last 4)', 'Points Used', 'Cash Paid', 'Notes'],
 } as const;
+
+/** The Updating column's values (the edit form's Background updating and Don't update). */
+export const UPDATING = ['Background', 'Manual only', "Don't update"] as const;
 
 /** Rows each data tab's formulas, formats and drop-downs cover: rows 2–512 on Loyalty_Programs, 2–501 elsewhere. */
 const PROGRAM_ROWS = 511;
@@ -250,7 +280,7 @@ function fill(wb: Workbook, data: TrackerData) {
 
   // ── Loyalty_Programs ──
   const p = wb.addWorksheet(SHEETS.programs);
-  header(p, COLUMNS.programs, [20, 28, 15, 18, 20, 13, 15, 18, 16, 14, 16, 17, 8, 15, 14, 52, 48, 16, 20], 2);
+  header(p, COLUMNS.programs, [20, 28, 15, 18, 20, 13, 15, 18, 16, 14, 16, 17, 8, 15, 14, 52, 48, 16, 20, 10, 12, 16, 14], 2);
   const creditSum = (n: number) =>
     `IF(OR($B${n}="",$D${n}=""),"",SUMIFS(${range(SHEETS.credits, 'D', R)},${range(SHEETS.credits, 'A', R)},$D${n},${range(SHEETS.credits, 'B', R)},$B${n},${range(SHEETS.credits, 'F', R)},"Available"))`;
   const value = (n: number) => `IF(AND(ISNUMBER(G${n}),ISNUMBER(H${n})),G${n}*H${n}/100,"")`;
@@ -260,7 +290,11 @@ function fill(wb: Workbook, data: TrackerData) {
     const r = data.programs[n - 2];
     const row = p.getRow(n);
     if (r) {
-      row.values = [r.type, r.program, r.owner, r.member, r.accountLast4 ? `…${r.accountLast4}` : null, r.tier, r.balance, r.centsPerPoint, null, r.lastUpdated, r.expiresAt, r.statusExpiresAt, r.active ? 'Yes' : 'No', r.lastActivityAt ?? null, null, null, r.notes ?? null];
+      row.values = [r.type, r.program, r.owner, r.member, r.accountLast4 ? `…${r.accountLast4}` : null, r.tier, r.balance, r.centsPerPoint, null, r.lastUpdated, r.expiresAt, r.statusExpiresAt, r.active ? 'Yes' : 'No', r.lastActivityAt ?? null, r.expiryMonths ?? null, r.expiryRule ?? null, r.notes ?? null];
+      p.getCell(`T${n}`).value = r.archived ? 'Yes' : 'No';
+      p.getCell(`U${n}`).value = r.doNotExpire ? 'Yes' : 'No';
+      p.getCell(`V${n}`).value = r.updating ?? null;
+      p.getCell(`W${n}`).value = r.goalPoints ?? null;
       p.getCell(`I${n}`).value = { formula: value(n), result: r.balance != null && r.centsPerPoint != null ? (dollars(r.balance * r.centsPerPoint) ?? 0) : '' } as never;
       if (!r.expiresAt) p.getCell(`K${n}`).value = { formula: expiry(n) } as never;
     } else {
@@ -271,7 +305,7 @@ function fill(wb: Workbook, data: TrackerData) {
     p.getCell(`S${n}`).value = { formula: total(n) } as never;
   }
   // E: digits stay digits (not 1.23E+11) when a number is typed; the file itself only ever gets the last 4
-  formats(p, P, { E: '0', G: '#,##0', I: DOLLARS, J: DATE, K: DATE, L: DATE, N: DATE, R: DOLLARS, S: DOLLARS }, ['E', 'G', 'J', 'N']);
+  formats(p, P, { E: '0', G: '#,##0', I: DOLLARS, J: DATE, K: DATE, L: DATE, N: DATE, R: DOLLARS, S: DOLLARS, W: '#,##0' }, ['E', 'G', 'J', 'N', 'T', 'U', 'V', 'W']);
   list(p, 'A', P, ddList('A', 14), true);
   dependent(p, 'B', P, 'A', 'A', 'B', ddList('H', 231));
   // the household's names, once there are some (the template's list is empty until they are typed in)
@@ -280,6 +314,9 @@ function fill(wb: Workbook, data: TrackerData) {
   dependent(p, 'F', P, 'B', 'D', 'E', ddList('I', 75));
   list(p, 'H', P, ddList('J', 28));
   list(p, 'M', P, ddList('D', 3), true);
+  list(p, 'T', P, ddList('D', 3), true);
+  list(p, 'U', P, ddList('D', 3), true);
+  list(p, 'V', P, `"${UPDATING.join(',')}"`, true);
   list(p, 'O', P, ddList('K', 20));
   expiryColours(p, 'K', P, 'TRUE', 'L');
 
@@ -329,6 +366,14 @@ function fill(wb: Workbook, data: TrackerData) {
   list(b, 'A', R, ddList('G', 20), true);
   list(b, 'B', R, ddList('M', 101));
   expiryColours(b, 'F', R);
+
+  // ── Trips ── (flights, stays and cars; only the last 4 of a confirmation)
+  const t = wb.addWorksheet(SHEETS.trips);
+  header(t, COLUMNS.trips, [10, 10, 22, 34, 13, 13, 18, 18, 14, 12, 12, 40]);
+  for (const r of data.trips ?? []) t.addRow([r.owner, r.kind, r.provider, r.title, r.startAt, r.endAt, r.origin, r.destination, r.confirmationLast4, r.pointsUsed, dollars(r.cashCents), r.notes]);
+  formats(t, R, { E: DATE, F: DATE, J: '#,##0', K: MONEY }, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L']);
+  list(t, 'A', R, ddList('G', 20), true);
+  list(t, 'B', R, '"Flight,Hotel,Car,Train,Cruise,Other"', true);
 
   summary(sum, owners, P, R);
   dashboard(wb, P, R);
@@ -574,18 +619,20 @@ const csvCell = (v: unknown) => {
 };
 const fixed = (cents: number | null | undefined) => (cents == null ? '' : (Math.round(cents) / 100).toFixed(2));
 
-export type CsvSheet = 'programs' | 'certificates' | 'credits' | 'status' | 'cashback';
+export type CsvSheet = 'programs' | 'certificates' | 'credits' | 'status' | 'cashback' | 'trips';
 /** One data tab as CSV (the same columns as the workbook; calculated columns carry their value). */
 export function trackerCsv(data: TrackerData, sheet: CsvSheet): string {
   const rows: unknown[][] =
     sheet === 'programs'
-      ? data.programs.map((r) => [r.type, r.program, r.owner, r.member, r.accountLast4 ? `…${r.accountLast4}` : '', r.tier, r.balance, r.centsPerPoint, r.balance != null && r.centsPerPoint != null ? fixed(r.balance * r.centsPerPoint) : '', r.lastUpdated, r.expiresAt, r.statusExpiresAt, r.active ? 'Yes' : 'No', r.lastActivityAt ?? null, '', '', r.notes ?? '', '', ''])
+      ? data.programs.map((r) => [r.type, r.program, r.owner, r.member, r.accountLast4 ? `…${r.accountLast4}` : '', r.tier, r.balance, r.centsPerPoint, r.balance != null && r.centsPerPoint != null ? fixed(r.balance * r.centsPerPoint) : '', r.lastUpdated, r.expiresAt, r.statusExpiresAt, r.active ? 'Yes' : 'No', r.lastActivityAt ?? null, r.expiryMonths ?? '', r.expiryRule ?? '', r.notes ?? '', '', '', r.archived ? 'Yes' : 'No', r.doNotExpire ? 'Yes' : 'No', r.updating ?? '', r.goalPoints ?? ''])
       : sheet === 'certificates'
         ? data.certificates.map((r) => [r.owner, r.program, r.type, r.quantity, r.issuedAt, r.expiresAt, fixed(r.valueCents), r.restrictions, r.status, r.notes])
         : sheet === 'credits'
           ? (data.credits ?? []).map((r) => [r.owner, r.program, r.type, fixed(r.balanceCents), r.expiresAt, r.status, r.source, fixed(r.annualCents), r.resets, r.lastUpdated, '', r.notes])
           : sheet === 'status'
             ? data.statuses.map((r) => [r.owner, r.program, r.level, r.earnedAt, r.lifetime ? '' : r.expiresAt, r.lifetime ? 'Yes' : 'No', r.progress, fixed(r.valueCents), r.benefits.join('; ')])
-            : data.cashback.map((r) => [r.owner, r.merchant, fixed(r.balanceCents), fixed(r.pendingCents), fixed(r.lifetimeCents), r.expiresAt]);
+            : sheet === 'trips'
+              ? (data.trips ?? []).map((r) => [r.owner, r.kind, r.provider, r.title, r.startAt, r.endAt, r.origin, r.destination, r.confirmationLast4, r.pointsUsed, fixed(r.cashCents), r.notes])
+              : data.cashback.map((r) => [r.owner, r.merchant, fixed(r.balanceCents), fixed(r.pendingCents), fixed(r.lifetimeCents), r.expiresAt]);
   return [COLUMNS[sheet] as readonly string[], ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }

@@ -13,7 +13,7 @@
  */
 import { Cell, ImportIssue, norm, parseCsv, parseMoney, parseOpenDate, Sheet, tokenSimilarity } from './import';
 
-export type LoyaltySheetKind = 'PROGRAMS' | 'CERTIFICATES' | 'CREDITS' | 'STATUS' | 'CASHBACK';
+export type LoyaltySheetKind = 'PROGRAMS' | 'CERTIFICATES' | 'CREDITS' | 'STATUS' | 'CASHBACK' | 'TRIPS';
 export type ProgramType =
   | 'AIRLINE' | 'HOTEL' | 'CARD_REWARDS' | 'CASHBACK' | 'MERCHANT' | 'DINING' | 'CRUISE' | 'RENTAL_CAR' | 'SHOPPING' | 'GAS' | 'ENTERTAINMENT' | 'MEMBERSHIP' | 'OTHER';
 export type CertCategory = 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER';
@@ -62,6 +62,21 @@ interface RowRef {
   relationship: Relationship | null;
 }
 
+/** A trip or booking on the Trips sheet (AwardWallet parity, Phase 5). Only the last 4 of a confirmation are kept. */
+export interface ParsedTrip extends RowRef {
+  kind: 'FLIGHT' | 'HOTEL' | 'CAR' | 'TRAIN' | 'CRUISE' | 'OTHER';
+  provider: string;
+  title: string;
+  startAt: Date;
+  endAt: Date | null;
+  origin: string | null;
+  destination: string | null;
+  confirmationLast4: string | null;
+  pointsUsed: number | null;
+  cashCents: number | null;
+  notes: string | null;
+}
+
 export interface ParsedProgram extends RowRef {
   type: ProgramType;
   programName: string;
@@ -81,6 +96,13 @@ export interface ParsedProgram extends RowRef {
   lastActivityAt: Date | null;
   /** "Expiry Rule" and "Cards / Notes", kept as the account's notes */
   notes: string | null;
+  /** the edit form's settings, when the sheet has the columns (null: leave as is) */
+  archived?: boolean | null;
+  doNotExpire?: boolean | null;
+  updating?: 'BACKGROUND' | 'MANUAL' | 'OFF' | null;
+  goalPoints?: number | null;
+  /** the account's own expiry rule, read from Expiry Months and Expiry Rule */
+  expiryRule?: { type: 'NEVER' | 'ACTIVITY' | 'FIXED' | 'WHILE_CARD_OPEN'; months: number | null } | null;
 }
 
 /** A travel or statement credit on the Credits sheet (kept as a travel-credit certificate with a cash value). */
@@ -144,6 +166,7 @@ export interface ParsedLoyaltyWorkbook {
   credits: ParsedCredit[];
   statuses: ParsedStatus[];
   cashback: ParsedCashback[];
+  trips: ParsedTrip[];
   issues: ImportIssue[];
   /** every owner named, in order of first appearance */
   owners: string[];
@@ -157,7 +180,9 @@ type Field =
   | 'certType' | 'quantity' | 'issued' | 'restrictions' | 'status' | 'notes'
   | 'level' | 'earned' | 'lifetime' | 'progress' | 'benefits'
   | 'merchant' | 'pending' | 'lifetimeEarned'
-  | 'lastActivity' | 'expiryRule' | 'cardsNotes' | 'creditType' | 'source' | 'annual' | 'resets';
+  | 'lastActivity' | 'expiryRule' | 'cardsNotes' | 'creditType' | 'source' | 'annual' | 'resets'
+  | 'expiryMonths' | 'archived' | 'dontExpire' | 'updating' | 'goal'
+  | 'tripKind' | 'provider' | 'tripTitle' | 'from' | 'to' | 'origin' | 'destination' | 'confirmation' | 'pointsUsed' | 'cashPaid';
 
 const ALIASES: Record<Field, string[]> = {
   sheet: ['sheet', 'tab', 'record type'],
@@ -195,14 +220,30 @@ const ALIASES: Record<Field, string[]> = {
   source: ['source card', 'source', 'card'],
   annual: ['annual value', 'annual value usd', 'annual'],
   resets: ['resets', 'reset', 'resets on'],
+  expiryMonths: ['expiry months', 'expiration months', 'months to expiry'],
+  archived: ['archived', 'archive'],
+  dontExpire: ['don t expire', 'dont expire', 'do not expire', 'never expires'],
+  updating: ['updating', 'update mode', 'updates'],
+  goal: ['goal points', 'goal', 'points goal'],
+  tripKind: ['kind', 'trip kind', 'booking type'],
+  provider: ['provider', 'airline hotel or company', 'company', 'airline', 'hotel'],
+  tripTitle: ['trip', 'what', 'booking', 'title'],
+  from: ['from', 'start', 'start date', 'check in', 'departure', 'departure date'],
+  to: ['to', 'end', 'end date', 'check out', 'return', 'return date'],
+  origin: ['origin', 'departing from', 'from city'],
+  destination: ['destination', 'arriving at', 'to city'],
+  confirmation: ['confirmation last 4', 'confirmation', 'conf', 'confirmation number'],
+  pointsUsed: ['points used', 'miles used', 'points redeemed'],
+  cashPaid: ['cash paid', 'paid', 'cash', 'amount paid'],
 };
 
 const LAYOUT: Record<LoyaltySheetKind, { required: Field[]; optional: Field[] }> = {
-  PROGRAMS: { required: ['program', 'balance'], optional: ['sheet', 'type', 'owner', 'member', 'account', 'tier', 'cpp', 'value', 'updated', 'expires', 'statusExpires', 'active', 'lastActivity', 'expiryRule', 'cardsNotes'] },
+  PROGRAMS: { required: ['program', 'balance'], optional: ['sheet', 'type', 'owner', 'member', 'account', 'tier', 'cpp', 'value', 'updated', 'expires', 'statusExpires', 'active', 'lastActivity', 'expiryRule', 'cardsNotes', 'expiryMonths', 'archived', 'dontExpire', 'updating', 'goal'] },
   CERTIFICATES: { required: ['certType', 'expires'], optional: ['sheet', 'owner', 'member', 'program', 'quantity', 'issued', 'value', 'restrictions', 'status', 'notes'] },
   CREDITS: { required: ['program', 'creditType'], optional: ['sheet', 'owner', 'member', 'balance', 'expires', 'status', 'source', 'annual', 'resets', 'updated', 'notes'] },
   STATUS: { required: ['program', 'level'], optional: ['sheet', 'owner', 'member', 'earned', 'expires', 'lifetime', 'progress', 'value', 'benefits', 'notes'] },
   CASHBACK: { required: ['merchant', 'balance'], optional: ['sheet', 'owner', 'member', 'pending', 'lifetimeEarned', 'expires', 'value', 'notes'] },
+  TRIPS: { required: ['tripTitle', 'from'], optional: ['sheet', 'owner', 'member', 'tripKind', 'provider', 'to', 'origin', 'destination', 'confirmation', 'pointsUsed', 'cashPaid', 'notes'] },
 };
 
 type Cols = Partial<Record<Field, number>>;
@@ -233,6 +274,7 @@ export function findLoyaltyHeader(rows: Cell[][], kind: LoyaltySheetKind, scanRo
 /** Which tracker sheet a sheet name means, if the name says. */
 export function sheetKindByName(name: string): LoyaltySheetKind | null {
   const n = norm(name);
+  if (/^(trips?|bookings?|itinerar(y|ies)|trips and bookings)$/.test(n)) return 'TRIPS';
   if (/certificat|free night|companion/.test(n)) return 'CERTIFICATES';
   if (/^(travel )?credits?$|travel credit/.test(n)) return 'CREDITS';
   if (/elite|status/.test(n)) return 'STATUS';
@@ -254,6 +296,32 @@ const dateOf = (v: Cell): Date | null => parseOpenDate(v)?.date ?? null;
 const isBlank = (row: Cell[]) => row.every((c) => text(c) == null);
 
 /** "125,000" / 125000 / "125k" → 125000. Null when blank or not a number. */
+/** The Updating column: Background, Manual only or Don't update (null when blank or not understood). */
+export function updatingOf(v: Cell): 'BACKGROUND' | 'MANUAL' | 'OFF' | null {
+  const n = norm(v);
+  if (!n) return null;
+  if (/don t update|dont update|do not update|never|^off$/.test(n)) return 'OFF';
+  if (/manual|on request|by hand/.test(n)) return 'MANUAL';
+  if (/background|auto|watch|^on$|yes/.test(n)) return 'BACKGROUND';
+  return null;
+}
+
+/**
+ * The account's own expiry rule from the Expiry Rule text and Expiry Months. Months alone mean months without
+ * activity (the sheet works out Expiration Date from Last Activity + Expiry Months). Null when nothing usable.
+ */
+export function expiryRuleOf(ruleCell: Cell, monthsCell: Cell): { type: 'NEVER' | 'ACTIVITY' | 'FIXED' | 'WHILE_CARD_OPEN'; months: number | null } | null {
+  const t = norm(ruleCell);
+  const fromCell = parsePoints(monthsCell);
+  const inText = /(\d{1,3})\s*(month|year)s?/.exec(t);
+  const months = fromCell != null && fromCell >= 1 && fromCell <= 240 ? fromCell : inText ? Math.min(240, Number(inText[1]) * (inText[2] === 'year' ? 12 : 1)) || null : null;
+  if (/never|no expir|don t expire|do not expire/.test(t)) return { type: 'NEVER', months: null };
+  if (/card/.test(t) && /open/.test(t)) return { type: 'WHILE_CARD_OPEN', months: null };
+  if (/fixed|after earn|from earn|of earn|after they are earned/.test(t)) return months ? { type: 'FIXED', months } : null;
+  if (/activity|inactiv/.test(t) || (!t && months)) return months ? { type: 'ACTIVITY', months } : null;
+  return null;
+}
+
 export function parsePoints(v: Cell): number | null {
   if (v == null || v === '') return null;
   if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v) : null;
@@ -484,6 +552,7 @@ function parsePrograms(rows: Cell[][], start: number, cols: Cols, c: Ctx): Parse
       issue(c, r, 'Points balance is too large');
       continue;
     }
+    const rule = expiryRuleOf(at(row, cols, 'expiryRule'), at(row, cols, 'expiryMonths'));
     const cpp = parseCpp(at(row, cols, 'cpp'));
     if (cpp != null && cpp > 100) issue(c, r, `Point value ${cpp}¢ looks wrong (over 100¢); it was ignored`, 'WARNING');
     out.push({
@@ -504,7 +573,13 @@ function parsePrograms(rows: Cell[][], start: number, cols: Cols, c: Ctx): Parse
       statusExpiresAt: dateCell(row, cols, 'statusExpires', c, r, 'Status expiration'),
       active: parseBool(at(row, cols, 'active'), true),
       lastActivityAt: dateCell(row, cols, 'lastActivity', c, r, 'Last activity'),
-      notes: [text(at(row, cols, 'expiryRule')), text(at(row, cols, 'cardsNotes'))].filter(Boolean).join(' · ').slice(0, 500) || null,
+      // an Expiry Rule PointWise understands becomes the account's rule, not a note
+      notes: [rule ? null : text(at(row, cols, 'expiryRule')), text(at(row, cols, 'cardsNotes'))].filter(Boolean).join(' · ').slice(0, 500) || null,
+      archived: text(at(row, cols, 'archived')) == null ? null : parseBool(at(row, cols, 'archived'), false),
+      doNotExpire: text(at(row, cols, 'dontExpire')) == null ? null : parseBool(at(row, cols, 'dontExpire'), false),
+      updating: updatingOf(at(row, cols, 'updating')),
+      goalPoints: parsePoints(at(row, cols, 'goal')),
+      expiryRule: rule,
     });
   }
   return out;
@@ -673,10 +748,47 @@ function parseCredits(rows: Cell[][], start: number, cols: Cols, c: Ctx): Parsed
   return out;
 }
 
-const PARSERS = { PROGRAMS: parsePrograms, CERTIFICATES: parseCertificates, CREDITS: parseCredits, STATUS: parseStatuses, CASHBACK: parseCashback } as const;
+/** The Trips sheet: one row per trip; a row without a start date or a title is reported and skipped. */
+function parseTrips(rows: Cell[][], start: number, cols: Cols, c: Ctx): ParsedTrip[] {
+  const out: ParsedTrip[] = [];
+  const KINDS: Array<[RegExp, ParsedTrip['kind']]> = [[/flight|air|plane/, 'FLIGHT'], [/hotel|stay|room|resort/, 'HOTEL'], [/car|rental/, 'CAR'], [/train|rail/, 'TRAIN'], [/cruise|ship/, 'CRUISE']];
+  for (let i = start; i < rows.length; i++) {
+    const row = rows[i] ?? [];
+    const r = i + 1;
+    if (isBlank(row)) continue;
+    const title = text(at(row, cols, 'tripTitle'));
+    const startAt = dateCell(row, cols, 'from', c, r, 'From');
+    if (!title || !startAt) {
+      if (title || startAt) issue(c, r, 'A trip needs both what it is and its start date; the row was skipped', 'WARNING');
+      continue;
+    }
+    const endAt = dateCell(row, cols, 'to', c, r, 'To');
+    const k = norm(at(row, cols, 'tripKind'));
+    const conf = text(at(row, cols, 'confirmation'))?.replace(/[^A-Za-z0-9]/g, '').toUpperCase() ?? '';
+    out.push({
+      sheet: c.sheet,
+      rowNumber: r,
+      ...owner(row, cols, c),
+      kind: KINDS.find(([re]) => re.test(k))?.[1] ?? 'OTHER',
+      provider: (text(at(row, cols, 'provider')) ?? title).slice(0, 80),
+      title: title.slice(0, 160),
+      startAt,
+      endAt: endAt && endAt.getTime() >= startAt.getTime() ? endAt : null,
+      origin: text(at(row, cols, 'origin'))?.slice(0, 80) ?? null,
+      destination: text(at(row, cols, 'destination'))?.slice(0, 80) ?? null,
+      confirmationLast4: conf ? conf.slice(-4) : null,
+      pointsUsed: parsePoints(at(row, cols, 'pointsUsed')),
+      cashCents: parseMoney(at(row, cols, 'cashPaid')),
+      notes: text(at(row, cols, 'notes'))?.slice(0, 500) ?? null,
+    });
+  }
+  return out;
+}
+
+const PARSERS = { PROGRAMS: parsePrograms, CERTIFICATES: parseCertificates, CREDITS: parseCredits, STATUS: parseStatuses, CASHBACK: parseCashback, TRIPS: parseTrips } as const;
 /** on a tie the programs sheet wins: a cash-back site listed there still becomes a cash-back balance */
-const ORDER: LoyaltySheetKind[] = ['PROGRAMS', 'CERTIFICATES', 'CREDITS', 'STATUS', 'CASHBACK'];
-export const SHEET_LABEL: Record<LoyaltySheetKind, string> = { PROGRAMS: 'Loyalty_Programs', CERTIFICATES: 'Certificates', CREDITS: 'Credits', STATUS: 'Elite Status', CASHBACK: 'Cashback' };
+const ORDER: LoyaltySheetKind[] = ['PROGRAMS', 'CERTIFICATES', 'CREDITS', 'STATUS', 'CASHBACK', 'TRIPS'];
+export const SHEET_LABEL: Record<LoyaltySheetKind, string> = { PROGRAMS: 'Loyalty_Programs', CERTIFICATES: 'Certificates', CREDITS: 'Credits', STATUS: 'Elite Status', CASHBACK: 'Cashback', TRIPS: 'Trips' };
 /** The tracker's own summary and lookup tabs: read by nobody, reported by nobody. */
 export const HELPER_SHEETS = ['Summary', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists'] as const;
 const isHelperSheet = (name: string) => HELPER_SHEETS.some((h) => norm(h) === norm(name)) || /^(readme|read me|instructions?|how to( use)?|about)$/.test(norm(name));
@@ -723,7 +835,7 @@ function splitCombined(sheet: Sheet): Sheet[] | null {
 export function parseLoyaltyWorkbook(input: Sheet[], defaultOwner = 'Me'): ParsedLoyaltyWorkbook {
   // helper tabs first: "Dependent lists" has a Program and a Credit Type column, and is not data
   const sheets = input.filter((s) => !isHelperSheet(s.name)).flatMap((s) => splitCombined(s) ?? [s]);
-  const out: ParsedLoyaltyWorkbook = { programs: [], certificates: [], credits: [], statuses: [], cashback: [], issues: [], owners: [], sheetsRead: [] };
+  const out: ParsedLoyaltyWorkbook = { programs: [], certificates: [], credits: [], statuses: [], cashback: [], trips: [], issues: [], owners: [], sheetsRead: [] };
   for (const sheet of sheets) {
     const kind = sheetKind(sheet);
     let done = false;
@@ -736,6 +848,7 @@ export function parseLoyaltyWorkbook(input: Sheet[], defaultOwner = 'Me'): Parse
       if (kind === 'CREDITS') out.credits.push(...(rows as ParsedCredit[]));
       if (kind === 'STATUS') out.statuses.push(...(rows as ParsedStatus[]));
       if (kind === 'CASHBACK') out.cashback.push(...(rows as ParsedCashback[]));
+      if (kind === 'TRIPS') out.trips.push(...(rows as ParsedTrip[]));
       out.sheetsRead.push({ name: sheet.name, kind, rows: rows.length });
       done = true;
     }
@@ -743,7 +856,7 @@ export function parseLoyaltyWorkbook(input: Sheet[], defaultOwner = 'Me'): Parse
   }
   if (!out.sheetsRead.length && input.length) out.issues.push({ sheet: input[0].name, row: 1, message: `None of the tracker's tabs (${Object.values(SHEET_LABEL).join(', ')}) was found; download the empty tracker to see the columns`, severity: 'ERROR' });
   const seen = new Set<string>();
-  for (const r of [...out.programs, ...out.certificates, ...out.credits, ...out.statuses, ...out.cashback]) {
+  for (const r of [...out.programs, ...out.certificates, ...out.credits, ...out.statuses, ...out.cashback, ...out.trips]) {
     if (!seen.has(norm(r.owner))) {
       seen.add(norm(r.owner));
       out.owners.push(r.owner);

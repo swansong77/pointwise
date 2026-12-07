@@ -169,6 +169,8 @@ export interface LoyaltyImportResult {
   statusesCreated: number;
   statusesUpdated: number;
   cashbackUpdated: number;
+  /** rows from the Trips tab */
+  tripsCreated?: number;
   membersCreated: number;
   failed: Array<{ kind: string; row: number; message: string }>;
 }

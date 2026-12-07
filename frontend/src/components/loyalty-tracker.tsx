@@ -198,7 +198,7 @@ export function LoyaltySummaryView({ only }: { only?: 'bank' | 'hotels' | 'airli
             <p className={`text-xs ${t.total ? 'font-semibold text-brand-700' : 'text-slate-600'}`}>{t.label}</p>
             <p className={`mt-1 whitespace-nowrap text-lg font-semibold tabular-nums ${t.total ? 'text-brand-900' : 'text-slate-900'}`}>{fx(t.cents)}</p>
             {/* label, value and detail start at the same height in every tile; the detail keeps a two-line slot */}
-            <div className="min-h-[2rem] pt-1 text-xs leading-4 text-slate-500">
+            <div className="min-h-[2rem] pt-1 text-xs leading-4 text-slate-600">
               {t.notes.map((n) => (
                 <p key={n} className="break-words">
                   {n}
@@ -698,7 +698,7 @@ export function LoyaltyTrackerImport() {
   return (
     <Panel title="Loyalty Membership Tracker" data-testid="loyalty-import">
       <p className="mb-3 text-sm text-slate-600">
-        Programs and points, certificates, credits, elite status and cash back for the whole household, from the tracker workbook, a CSV or a Google Sheet. You see every row before anything changes; rows already tracked are marked as duplicates. Only the last 4 characters of an account number are kept.
+        Programs and points (with their Archived, Don't Expire, Updating and Goal settings), certificates, credits, elite status, cash back and trips for the whole household, from the tracker workbook, a CSV or a Google Sheet. You see every row before anything changes; rows already tracked are marked as duplicates. Only the last 4 characters of an account number are kept.
       </p>
       <div className="mb-4 flex flex-wrap gap-2">
         <Button variant="secondary" type="button" onClick={() => void download('/imports/loyalty/template.xlsx', 'PointWise Loyalty Membership Tracker.xlsx').catch((e) => setMsg((e as Error).message))}>
@@ -798,7 +798,7 @@ export function LoyaltyTrackerImport() {
             </div>
           ) : (
             <p className="rounded-lg bg-green-50 p-3 text-sm text-green-900" data-testid="loyalty-result" role="status">
-              Imported: {result.accountsCreated} new and {result.accountsUpdated} updated accounts,{memberships ? ` ${memberships} memberships${result.accountsMovedToMemberships ? ` (${result.accountsMovedToMemberships} moved from Loyalty programs)` : ''},` : ''} {result.certificatesCreated} certificates, {(result.creditsCreated ?? 0) + (result.creditsUpdated ?? 0)} credits, {result.statusesCreated + result.statusesUpdated} statuses, {result.cashbackUpdated} cash-back balances
+              Imported: {result.accountsCreated} new and {result.accountsUpdated} updated accounts,{memberships ? ` ${memberships} memberships${result.accountsMovedToMemberships ? ` (${result.accountsMovedToMemberships} moved from Loyalty programs)` : ''},` : ''} {result.certificatesCreated} certificates, {(result.creditsCreated ?? 0) + (result.creditsUpdated ?? 0)} credits, {result.statusesCreated + result.statusesUpdated} statuses, {result.cashbackUpdated} cash-back balances{result.tripsCreated ? `, ${result.tripsCreated} trip${result.tripsCreated === 1 ? '' : 's'}` : ''}
               {result.membersCreated ? `, ${result.membersCreated} new member${result.membersCreated === 1 ? '' : 's'}` : ''}.{result.failed.length ? ` ${result.failed.length} row(s) could not be applied.` : ''}{' '}
               <Link href="/loyalty" className="underline">
                 See your loyalty assets
