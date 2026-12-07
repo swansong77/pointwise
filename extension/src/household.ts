@@ -37,6 +37,8 @@ export interface HouseholdAccount {
   lastSource?: string | null;
   /** readings that wait for the member's decision in PointWise */
   needsReview?: number;
+  /** Auto-login is on and a sign-in is stored: the panel offers Fill sign-in */
+  autoLogin?: boolean;
 }
 
 export interface HouseholdContext {
