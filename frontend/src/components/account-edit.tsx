@@ -8,7 +8,7 @@ import { BrandLogo } from '@/components/brand-logo';
 import { Button, EmptyState, ErrorText, Field, Input, Select, Spinner } from '@/components/ui';
 import type { Member } from '@/lib/loyalty';
 import { pointsLabel } from '@/lib/loyalty';
-import { applyToggle, CREDENTIAL_MODES, type CredentialStatus, type EditableAccount, formFromAccount, liveSyncText, type SettingsForm, settingsPatch, validateSettings } from '@/lib/loyalty-catalog';
+import { applyToggle, CREDENTIAL_MODES, EXPIRY_RULES, type ExpiryRule, ruleText, type CredentialStatus, type EditableAccount, formFromAccount, liveSyncText, type SettingsForm, settingsPatch, validateSettings } from '@/lib/loyalty-catalog';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 
 const KEYS = [['loyalty'], ['sync-status']] as const;
@@ -139,6 +139,20 @@ function EditForm({ a }: { a: EditableAccount }) {
           <input type="checkbox" checked={f.doNotExpire} onChange={(e) => toggle('doNotExpire')(e.target.checked)} data-testid="dont-expire" />
           Don't expire (no expiry alerts)
         </label>
+        <Field label="Expiry rule" htmlFor="edit-rule" hint={`The program: ${ruleText(a.programPolicy)}.`}>
+          <Select id="edit-rule" value={f.expiryRule} onChange={(e) => set('expiryRule', e.target.value as ExpiryRule)} disabled={f.doNotExpire}>
+            {EXPIRY_RULES.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {(f.expiryRule === 'ACTIVITY' || f.expiryRule === 'FIXED') && (
+          <Field label="Months" htmlFor="edit-rule-months" error={errors.expiryMonths}>
+            <Input id="edit-rule-months" type="number" min="1" max="240" value={f.expiryMonths} onChange={(e) => set('expiryMonths', e.target.value)} />
+          </Field>
+        )}
       </section>
 
       <section className="divide-y divide-slate-100 rounded-lg border border-slate-200 px-4" aria-label="Settings">

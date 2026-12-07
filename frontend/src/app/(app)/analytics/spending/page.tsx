@@ -1,5 +1,7 @@
-import { StubPage } from '@/components/stub-page';
+'use client';
+
+import { SpendAnalysis } from '@/components/spend-analysis';
 
 export default function Page() {
-  return <StubPage href="/analytics/spending" />;
+  return <SpendAnalysis />;
 }

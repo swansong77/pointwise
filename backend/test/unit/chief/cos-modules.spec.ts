@@ -114,7 +114,7 @@ describe('TC-QUIET: which notifications are held', () => {
   });
   it('deadlines, failures, reminders and briefings are never held; offers, stale balances and bonuses are', () => {
     for (const t of ['BENEFIT_EXPIRING', 'LOYALTY_EXPIRING', 'CARD_RENEWAL', 'BONUS_DEADLINE', 'OFFER_SYNC_FAILED', 'OFFER_ENROLL_FAILED', 'REMINDER', 'COPILOT', 'SYSTEM', 'BACKUP_FAILED'] as NotificationType[]) expect(isCritical(t)).toBe(true);
-    for (const t of ['OFFER_EXPIRING', 'OFFER_ALERT', 'OFFER_NEW_HIGH_VALUE', 'OFFER_AUTO_ENROLLED', 'OFFER_SAVINGS_DIGEST', 'TRANSFER_BONUS', 'LOYALTY_STALE'] as NotificationType[]) expect(isCritical(t)).toBe(false);
-    expect([...NORMAL_TYPES].sort()).toEqual(['LOYALTY_STALE', 'OFFER_ALERT', 'OFFER_AUTO_ENROLLED', 'OFFER_EXPIRING', 'OFFER_NEW_HIGH_VALUE', 'OFFER_SAVINGS_DIGEST', 'TRANSFER_BONUS']);
+    for (const t of ['OFFER_EXPIRING', 'OFFER_ALERT', 'OFFER_NEW_HIGH_VALUE', 'OFFER_AUTO_ENROLLED', 'OFFER_SAVINGS_DIGEST', 'TRANSFER_BONUS', 'LOYALTY_STALE', 'LOYALTY_WATCH'] as NotificationType[]) expect(isCritical(t)).toBe(false);
+    expect([...NORMAL_TYPES].sort()).toEqual(['LOYALTY_STALE', 'LOYALTY_WATCH', 'OFFER_ALERT', 'OFFER_AUTO_ENROLLED', 'OFFER_EXPIRING', 'OFFER_NEW_HIGH_VALUE', 'OFFER_SAVINGS_DIGEST', 'TRANSFER_BONUS']);
   });
 });

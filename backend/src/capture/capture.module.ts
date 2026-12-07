@@ -1,3 +1,4 @@
+import { TripsCoreModule } from "../trips/trips.module";
 import {
   Body,
   Controller,
@@ -130,7 +131,7 @@ export class CaptureController {
 }
 
 /** Shared by the API, the mailbox connector and the worker (no controllers). */
-@Module({ imports: [SpendCoreModule, LoyaltyIngestModule, OfferAutomationCoreModule], providers: [CaptureService], exports: [CaptureService] })
+@Module({ imports: [SpendCoreModule, LoyaltyIngestModule, OfferAutomationCoreModule, TripsCoreModule], providers: [CaptureService], exports: [CaptureService] })
 export class CaptureCoreModule {}
 
 @Module({ imports: [CaptureCoreModule], controllers: [CaptureController] })

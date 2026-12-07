@@ -1,3 +1,5 @@
+import { parseItinerary } from "../domain/itinerary-email";
+import { TripsService } from "../trips/trips.module";
 import {
   BadRequestException,
   Injectable,
@@ -60,6 +62,7 @@ export class CaptureService {
     private readonly spend: SpendService,
     private readonly loyalty: LoyaltyIngestService,
     @Optional() private readonly offerAutomation?: OfferAutomationService,
+    @Optional() private readonly trips?: TripsService,
   ) {}
 
   domain(env = process.env) {
@@ -249,6 +252,18 @@ export class CaptureService {
     if (program) {
       const handled = await this.loyaltyMail(userId, profileId, program, mail, subject, text, fromDomain, verified, record, now, seenBefore);
       if (handled) return handled;
+    }
+
+    // booking confirmations (flights, stays, cars, trains, cruises): saved to Trips once. Only messages with a
+    // confirmation code count, and never a card transaction alert; the text is read and discarded.
+    if (this.trips) {
+      const at = mail.date ?? now;
+      const trip = parseItinerary(fromDomain, subject, text, at);
+      if (trip?.confirmationLast4 && parseAlert(subject, text, at).kind === "IGNORED") {
+        const saved = seenBefore ? null : await this.trips.saveParsed(userId, profileId, trip, mail.messageId ?? `${fromDomain}|${subject}|${trip.confirmationLast4}|${trip.startAt.toISOString()}`, now);
+        await record({ kind: "LOYALTY", status: saved ? "PROCESSED" : "DUPLICATE", verified, note: saved ? `Trip saved: ${trip.title}` : "trip already saved" });
+        return { accepted: true, kind: "TRIP", status: saved ? "PROCESSED" : "DUPLICATE" };
+      }
     }
 
     // statement PDFs attached to the email

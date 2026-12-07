@@ -80,6 +80,7 @@ export const TYPE_SWITCH: Partial<Record<NotificationType, MemberSwitch>> = {
   OFFER_SAVINGS_DIGEST: 'offerAutomation',
   LOYALTY_EXPIRING: 'loyaltyExpiring',
   LOYALTY_STALE: 'loyaltyStale',
+  LOYALTY_WATCH: 'loyaltyStale',
 };
 export type MemberSwitch = 'offerExpiring' | 'cardRenewal' | 'bonusDeadline' | 'offerAlerts' | 'benefitExpiring' | 'transferBonuses' | 'offerAutomation' | 'loyaltyExpiring' | 'loyaltyStale';
 

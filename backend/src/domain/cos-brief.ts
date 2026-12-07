@@ -58,6 +58,7 @@ const TYPE_WORD: Record<string, string> = {
   OFFER_SAVINGS_DIGEST: 'offer summaries',
   TRANSFER_BONUS: 'transfer bonuses',
   LOYALTY_STALE: 'stale balances',
+  LOYALTY_WATCH: 'watched transfers',
 };
 
 export function executiveBrief(a: ExecBriefArgs): Briefing {

@@ -45,6 +45,7 @@ import { LoyaltySyncModule } from './loyaltysync/loyaltysync.module';
 import { BenefitSyncModule } from './benefitsync/benefitsync.module';
 import { SyncStatusModule } from './sync-status/sync-status.module';
 import { LoyaltyAutomationModule } from './loyalty/loyalty-automation.module';
+import { TripsModule } from './trips/trips.module';
 import { LoyaltyImportModule } from './loyalty/loyalty-import.service';
 import { ValueCreatedModule } from './analytics/value-created.service';
 import { MailboxModule } from './mailbox/mailbox.module';
@@ -102,6 +103,7 @@ const rateLimit = Number(process.env.RATE_LIMIT_PER_MIN ?? 100);
     BenefitSyncModule,
     SyncStatusModule,
     LoyaltyAutomationModule,
+    TripsModule,
     LoyaltyImportModule,
     ValueCreatedModule,
     MailboxModule,

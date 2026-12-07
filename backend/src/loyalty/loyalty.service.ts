@@ -9,6 +9,7 @@ import { refreshConfidence, SourceType } from '../domain/loyalty-provenance';
 import { decryptSecret, encryptSecret } from '../common/crypto';
 import { effectiveCentsPerPoint } from '../domain/aw-catalog';
 import { buildAccountsDashboard, SubAccountInput } from '../domain/accounts-dashboard';
+import { effectivePolicy, PolicyType } from '../domain/sync-schedule';
 
 /** AwardWallet's published value for the account's program or currency, if any. */
 const src_aw = (a: { program: { awValueCents: Prisma.Decimal | null } | null; currency: { awValueCents: Prisma.Decimal | null } | null }) => {
@@ -112,13 +113,15 @@ export class LoyaltyService {
     const kind = a.program?.kind ?? a.customKind ?? (ck === 'AIRLINE' || ck === 'HOTEL' ? ck : 'OTHER');
     const name = a.program?.name ?? a.currency?.name ?? a.customName ?? 'Loyalty program';
     const lots = lotsFromEvents(a.events, a.balance);
+    // the expiration rules engine: Don't expire, then this account's own rule, then the program's
+    const rule = effectivePolicy({ doNotExpire: a.doNotExpire, type: a.expiryPolicyType as PolicyType | null, months: a.expiryPolicyMonths }, { type: (src?.policyType ?? 'UNKNOWN') as PolicyType, months: src?.policyMonths ?? null, verified: src?.policyVerified ?? false, source: src?.policySource ?? null });
     const prediction = predictExpiration({
       balance: a.balance,
       // "Don't expire" in the edit form: the member says these points do not expire
-      policyType: (a.doNotExpire ? 'NEVER' : src?.policyType ?? 'UNKNOWN') as never,
-      policyMonths: src?.policyMonths ?? null,
-      policyVerified: src?.policyVerified ?? false,
-      policySource: src?.policySource ?? null,
+      policyType: rule.type as never,
+      policyMonths: rule.months,
+      policyVerified: rule.verified,
+      policySource: rule.source,
       resetConditions: src?.resetConditions ?? [],
       lastActivityAt: a.lastActivityAt,
       expiresAtOverride: a.doNotExpire ? null : a.expiresAt,
@@ -189,7 +192,9 @@ export class LoyaltyService {
       transferable: a.transferable ?? a.program?.transferable ?? !!a.currency,
       notes: a.notes,
       valueCents: Math.round(a.balance * cpp),
-      policy: { type: src?.policyType ?? 'UNKNOWN', months: src?.policyMonths ?? null, resetConditions: src?.resetConditions ?? [], verified: src?.policyVerified ?? false, source: src?.policySource ?? null },
+      policy: { type: rule.type, months: rule.months, resetConditions: src?.resetConditions ?? [], verified: rule.verified, source: rule.source, origin: rule.origin },
+      /** the program's own rule, shown beside an account's override */
+      programPolicy: { type: src?.policyType ?? 'UNKNOWN', months: src?.policyMonths ?? null, verified: src?.policyVerified ?? false, source: src?.policySource ?? null },
       prediction,
       expiredPoints: recent.filter((e) => e.kind === 'EXPIRE').reduce((s, e) => s + Math.abs(e.points), 0),
       redeemedPoints: recent.filter((e) => e.kind === 'REDEEM').reduce((s, e) => s + Math.abs(e.points), 0),
@@ -311,6 +316,11 @@ export class LoyaltyService {
     }
     for (const f of ['archived', 'doNotExpire', 'backgroundUpdating', 'dontUpdate'] as const) if (dto[f] !== undefined) data[f] = dto[f];
     if (dto.goalPoints !== undefined) data.goalPoints = dto.goalPoints;
+    if (dto.expiryPolicyType !== undefined) {
+      data.expiryPolicyType = dto.expiryPolicyType;
+      data.expiryPolicyMonths = dto.expiryPolicyType === 'ACTIVITY' || dto.expiryPolicyType === 'FIXED' ? dto.expiryPolicyMonths ?? a.expiryPolicyMonths ?? null : null;
+      if ((dto.expiryPolicyType === 'ACTIVITY' || dto.expiryPolicyType === 'FIXED') && !data.expiryPolicyMonths) throw new BadRequestException('Give the number of months for this rule');
+    } else if (dto.expiryPolicyMonths !== undefined) data.expiryPolicyMonths = dto.expiryPolicyMonths;
     if (dto.credentialMode !== undefined) {
       if (dto.credentialMode === 'SERVER_VAULT' && !a.credential) throw new BadRequestException('Save the sign-in first to keep it on the server');
       if (dto.credentialMode !== 'SERVER_VAULT' && a.credential) throw new BadRequestException('Remove the stored sign-in first');
@@ -319,13 +329,13 @@ export class LoyaltyService {
     if (dto.autoLogin === true && !a.credential) throw new BadRequestException('Auto-login needs a stored sign-in');
     if (dto.autoLogin !== undefined) data.autoLogin = dto.autoLogin;
     if (dto.balanceWatch !== undefined) {
-      if (dto.balanceWatch === null) Object.assign(data, { watchStartedAt: null, watchSource: null, watchExpectedPoints: null, watchRequestedAt: null });
+      if (dto.balanceWatch === null) Object.assign(data, { watchStartedAt: null, watchBaseline: null, watchSource: null, watchExpectedPoints: null, watchRequestedAt: null });
       else {
         if (dto.dontUpdate ?? a.dontUpdate) throw new BadRequestException("Balance Watch needs updating: turn off Don't update first");
-        Object.assign(data, { watchStartedAt: a.watchStartedAt ?? new Date(), watchSource: dto.balanceWatch.source ?? null, watchExpectedPoints: dto.balanceWatch.expectedPoints ?? null, watchRequestedAt: date(dto.balanceWatch.requestedAt) });
+        Object.assign(data, { watchStartedAt: a.watchStartedAt ?? new Date(), watchBaseline: a.watchStartedAt ? a.watchBaseline : a.balance, watchSource: dto.balanceWatch.source ?? null, watchExpectedPoints: dto.balanceWatch.expectedPoints ?? null, watchRequestedAt: date(dto.balanceWatch.requestedAt) });
       }
     }
-    if (dto.dontUpdate === true) Object.assign(data, { backgroundUpdating: false, autoLogin: false, watchStartedAt: null, watchSource: null, watchExpectedPoints: null, watchRequestedAt: null });
+    if (dto.dontUpdate === true) Object.assign(data, { backgroundUpdating: false, autoLogin: false, watchStartedAt: null, watchBaseline: null, watchSource: null, watchExpectedPoints: null, watchRequestedAt: null });
     return data;
   }
 
@@ -376,6 +386,28 @@ export class LoyaltyService {
       profileId: opts.profileId ?? null,
       now,
     });
+  }
+
+  /** Correct a program's (or bank currency's) expiry rule; marked verified with its source unless said otherwise. */
+  async setProgramPolicy(code: string, dto: { policyType: string; months?: number; resetConditions?: string[]; note?: string; source: string; verified?: boolean }) {
+    const months = dto.policyType === 'ACTIVITY' || dto.policyType === 'FIXED' ? dto.months ?? null : null;
+    if ((dto.policyType === 'ACTIVITY' || dto.policyType === 'FIXED') && !months) throw new BadRequestException('Give the number of months for this rule');
+    const data = { policyType: dto.policyType as never, policyMonths: months, resetConditions: dto.resetConditions ?? [], policyNote: dto.note ?? null, policySource: dto.source, policyVerified: dto.verified ?? true };
+    const p = await this.prisma.loyaltyProgram.findUnique({ where: { code } });
+    if (p) return this.prisma.loyaltyProgram.update({ where: { code }, data, select: { code: true, policyType: true, policyMonths: true, policyVerified: true, policySource: true } });
+    const c = await this.prisma.rewardCurrency.findUnique({ where: { code } });
+    if (!c) throw new NotFoundException('Program not found');
+    return this.prisma.rewardCurrency.update({ where: { code }, data, select: { code: true, policyType: true, policyMonths: true, policyVerified: true, policySource: true } });
+  }
+
+  /** An account's change log: balance events and what each source reported (accepted, held or rejected). */
+  async changeLog(userId: string, id: string, limit = 100) {
+    await this.ownedAccount(userId, id);
+    const [events, observations] = await Promise.all([
+      this.prisma.loyaltyEvent.findMany({ where: { userId, accountId: id }, orderBy: { occurredAt: 'desc' }, take: limit, select: { kind: true, points: true, balanceAfter: true, occurredAt: true, note: true } }),
+      this.prisma.loyaltyObservation.findMany({ where: { userId, accountId: id, entity: 'ACCOUNT' }, orderBy: { observedAt: 'desc' }, take: limit, select: { id: true, field: true, value: true, sourceType: true, method: true, outcome: true, observedAt: true, resolvedAt: true } }),
+    ]);
+    return { events, observations: observations.map((o) => ({ ...o, method: o.method.slice(0, 40) })) };
   }
 
   /** OK on one or more unconfirmed balance changes (all of them when no ids are given). */

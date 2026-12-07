@@ -114,4 +114,70 @@ export const CARD_TOOLS: Array<{ href: string; label: string }> = [
   { href: '/spending', label: 'Transaction Analyzer' },
   { href: '/calculator', label: 'Best card for a purchase' },
   { href: '/loyalty?tab=transfers', label: 'Transfer partners & bonuses' },
+  { href: '/travel/trips', label: 'Trips & bookings' },
 ];
+
+// ───────────── Phase 4: history, trips, spend analysis ─────────────
+
+export interface ChangeLog {
+  events: Array<{ kind: string; points: number; balanceAfter: number; occurredAt: string; note: string | null }>;
+  observations: Array<{ id: string; field: string; value: unknown; sourceType: string; method: string; outcome: string; observedAt: string; resolvedAt: string | null }>;
+}
+
+export const SOURCE_LABEL: Record<string, string> = { MANUAL: 'You', EMAIL: 'E-mail', EXTENSION: 'Extension', STATEMENT: 'Statement', IMPORT: 'Import', SYNC: 'PointWise Sync', LOYALTYSYNC: 'PointWise Sync' };
+export const OUTCOME_LABEL: Record<string, string> = { ACCEPTED: 'applied', CONFIRMED: 'confirmed', KEPT: 'kept (lower confidence)', CONFLICT: 'needs your OK', PENDING: 'needs your OK', REJECTED: 'rejected' };
+
+/** One line per balance event, newest first: "Jan 5 · Earn · +500 → 10,500". */
+export function eventLine(e: ChangeLog['events'][number]): string {
+  const when = new Date(e.occurredAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  const kind = e.kind.charAt(0) + e.kind.slice(1).toLowerCase().replace(/_/g, ' ');
+  return `${when} · ${kind}${e.points ? ` · ${signed(e.points)}` : ''} → ${e.balanceAfter.toLocaleString('en-US')}`;
+}
+
+export type TripKind = 'FLIGHT' | 'HOTEL' | 'CAR' | 'TRAIN' | 'CRUISE' | 'OTHER';
+export interface Trip {
+  id: string;
+  kind: TripKind;
+  provider: string;
+  title: string;
+  confirmationLast4: string | null;
+  startAt: string;
+  endAt: string | null;
+  origin: string | null;
+  destination: string | null;
+  pointsUsed: number | null;
+  cashCents: number | null;
+  source: 'MANUAL' | 'EMAIL';
+  member: string | null;
+  notes: string | null;
+  state: 'UPCOMING' | 'NOW' | 'PAST';
+}
+export const TRIP_ICON: Record<TripKind, string> = { FLIGHT: '✈️', HOTEL: '🏨', CAR: '🚗', TRAIN: '🚆', CRUISE: '🚢', OTHER: '🧳' };
+
+/** Trips grouped by month ("January 2027"), in the order given. */
+export function byMonth(trips: Trip[]): Array<{ month: string; trips: Trip[] }> {
+  const out: Array<{ month: string; trips: Trip[] }> = [];
+  for (const t of trips) {
+    const m = new Date(t.startAt).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const last = out[out.length - 1];
+    if (last?.month === m) last.trips.push(t);
+    else out.push({ month: m, trips: [t] });
+  }
+  return out;
+}
+
+/** "Jan 14 – Jan 21" or "Jan 14". */
+export function tripDates(t: Pick<Trip, 'startAt' | 'endAt'>): string {
+  const f = (s: string) => new Date(s).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return t.endAt && t.endAt.slice(0, 10) !== t.startAt.slice(0, 10) ? `${f(t.startAt)} – ${f(t.endAt)}` : f(t.startAt);
+}
+
+export interface SpendSummary {
+  since: string;
+  totalCents: number;
+  byCategory: Array<{ category: { id: string; name: string; slug: string } | null; amountCents: number; count: number }>;
+  byCard: Array<{ walletCardId: string; name: string; amountCents: number; count: number }>;
+}
+
+/** Share of the total, as a whole percent. */
+export const share = (part: number, total: number) => (total > 0 ? Math.round((part / total) * 100) : 0);

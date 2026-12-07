@@ -93,6 +93,7 @@ model User {
   statementImports     StatementImport[]
   loyaltyAccounts      LoyaltyAccount[]
   programCredentials   ProgramCredential[]
+  itineraries          Itinerary[]
   credentialAudits     CredentialAudit[]
   loyaltyEvents        LoyaltyEvent[]
   loyaltyCertificates  LoyaltyCertificate[]
@@ -284,6 +285,7 @@ model Profile {
   loyaltyBalances      LoyaltyBalance[]
   offerAccounts        OfferAccount[]
   loyaltyAccounts      LoyaltyAccount[]
+  itineraries          Itinerary[]
   loyaltyCertificates  LoyaltyCertificate[]
   eliteStatuses        EliteStatus[]
   memberships          Membership[]
@@ -961,6 +963,8 @@ model Subscription {
 
 enum NotificationType {
   LOYALTY_STALE
+  /// Balance Watch: the expected points arrived, or did not within 30 days
+  LOYALTY_WATCH
   LOYALTY_EXPIRING
   BENEFIT_EXPIRING
   OFFER_EXPIRING
@@ -2309,7 +2313,7 @@ enum MembershipKind {
 
 /// One loyalty account of a household member: an airline / hotel / other program, or a bank rewards currency.
 model LoyaltyAccount {
-  id                      String               @id @default(uuid())
+  id                      String                @id @default(uuid())
   userId                  String
   profileId               String
   programId               String?
@@ -2317,62 +2321,67 @@ model LoyaltyAccount {
   /// a program that is not in the registry ("future programs")
   customName              String?
   customKind              LoyaltyKind?
-  customCentsPerPoint     Decimal?             @db.Decimal(6, 3)
+  customCentsPerPoint     Decimal?              @db.Decimal(6, 3)
   nickname                String?
   /// encrypted; only the last digits are ever shown
   accountNumberEnc        String?
-  accountLast4            String?              @db.VarChar(8)
+  accountLast4            String?               @db.VarChar(8)
   memberSince             DateTime?
   /// false for an account the member closed or stopped tracking (kept for history)
-  active                  Boolean              @default(true)
-  balance                 Int                  @default(0)
-  pendingBalance          Int                  @default(0)
-  lifetimePoints          Int                  @default(0)
+  active                  Boolean               @default(true)
+  balance                 Int                   @default(0)
+  pendingBalance          Int                   @default(0)
+  lifetimePoints          Int                   @default(0)
   statusLevel             String?
   statusDeadline          DateTime?
   /// expiry date the member knows from the program, overriding the predicted one
   expiresAt               DateTime?
   lastActivityAt          DateTime?
-  source                  LoyaltySource        @default(MANUAL)
-  refreshedAt             DateTime             @default(now())
+  source                  LoyaltySource         @default(MANUAL)
+  refreshedAt             DateTime              @default(now())
   /// overrides the program's transferability
   transferable            Boolean?
   notes                   String?
-  createdAt               DateTime             @default(now())
-  updatedAt               DateTime             @updatedAt
-  user                    User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
-  profile                 Profile              @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  program                 LoyaltyProgram?      @relation(fields: [programId], references: [id], onDelete: SetNull)
-  currency                RewardCurrency?      @relation(fields: [currencyId], references: [id], onDelete: SetNull)
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+  user                    User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile                 Profile               @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  program                 LoyaltyProgram?       @relation(fields: [programId], references: [id], onDelete: SetNull)
+  currency                RewardCurrency?       @relation(fields: [currencyId], references: [id], onDelete: SetNull)
   events                  LoyaltyEvent[]
   certificates            LoyaltyCertificate[]
   statuses                EliteStatus[]
   /// per-field provenance: { field: { sourceType, reliability, observedAt, verification } }
-  provenance              Json                 @default("{}")
+  provenance              Json                  @default("{}")
   balanceSource           LoyaltyDataSource?
   balanceObservedAt       DateTime?
-  refreshConfidence       Int                  @default(0)
+  refreshConfidence       Int                   @default(0)
   lastSuccessfulRefreshAt DateTime?
   nextRefreshAt           DateTime?
-  refreshPriority         RefreshPriority      @default(NORMAL)
+  refreshPriority         RefreshPriority       @default(NORMAL)
   observations            LoyaltyObservation[]
   syncRuns                LoyaltySyncRun[]
   /// moved out of the active list but kept, with its history (AwardWallet's Archived)
-  archived                Boolean              @default(false)
+  archived                Boolean               @default(false)
   /// the member says these points do not expire (no expiry alerts)
-  doNotExpire             Boolean              @default(false)
+  doNotExpire             Boolean               @default(false)
   /// refresh this account on PointWise's schedule (Background updating)
-  backgroundUpdating      Boolean              @default(true)
+  backgroundUpdating      Boolean               @default(true)
   /// never refresh this account; balances only by hand (Don't update)
-  dontUpdate              Boolean              @default(false)
+  dontUpdate              Boolean               @default(false)
   /// let the extension sign in with the stored sign-in (needs SERVER_VAULT)
-  autoLogin               Boolean              @default(false)
-  credentialMode          CredentialMode       @default(EXTENSION)
+  autoLogin               Boolean               @default(false)
+  credentialMode          CredentialMode        @default(EXTENSION)
   /// Balance Watch: an expected transfer to watch for, checked more often until it lands
   watchStartedAt          DateTime?
-  watchSource             String?              @db.VarChar(80)
+  watchSource             String?               @db.VarChar(80)
   watchExpectedPoints     Int?
   watchRequestedAt        DateTime?
+  /// the balance when watching began: the transfer has landed once the balance reaches baseline + expected
+  watchBaseline           Int?
+  /// this account's own expiry rule, overriding the program's (the expiration rules engine)
+  expiryPolicyType        ExpirationPolicyType?
+  expiryPolicyMonths      Int?
   /// points the member is saving towards
   goalPoints              Int?
   credential              ProgramCredential?
@@ -2402,6 +2411,50 @@ model ProgramCredential {
   account     LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+enum ItineraryKind {
+  FLIGHT
+  HOTEL
+  CAR
+  TRAIN
+  CRUISE
+  OTHER
+}
+
+enum ItinerarySource {
+  MANUAL
+  EMAIL
+}
+
+/// A booked trip segment (flight, stay, car), entered by hand or read from a confirmation e-mail. Only the last
+/// 4 characters of a confirmation code are kept.
+model Itinerary {
+  id                String          @id @default(uuid())
+  userId            String
+  profileId         String?
+  kind              ItineraryKind
+  provider          String          @db.VarChar(80)
+  programCode       String?         @db.VarChar(40)
+  title             String          @db.VarChar(160)
+  confirmationLast4 String?         @db.VarChar(4)
+  startAt           DateTime
+  endAt             DateTime?
+  origin            String?         @db.VarChar(80)
+  destination       String?         @db.VarChar(80)
+  pointsUsed        Int?
+  cashCents         Int?
+  source            ItinerarySource @default(MANUAL)
+  /// for e-mail imports: the same confirmation is never added twice
+  evidenceHash      String?         @db.VarChar(64)
+  notes             String?         @db.VarChar(500)
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile           Profile?        @relation(fields: [profileId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, evidenceHash])
+  @@index([userId, startAt])
 }
 
 /// Every save, reveal, use and removal of a stored program sign-in.
