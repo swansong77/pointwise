@@ -246,6 +246,9 @@ model Profile {
   userId               String
   householdId          String?
   nickname             String
+  /// Add New Person: the member's first and last name (the nickname is what PointWise shows)
+  firstName            String?                  @db.VarChar(40)
+  lastName             String?                  @db.VarChar(40)
   email                String?
   /// other addresses this member's mail arrives at (a work address, an old Gmail): used to tell whose a forwarded e-mail is
   emailAliases         String[]                 @default([])

@@ -8,6 +8,7 @@ import { freshness, Priority } from '../domain/loyalty-refresh';
 import { refreshConfidence, SourceType } from '../domain/loyalty-provenance';
 import { decryptSecret, encryptSecret } from '../common/crypto';
 import { effectiveCentsPerPoint } from '../domain/aw-catalog';
+import { buildAccountsDashboard, SubAccountInput } from '../domain/accounts-dashboard';
 
 /** AwardWallet's published value for the account's program or currency, if any. */
 const src_aw = (a: { program: { awValueCents: Prisma.Decimal | null } | null; currency: { awValueCents: Prisma.Decimal | null } | null }) => {
@@ -331,6 +332,57 @@ export class LoyaltyService {
   async deleteAccount(userId: string, id: string) {
     await this.ownedAccount(userId, id);
     await this.prisma.loyaltyAccount.delete({ where: { id } });
+  }
+
+  /**
+   * The accounts dashboard (AwardWallet parity): category → member groups, status, unconfirmed changes with OK,
+   * sub-accounts (certificates, elite status, the cards that earn a bank's points), totals and the year's expiring value.
+   */
+  async accountsDashboard(userId: string, opts: { archived?: boolean; profileId?: string | null } = {}, now = new Date()) {
+    if (opts.profileId) await this.profile(userId, opts.profileId);
+    const [accounts, members, pending, changes, certs, statuses, cards] = await Promise.all([
+      this.accounts(userId, now),
+      this.prisma.profile.findMany({ where: { userId }, select: { id: true, nickname: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }] }),
+      this.prisma.loyaltyObservation.findMany({ where: { userId, entity: 'ACCOUNT', field: 'balance', outcome: { in: ['PENDING', 'CONFLICT'] }, resolvedAt: null, accountId: { not: null } }, select: { id: true, accountId: true, value: true, sourceType: true, observedAt: true } }),
+      this.prisma.loyaltyEvent.findMany({ where: { userId, kind: { not: 'SNAPSHOT' }, occurredAt: { gte: new Date(now.getTime() - 30 * DAY) } }, select: { accountId: true, points: true, occurredAt: true } }),
+      this.certificates(userId, undefined, now),
+      this.statuses(userId, now),
+      this.prisma.walletCard.findMany({ where: { wallet: { userId }, status: { not: 'CLOSED' } }, select: { profileId: true, nickname: true, lastFour: true, card: { select: { name: true, currency: { select: { code: true } } } } } }),
+    ]);
+    const key = (program: string | null | undefined, member: string) => `${(program ?? '').toLowerCase()}|${member}`;
+    const byProgram = new Map(accounts.map((a) => [key(a.programName, a.member), a.id]));
+    const subs: SubAccountInput[] = [];
+    for (const c of certs) {
+      if (!isLive(c.view)) continue;
+      const accountId = c.accountId ?? byProgram.get(key(c.program, c.member));
+      if (accountId) subs.push({ accountId, kind: 'CERTIFICATE', name: c.name, valueCents: c.worth.cents || null, expiresAt: c.expiresAt, daysLeft: c.view.daysLeft });
+    }
+    for (const s of statuses) {
+      if (!s.current) continue;
+      const accountId = byProgram.get(key(s.program, s.member));
+      if (accountId) subs.push({ accountId, kind: 'STATUS', name: `${s.level} status`, expiresAt: s.expiresAt, daysLeft: s.view.daysLeft });
+    }
+    for (const w of cards) {
+      const acct = accounts.find((a) => a.isCurrency && a.programCode === w.card.currency?.code && (!w.profileId || a.profileId === w.profileId));
+      if (acct) subs.push({ accountId: acct.id, kind: 'CARD', name: w.nickname ?? w.card.name, last4: w.lastFour });
+    }
+    return buildAccountsDashboard({
+      accounts,
+      members,
+      pending: pending.filter((p) => typeof p.value === 'number').map((p) => ({ observationId: p.id, accountId: p.accountId as string, value: p.value as number, source: p.sourceType, observedAt: p.observedAt })),
+      changes,
+      subAccounts: subs,
+      archived: !!opts.archived,
+      profileId: opts.profileId ?? null,
+      now,
+    });
+  }
+
+  /** OK on one or more unconfirmed balance changes (all of them when no ids are given). */
+  async confirmChanges(userId: string, ids?: string[], now = new Date()) {
+    const rows = await this.prisma.loyaltyObservation.findMany({ where: { userId, entity: 'ACCOUNT', outcome: { in: ['PENDING', 'CONFLICT'] }, resolvedAt: null, ...(ids?.length ? { id: { in: ids } } : { field: 'balance' }) }, select: { id: true } });
+    for (const r of rows) await this.ingest.resolve(userId, r.id, 'ACCEPT', now);
+    return { confirmed: rows.length };
   }
 
   /** Records a balance change. Earn, purchase, transfer and redeem count as activity for expiration unless set otherwise. */

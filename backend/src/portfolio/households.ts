@@ -28,7 +28,9 @@ import { MailService } from '../jobs/mail.service';
 export const MAX_MEMBERS = 10;
 
 export class MemberDto {
-  @ApiProperty() @IsString() @MinLength(1) @MaxLength(40) nickname: string;
+  @ApiPropertyOptional({ description: 'what PointWise shows; the first name when left out' }) @IsOptional() @IsString() @MinLength(1) @MaxLength(40) nickname?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MinLength(1) @MaxLength(40) firstName?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) lastName?: string;
   @ApiPropertyOptional({ enum: CardholderRelationship, default: 'OTHER' }) @IsOptional() @IsEnum(CardholderRelationship)
   relationship?: CardholderRelationship;
   @ApiPropertyOptional() @IsOptional() @IsEmail() email?: string;
@@ -164,6 +166,8 @@ export class HouseholdsService {
   async addMember(userId: string, dto: MemberDto) {
     const hh = await this.ensure(userId);
     if (dto.relationship === 'SELF') throw new BadRequestException('There is already a SELF member');
+    const nickname = (dto.nickname ?? dto.firstName ?? '').trim();
+    if (!nickname) throw new BadRequestException('Give a first name or a nickname');
     const [count, sub] = await Promise.all([
       this.prisma.profile.count({ where: { userId } }),
       this.prisma.subscription.findUnique({ where: { userId } }),
@@ -174,7 +178,9 @@ export class HouseholdsService {
       data: {
         userId,
         householdId: hh.id,
-        nickname: dto.nickname,
+        nickname,
+        firstName: dto.firstName?.trim() || null,
+        lastName: dto.lastName?.trim() || null,
         relationship: dto.relationship ?? 'OTHER',
         email: dto.email,
         emailAliases: [...new Set((dto.emailAliases ?? []).map((a) => a.trim().toLowerCase()))],
@@ -206,7 +212,7 @@ export class HouseholdsService {
     }
     return this.prisma.profile.update({
       where: { id },
-      data: { nickname: dto.nickname, relationship: dto.relationship, email: dto.email, ...(dto.emailAliases !== undefined && { emailAliases: [...new Set(dto.emailAliases.map((a) => a.trim().toLowerCase()))] }), birthYear: dto.birthYear, visibility: dto.visibility, canEdit: dto.canEdit, notifyOwner: dto.notifyOwner, ...(dto.creditBand !== undefined && { creditBand: dto.creditBand }), ...(dto.goals !== undefined && { goals: [...new Set(dto.goals)] }), ...(dto.hasBusiness !== undefined && { hasBusiness: dto.hasBusiness }) },
+      data: { nickname: dto.nickname, firstName: dto.firstName, lastName: dto.lastName, relationship: dto.relationship, email: dto.email, ...(dto.emailAliases !== undefined && { emailAliases: [...new Set(dto.emailAliases.map((a) => a.trim().toLowerCase()))] }), birthYear: dto.birthYear, visibility: dto.visibility, canEdit: dto.canEdit, notifyOwner: dto.notifyOwner, ...(dto.creditBand !== undefined && { creditBand: dto.creditBand }), ...(dto.goals !== undefined && { goals: [...new Set(dto.goals)] }), ...(dto.hasBusiness !== undefined && { hasBusiness: dto.hasBusiness }) },
     });
   }
 

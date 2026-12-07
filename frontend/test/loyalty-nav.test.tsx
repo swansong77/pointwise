@@ -39,9 +39,9 @@ afterEach(() => {
 });
 
 describe('Loyalty navigation', () => {
-  it('has six tabs, none of them another section’s page', () => {
+  it('has seven tabs, none of them another section’s page', () => {
     const loyalty = SECTIONS.find((s) => s.id === 'loyalty')!;
-    expect(loyalty.tabs.map((t) => t.label)).toEqual(['Overview', 'Programs & Balances', 'Program Credits', 'Status & Memberships', 'Transfer Bonuses', 'Sync & Imports']);
+    expect(loyalty.tabs.map((t) => t.label)).toEqual(['Overview', 'Accounts', 'Programs & Balances', 'Program Credits', 'Status & Memberships', 'Transfer Bonuses', 'Sync & Imports']);
     const hrefs = SECTIONS.flatMap((s) => s.tabs.map((t) => t.href));
     expect(new Set(hrefs).size).toBe(hrefs.length);
     expect(loyalty.tabs.some((t) => /certificates|household|award/i.test(t.href + t.label))).toBe(false);
@@ -118,6 +118,7 @@ describe('Loyalty page', () => {
 
   it.each([
     ['', 'overview', 'Loyalty Overview'],
+    ['tab=accounts', 'accounts', 'Accounts'],
     ['tab=programs', 'programs', 'Programs & Balances'],
     ['tab=credits', 'credits', 'Program Credits'],
     ['tab=status', 'status', 'Status & Memberships'],

@@ -173,3 +173,12 @@ A dry run of the 592-program capture against PointWise's registry:
 - **34 programs and 9 bank currencies** link to existing rows;
 - **549 programs** are added;
 - **left unlinked:** AAdvantage (not in AwardWallet's catalog) and the generic "(other)" placeholders.
+
+## H. Phase 3 as built (2026-12-07)
+| Piece | Where |
+|---|---|
+| API | `GET /loyalty/dashboard/accounts?tab=active\|archived&profileId=` returns persons with counts, the portfolio balance, unconfirmed changes, the next 12 months' expiring value, groups (category, then person, then rows) and totals. `POST /loyalty/changes/confirm` takes `{ ids? }`: OK for one change, Confirm all without ids. |
+| Rows | `domain/accounts-dashboard.ts`:<br>- **State:** OK, UNCONFIRMED, STALE, NEVER, DISABLED or ARCHIVED, with a colour stripe;<br>- **Account number:** last 4 only;<br>- **Unconfirmed change:** from → to with Δ;<br>- **Last change:** within 30 days;<br>- **Expiry:** no date when Don't expire is on;<br>- **Sub-accounts:** live certificates, current elite status, and the wallet cards that earn a bank's points (last 4 only). |
+| Persons | `Profile.firstName` and `lastName` (migration `20270118000000_member_first_last_name`). `POST /household/members` takes `firstName` / `lastName`, and the nickname defaults to the first name. Add New Person can also send an invitation (the existing member invite). |
+| Web app | The **Accounts** tab (`/loyalty?tab=accounts`, `components/accounts-dashboard.tsx`) has:<br>- **Sidebar:** Persons (All plus each person, with counts); + Add New Person; Manage Connections; Manually track; Credit card optimization tools (Spend Analysis, Merchant Lookup, Transaction Analyzer, best card, transfer partners);<br>- **Header and banners:** Active / Archived tabs; Portfolio balance; the unconfirmed-changes banner with Confirm all; the expiration strip;<br>- **Toolbar:** Add a program, Update all, Expand / Collapse all, filter;<br>- **Table:** grouped by category and person, with expandable sub-accounts and a totals row; numbers use `tabular-nums`;<br>- **Dark mode:** `dark:` styles that follow the system setting. |
+| Not changed | Overview stays the Loyalty landing page. Accounts sits next to it, so existing links and notifications still land where they did. |

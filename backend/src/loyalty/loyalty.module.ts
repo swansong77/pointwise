@@ -10,7 +10,7 @@ import { NotificationsModule, NotificationsService } from '../notifications/noti
 import { alertText, alertThreshold } from '../domain/loyalty-expiration';
 import { certState, isLive } from '../domain/loyalty-assets';
 import { expiryPriority } from '../domain/loyalty-expiry-dashboard';
-import { CatalogQuery, CredentialDto, RevealDto } from './loyalty.dto';
+import { CatalogQuery, ConfirmChangesDto, CredentialDto, DashboardQuery, RevealDto } from './loyalty.dto';
 import { LoyaltyCatalogService } from './loyalty-catalog.service';
 import { LoyaltyCredentialsService } from './loyalty-credentials.service';
 import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, ProgramCreditDto, ProgramCreditQuery, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
@@ -44,6 +44,15 @@ export class LoyaltyController {
   /** The "Add a program" dialog: search over names, other names and sites; one category; the popular grid. */
   @Get('catalog') catalog(@Query() q: CatalogQuery) {
     return this.catalogs.catalog(q.q ?? '', q.category, q.limit ?? 60);
+  }
+
+  /** The accounts dashboard: Active or Archived, everyone or one member. */
+  @Get('dashboard/accounts') accountsDashboard(@CurrentUser() u: AuthUser, @Query() q: DashboardQuery) {
+    return this.svc.accountsDashboard(u.sub, { archived: q.tab === 'archived', profileId: q.profileId ?? null });
+  }
+  /** OK on unconfirmed balance changes (Confirm all when no ids are given). */
+  @Post('changes/confirm') @HttpCode(200) confirmChanges(@CurrentUser() u: AuthUser, @Body() dto: ConfirmChangesDto) {
+    return this.svc.confirmChanges(u.sub, dto.ids);
   }
 
   // a stored program sign-in (ADR-036): never returned except by reveal, after the PointWise password

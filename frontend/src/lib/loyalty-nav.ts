@@ -3,13 +3,14 @@
  * page has, where the old ones went, and the Programs & Balances type filter.
  */
 
-export type LoyaltyTab = 'overview' | 'programs' | 'credits' | 'status' | 'transfers' | 'sync' | 'award';
+export type LoyaltyTab = 'overview' | 'accounts' | 'programs' | 'credits' | 'status' | 'transfers' | 'sync' | 'award';
 /** award is reached from Planning → Award Planner, at the address it always had */
-export const LOYALTY_TABS: LoyaltyTab[] = ['overview', 'programs', 'credits', 'status', 'transfers', 'sync', 'award'];
+export const LOYALTY_TABS: LoyaltyTab[] = ['overview', 'accounts', 'programs', 'credits', 'status', 'transfers', 'sync', 'award'];
 
 /** Each Loyalty view's own header: no view repeats another's title, and only Programs & Balances has the type filter. */
 export const LOYALTY_HEADERS: Record<LoyaltyTab, { title: string; subtitle: string }> = {
   overview: { title: 'Loyalty overview', subtitle: 'What the household’s points, credits, certificates and status are worth, what expires next, and who holds what.' },
+  accounts: { title: 'Accounts', subtitle: 'Every account by category and person: status, balance, cash value and expiry, with changes to confirm.' },
   programs: { title: 'Programs & balances', subtitle: 'Every loyalty account and bank points balance in the household. Filter by type, add an account, or look a program up in the directory.' },
   credits: { title: 'Program credits', subtitle: 'TravelBank cash, Travel Funds, F&B credits and eCredits, by loyalty program and household member, apart from the points.' },
   status: { title: 'Status & memberships', subtitle: 'Airline and hotel elite tiers, and travel memberships such as Global Entry, Passport, CLEAR and Priority Pass, for the household.' },
