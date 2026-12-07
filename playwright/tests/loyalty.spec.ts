@@ -45,7 +45,8 @@ test.describe('Loyalty assets', () => {
     await page.goto('/loyalty?tab=accounts');
     await expect(page.getByTestId('accounts-dashboard')).toBeVisible();
     await expect(page.getByText('No Accounts Yet')).toBeVisible();
-    // a program typed in by hand, from the sidebar's Manually track
+    // a program typed in by hand, from Add a program ▾ → Manually Track Unlisted Program
+    await page.getByTestId('add-menu').click();
     await page.getByTestId('manually-track').click();
     const dialog = page.getByTestId('add-program');
     await dialog.locator('#manual-name').fill('Corner Bakery Club');
@@ -57,8 +58,21 @@ test.describe('Loyalty assets', () => {
     await expect(page.locator('[data-category="Dining"]')).toBeVisible();
     await expect(page.getByTestId('totals-row')).toContainText('Total · 1 account');
     await noSeriousA11y(page);
+    // Refresh on the row: nothing can update a hand-typed program unattended, so it says what to do instead
+    await row.getByTestId('refresh-row').click();
+    await expect(page.getByTestId('refresh-note')).toContainText('by hand');
+    await page.getByTestId('refresh-note').getByLabel('Dismiss').click();
+    // the Tools menu and the light theme, whatever the system's colour scheme
+    await page.getByTestId('tools-menu').click();
+    await expect(page.getByTestId('card-tools').getByRole('menuitem')).toHaveCount(6);
+    await page.keyboard.press('Escape');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await expect(page.getByTestId('accounts-table').locator('..')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(page.getByTestId('portfolio').locator('p').last()).toHaveCSS('color', 'rgb(15, 23, 42)');
+    await noSeriousA11y(page);
+    await page.emulateMedia({ colorScheme: 'light' });
     // the edit form: archive it
-    await row.getByRole('link', { name: 'Corner Bakery Club' }).click();
+    await row.getByRole('link', { name: 'Corner Bakery Club', exact: true }).click();
     await expect(page.getByTestId('live-sync-banner')).toBeVisible();
     await page.getByTestId('toggle-archived').click();
     await page.getByTestId('edit-save').click();

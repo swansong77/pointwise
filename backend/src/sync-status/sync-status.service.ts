@@ -354,6 +354,41 @@ export class SyncStatusService {
   }
 
   /**
+   * POST /sync-status/loyalty/:accountId/retry, the Accounts page's per-row Refresh: refreshes that one account now
+   * through its own channel (PointWise Sync, the mailbox) even when it is not due, or says what the member can do
+   * (open the program's site with the extension, update it by hand). The server never signs in anywhere itself.
+   */
+  async retryAccount(scope: Scope, accountId: string, now = new Date()) {
+    const acct = await this.prisma.loyaltyAccount.findFirst({ where: { id: accountId, userId: scope.ownerId, ...(scope.profileId && { profileId: scope.profileId }) }, select: { archived: true, dontUpdate: true } });
+    if (!acct) throw new NotFoundException('Not found');
+    if (acct.archived || acct.dontUpdate) return { dispatched: false, status: null, channel: null, action: null, message: 'Updating is off for this account (archived or Don’t update). Change it in the account’s edit form.' };
+    const key = `loyalty:${accountId}`;
+    let { derived, rows } = await this.refresh(scope.ownerId, now);
+    let d = derived.find((x) => x.key === key);
+    const r = rows.find((x) => x.key === key);
+    if (!d || !r) return { dispatched: false, status: null, channel: null, action: null, message: 'Nothing can update this account automatically yet. Update it by hand.' };
+    if (r.status === 'RUNNING') return { dispatched: true, status: 'RUNNING', channel: r.channel, action: null, message: 'Already updating.' };
+    if (d.dispatch) {
+      // a member's own Refresh: dispatch now, due or not, and clear any backoff
+      await this.prisma.syncTarget.update({ where: { id: r.id }, data: { status: 'DUE', attempts: 0, lastError: null } });
+      await this.dispatch(scope.ownerId, d, now);
+      if (d.dispatch.kind === 'MAILBOX') {
+        // the mailbox was read just now: nothing is still in flight, so show what it found (or that it found nothing)
+        ({ derived, rows } = await this.refresh(scope.ownerId, now));
+        d = derived.find((x) => x.key === key) ?? d;
+        const after = rows.find((x) => x.key === key);
+        const status = after?.status === 'RUNNING' ? d.status : after?.status ?? d.status;
+        await this.prisma.syncTarget.updateMany({ where: { userId: scope.ownerId, key }, data: { status } });
+        const err = after?.lastError ?? null;
+        return { dispatched: true, status, channel: d.channel, action: null, message: err ? `The mailbox could not be read: ${err}` : 'Checked your mailbox for this program’s e-mails.' };
+      }
+      return { dispatched: true, status: 'RUNNING', channel: d.channel, action: null, message: 'Asked PointWise Sync to update it.' };
+    }
+    const action = r.actionKind ? { kind: r.actionKind, text: r.actionText, url: r.actionUrl } : null;
+    return { dispatched: false, status: r.status, channel: r.channel, action, message: action?.text ?? 'Nothing can update this account automatically. Open the program’s site with the PointWise extension, or update it by hand.' };
+  }
+
+  /**
    * POST /sync-status/refresh-stale: dispatches every due automatic target of the caller's scope, and returns what only
    * the member's browser can refresh (for the extensions' guided refresh), per member.
    */

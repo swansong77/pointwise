@@ -42,6 +42,14 @@ export class SyncStatusController {
   }
 
   @MemberSafe()
+  @Post('loyalty/:accountId/retry')
+  @HttpCode(200)
+  @ApiOperation({ summary: "Refresh one loyalty account now through its own channel, or return what to do (the Accounts page's per-row Refresh)" })
+  retryAccount(@CurrentUser() u: AuthUser, @Param('accountId', ParseUUIDPipe) accountId: string) {
+    return this.sync.retryAccount(scopeOf(u), accountId);
+  }
+
+  @MemberSafe()
   @Post(':id/retry')
   @HttpCode(200)
   @ApiOperation({ summary: 'Clear the backoff and refresh now when a channel can; otherwise return what to do' })

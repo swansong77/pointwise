@@ -5,7 +5,31 @@
  */
 import { categoryOfKind, CATEGORIES } from './aw-catalog';
 
-export type RowState = 'OK' | 'UNCONFIRMED' | 'STALE' | 'NEVER' | 'DISABLED' | 'ARCHIVED';
+export type RowState = 'OK' | 'UNCONFIRMED' | 'STALE' | 'NEVER' | 'DISABLED' | 'ARCHIVED' | 'UPDATING' | 'ERROR';
+
+/** The account's sync target (SyncTarget, key loyalty:<accountId>): how it is refreshed and how the last try went. */
+export interface SyncInput {
+  accountId: string;
+  targetId: string;
+  /** OK | DUE | QUEUED | RUNNING | NEEDS_USER | CONFLICT | FAILED */
+  status: string;
+  /** SYNC_SERVICE | MAILBOX | BANK | EXTENSION | MANUAL */
+  channel: string;
+  actionKind: string | null;
+  actionText: string | null;
+  actionUrl: string | null;
+  lastError: string | null;
+}
+
+/** What a sync target's status means for the row: a refresh in flight, or something the member must fix. */
+export function syncFlag(s: Pick<SyncInput, 'status' | 'actionKind'> | null | undefined): 'UPDATING' | 'ERROR' | null {
+  if (!s) return null;
+  // QUEUED is a backoff wait between automatic tries, not a refresh in flight
+  if (s.status === 'RUNNING') return 'UPDATING';
+  if (s.status === 'FAILED') return 'ERROR';
+  if (s.status === 'NEEDS_USER' && (s.actionKind === 'SIGN_IN' || s.actionKind === 'TWO_FACTOR')) return 'ERROR';
+  return null;
+}
 
 export interface DashAccount {
   id: string;
@@ -69,10 +93,12 @@ const DAY = 86_400_000;
 const last4 = (s: string | null | undefined) => (s ? s.slice(-4) : null);
 
 /** The row's status: what the stripe colour and the Status column say. */
-export function rowState(a: Pick<DashAccount, 'archived' | 'dontUpdate' | 'freshness'>, pending: boolean): RowState {
+export function rowState(a: Pick<DashAccount, 'archived' | 'dontUpdate' | 'freshness'>, pending: boolean, sync?: Pick<SyncInput, 'status' | 'actionKind'> | null): RowState {
   if (a.archived) return 'ARCHIVED';
   if (pending) return 'UNCONFIRMED';
   if (a.dontUpdate) return 'DISABLED';
+  const flag = syncFlag(sync);
+  if (flag) return flag;
   if (a.freshness === 'NEVER') return 'NEVER';
   if (a.freshness === 'STALE') return 'STALE';
   return 'OK';
@@ -85,6 +111,8 @@ export const STATE_TEXT: Record<RowState, string> = {
   NEVER: 'Not updated yet',
   DISABLED: "Don't update",
   ARCHIVED: 'Archived',
+  UPDATING: 'Updating…',
+  ERROR: 'Needs attention',
 };
 
 export interface BuildInput {
@@ -93,6 +121,8 @@ export interface BuildInput {
   pending: PendingChange[];
   changes: ChangeEvent[];
   subAccounts: SubAccountInput[];
+  /** each account's sync target, when one has been derived */
+  sync?: SyncInput[];
   /** Active or Archived tab */
   archived: boolean;
   /** one member, or everyone */
@@ -106,6 +136,7 @@ export function buildAccountsDashboard(i: BuildInput) {
   for (const p of [...i.pending].sort((a, b) => new Date(b.observedAt).getTime() - new Date(a.observedAt).getTime())) if (!pendingBy.has(p.accountId)) pendingBy.set(p.accountId, p);
   const lastChange = new Map<string, ChangeEvent>();
   for (const c of [...i.changes].sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime())) if (c.points !== 0 && !lastChange.has(c.accountId)) lastChange.set(c.accountId, c);
+  const syncBy = new Map((i.sync ?? []).map((s) => [s.accountId, s]));
   const subsBy = new Map<string, SubAccountInput[]>();
   for (const s of i.subAccounts) subsBy.set(s.accountId, [...(subsBy.get(s.accountId) ?? []), s]);
 
@@ -118,7 +149,8 @@ export function buildAccountsDashboard(i: BuildInput) {
 
   const row = (a: DashAccount) => {
     const p = pendingBy.get(a.id);
-    const state = rowState(a, !!p);
+    const sy = syncBy.get(a.id) ?? null;
+    const state = rowState(a, !!p, sy);
     const ch = lastChange.get(a.id);
     const recent = ch && now - new Date(ch.occurredAt).getTime() <= 30 * DAY ? ch : null;
     const exp = a.doNotExpire ? null : a.prediction.expiresAt;
@@ -146,6 +178,9 @@ export function buildAccountsDashboard(i: BuildInput) {
       expiringSoon: days != null && days <= 180 && a.prediction.atRiskPoints > 0,
       lastUpdatedAt: a.lastObservedAt,
       watching: !!a.balanceWatch,
+      /** how it is refreshed and what (if anything) the member must do; never a sign-in or page text */
+      sync: sy ? { targetId: sy.targetId, status: sy.status, channel: sy.channel, action: sy.actionKind ? { kind: sy.actionKind, text: sy.actionText, url: sy.actionUrl } : null, error: sy.lastError } : null,
+      canRefresh: !a.archived && !a.dontUpdate,
       subAccounts: (subsBy.get(a.id) ?? []).map((s) => ({
         kind: s.kind,
         name: s.name,

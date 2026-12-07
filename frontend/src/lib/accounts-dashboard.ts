@@ -1,6 +1,26 @@
 /** The accounts dashboard (AwardWallet parity, Phase 3): response types and the small pure helpers the view uses. */
 
-export type RowState = 'OK' | 'UNCONFIRMED' | 'STALE' | 'NEVER' | 'DISABLED' | 'ARCHIVED';
+export type RowState = 'OK' | 'UNCONFIRMED' | 'STALE' | 'NEVER' | 'DISABLED' | 'ARCHIVED' | 'UPDATING' | 'ERROR';
+
+/** The account's sync target: how it is refreshed and what the member must do, if anything. */
+export interface RowSync {
+  targetId: string;
+  /** OK | DUE | QUEUED | RUNNING | NEEDS_USER | CONFLICT | FAILED */
+  status: string;
+  /** SYNC_SERVICE | MAILBOX | BANK | EXTENSION | MANUAL */
+  channel: string;
+  action: { kind: string; text: string | null; url: string | null } | null;
+  error: string | null;
+}
+
+/** POST /sync-status/loyalty/:id/retry */
+export interface RetryResult {
+  dispatched: boolean;
+  status: string | null;
+  channel: string | null;
+  action: { kind: string; text: string | null; url: string | null } | null;
+  message: string;
+}
 
 export interface SubAccount {
   kind: 'CERTIFICATE' | 'STATUS' | 'CARD';
@@ -33,6 +53,8 @@ export interface DashRow {
   expiringSoon: boolean;
   lastUpdatedAt: string | null;
   watching: boolean;
+  sync: RowSync | null;
+  canRefresh: boolean;
   subAccounts: SubAccount[];
 }
 
@@ -66,10 +88,68 @@ export const STRIPE: Record<RowState, string> = {
   OK: 'bg-emerald-500',
   UNCONFIRMED: 'bg-sky-500',
   STALE: 'bg-amber-500',
-  NEVER: 'bg-slate-300 dark:bg-slate-600',
-  DISABLED: 'bg-slate-400 dark:bg-slate-500',
-  ARCHIVED: 'bg-slate-300 dark:bg-slate-600',
+  UPDATING: 'bg-brand-500',
+  ERROR: 'bg-red-500',
+  NEVER: 'bg-slate-300',
+  DISABLED: 'bg-slate-400',
+  ARCHIVED: 'bg-slate-300',
 };
+
+/** "just now", "5 min ago", "2h ago", "3 d ago", "4 mo ago". */
+export function ago(at: string | Date | null | undefined, now = new Date()): string | null {
+  if (!at) return null;
+  const ms = now.getTime() - new Date(at).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  if (d < 60) return `${d} d ago`;
+  return `${Math.floor(d / 30)} mo ago`;
+}
+
+export type Tone = 'good' | 'info' | 'warn' | 'bad' | 'muted' | 'busy';
+/** Badge colours on the light theme (text at least 4.5:1 on its tint). */
+export const TONE_CLASS: Record<Tone, string> = {
+  good: 'bg-emerald-50 text-emerald-800 ring-emerald-200',
+  info: 'bg-sky-50 text-sky-800 ring-sky-200',
+  warn: 'bg-amber-50 text-amber-800 ring-amber-200',
+  bad: 'bg-red-50 text-red-800 ring-red-200',
+  muted: 'bg-slate-100 text-slate-700 ring-slate-200',
+  busy: 'bg-brand-50 text-brand-700 ring-brand-100',
+};
+
+const ACTION_LABEL: Record<string, string> = { SIGN_IN: 'Needs sign-in', TWO_FACTOR: 'Needs 2-step code', PICK_MEMBER: 'Pick the member', OPEN_PAGE: 'Open the site', CONNECT: 'Connect', RESOLVE_CONFLICT: 'Confirm the change' };
+
+/**
+ * The Status column, AwardWallet style: a badge (tone, label) and a short detail line, plus the fix when there is one.
+ * `updating` is the page's own knowledge that a Refresh it sent is still running.
+ */
+export function statusView(r: Pick<DashRow, 'state' | 'lastUpdatedAt' | 'unconfirmed' | 'sync'>, now = new Date(), updating = false): { tone: Tone; label: string; detail: string | null; fix: { text: string; url: string | null } | null } {
+  const when = ago(r.lastUpdatedAt, now);
+  if (updating || r.state === 'UPDATING') return { tone: 'busy', label: 'Updating…', detail: when ? `last ${when}` : null, fix: null };
+  switch (r.state) {
+    case 'OK':
+      return { tone: 'good', label: 'Up to date', detail: when, fix: null };
+    case 'UNCONFIRMED':
+      return { tone: 'info', label: `Changed ${signed(r.unconfirmed?.delta ?? 0)}`.trim(), detail: 'Confirm the new balance', fix: null };
+    case 'STALE':
+      return { tone: 'warn', label: 'Out of date', detail: when, fix: null };
+    case 'ERROR': {
+      const a = r.sync?.action;
+      const label = r.sync?.status === 'FAILED' ? 'Update failed' : ACTION_LABEL[a?.kind ?? ''] ?? 'Needs attention';
+      return { tone: 'bad', label, detail: when ? `last ${when}` : null, fix: { text: a?.text ?? r.sync?.error ?? 'Open the account to fix it.', url: a?.url ?? null } };
+    }
+    case 'DISABLED':
+      return { tone: 'muted', label: 'Not updated', detail: 'Don’t update is on', fix: null };
+    case 'ARCHIVED':
+      return { tone: 'muted', label: 'Archived', detail: when, fix: null };
+    default:
+      return { tone: 'muted', label: 'Not updated yet', detail: null, fix: null };
+  }
+}
 
 /** "+2,500" / "−350" / "" (a real minus sign; zero shows nothing). */
 export function signed(n: number): string {
@@ -107,14 +187,14 @@ export function filterGroups(groups: DashGroup[], q: string): DashGroup[] {
     .filter((g) => g.persons.length > 0);
 }
 
-/** Links in the sidebar's Credit Card Optimization Tools (all PointWise pages). */
+/** The toolbar's Tools menu: card optimization tools elsewhere in PointWise. */
 export const CARD_TOOLS: Array<{ href: string; label: string }> = [
   { href: '/analytics/spending', label: 'Spend Analysis' },
   { href: '/merchants', label: 'Merchant Lookup' },
   { href: '/spending', label: 'Transaction Analyzer' },
-  { href: '/calculator', label: 'Best card for a purchase' },
-  { href: '/loyalty?tab=transfers', label: 'Transfer partners & bonuses' },
-  { href: '/travel/trips', label: 'Trips & bookings' },
+  { href: '/calculator', label: 'Best Card for a Purchase' },
+  { href: '/loyalty?tab=transfers', label: 'Transfer Partners & Bonuses' },
+  { href: '/travel/trips', label: 'Trips & Bookings' },
 ];
 
 // ───────────── Phase 4: history, trips, spend analysis ─────────────
