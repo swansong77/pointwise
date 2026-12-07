@@ -4,6 +4,7 @@ import { api, bearer, createApp, register, uniqueEmail } from './helpers';
 import { SyncStatusService } from '../../src/sync-status/sync-status.service';
 import { MailboxService } from '../../src/mailbox/mailbox.service';
 import { LoyaltySyncService } from '../../src/loyaltysync/loyaltysync.service';
+import { LoyaltyIngestService } from '../../src/loyalty/loyalty-ingest.service';
 
 /**
  * The unified sync status and its orchestrator (docs/sync-orchestrator.md): targets derived from each channel's records,
@@ -130,5 +131,31 @@ describe('TC-SYNC: the unified sync status', () => {
     expect(r.dispatched).toBe(0);
     expect(r.extension.map((x: any) => x.key)).toContain(`credits:${rileyCard}`);
     expect(r.extension.every((x: any) => x.profileId === riley)).toBe(true);
+  });
+});
+
+describe('TC-SYNC-SANITY: an implausible balance drop is held, not applied', () => {
+  it('an e-mail that would cut the balance by 90% with no redemption becomes a conflict; with a redemption it applies', async () => {
+    const ingest = app.get(LoyaltyIngestService);
+    const now = new Date();
+    const bal = async () => (await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: mailAcct } })).balance;
+    const before = await bal();
+    const r = await ingest.apply({ userId: owner.userId, programCode: 'MAR_BONVOY', sourceType: 'EMAIL', method: 'fixture', evidenceHash: 'sanity-1', accountId: mailAcct, now }, [{ entity: 'ACCOUNT', field: 'balance', value: 1_000, rule: 'fixture', ruleConfidence: 90, observedAt: now }]);
+    expect(r.conflicts).toBe(1);
+    expect(await bal()).toBe(before);
+    const obs = await prisma.loyaltyObservation.findFirstOrThrow({ where: { accountId: mailAcct, evidenceHash: 'sanity-1' } });
+    expect(obs.outcome).toBe('CONFLICT');
+    expect(obs.reason).toMatch(/no redemption/);
+    // the account's target asks the member to settle it
+    await sync.refresh(owner.userId);
+    expect((await byKey(`loyalty:${mailAcct}`)).status).toBe('CONFLICT');
+    // the same drop with the redemption that explains it is applied
+    const later = new Date(now.getTime() + 1000);
+    const r2 = await ingest.apply({ userId: owner.userId, programCode: 'MAR_BONVOY', sourceType: 'EMAIL', method: 'fixture', evidenceHash: 'sanity-2', accountId: mailAcct, now: later }, [
+      { entity: 'ACCOUNT', field: 'activity', value: { kind: 'REDEEM', points: before - 1_000, occurredAt: later, note: 'Award stay' }, rule: 'fixture', ruleConfidence: 90, observedAt: later },
+      { entity: 'ACCOUNT', field: 'balance', value: 1_000, rule: 'fixture', ruleConfidence: 90, observedAt: later },
+    ]);
+    expect(r2.applied).toBeGreaterThanOrEqual(1);
+    expect(await bal()).toBe(1_000);
   });
 });

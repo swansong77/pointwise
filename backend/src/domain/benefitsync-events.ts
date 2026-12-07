@@ -18,6 +18,16 @@ export interface BenefitUseDetail {
   source: 'API' | 'EMAIL' | 'AGENT' | 'USER';
 }
 
+/**
+ * How much of a BenefitSync usage to record: its period total (usedCents) less what PointWise already has for that
+ * period from any channel, so the extension, a statement credit and BenefitSync never count one credit twice. Without a
+ * period total, the event's own amount, capped the same way.
+ */
+export function topUpCents(usedCents: number | null | undefined, amountCents: number, recordedCents: number): number {
+  const total = usedCents && usedCents > 0 ? usedCents : recordedCents + amountCents;
+  return Math.max(0, Math.min(total - recordedCents, total));
+}
+
 export interface OfferDetail {
   offerId: string;
   externalKey: string;

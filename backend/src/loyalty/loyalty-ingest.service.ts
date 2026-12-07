@@ -1,3 +1,4 @@
+import { DROP_REASONS, implausibleDrop } from '../domain/sanity';
 import { Injectable, Module, NotFoundException } from '@nestjs/common';
 import { LoyaltyDataSource, LoyaltyEventKind, ObservationOutcome, Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
@@ -88,6 +89,15 @@ export class LoyaltyIngestService {
     return { account: null, why: `More than one ${code} account and the message does not say which (member digits ${digits ?? 'not found'}).` };
   }
 
+  /** Points this reading's own activity, or the account's last 30 days of activity, say went out (redeemed, expired, transferred). */
+  private async pointsOut(accountId: string, observations: ParsedObservation[], now: Date): Promise<number> {
+    const inBatch = observations
+      .filter((o) => o.entity === 'ACCOUNT' && o.field === 'activity' && DROP_REASONS.has((o.value as { kind: string }).kind))
+      .reduce((sum, o) => sum + Math.abs(Number((o.value as { points: number }).points) || 0), 0);
+    const recent = await this.prisma.loyaltyEvent.aggregate({ where: { accountId, kind: { in: ['REDEEM', 'EXPIRE', 'TRANSFER_OUT'] }, occurredAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } }, _sum: { points: true } });
+    return inBatch + Math.abs(recent._sum.points ?? 0);
+  }
+
   private async byId(userId: string, id: string) {
     const account = await this.prisma.loyaltyAccount.findFirst({ where: { id, userId }, include: { program: { select: { name: true, kind: true } }, currency: { select: { name: true } } } });
     return { account, why: account ? null : 'Account not found.' };
@@ -154,7 +164,11 @@ export class LoyaltyIngestService {
         const field = o.field as AccountField;
         const incoming: Incoming = { value: o.value, sourceType: ctx.sourceType, reliability, observedAt: o.observedAt };
         const cur = this.currentState(acct as never, field);
-        const decision = ctx.force ? { ...decideUpdate(field, null, incoming, ctx.now), action: 'ACCEPT' as const, reason: 'Member override.', verification: 'UNVERIFIED' as const } : decideUpdate(field, cur, incoming, ctx.now);
+        let decision = ctx.force ? { ...decideUpdate(field, null, incoming, ctx.now), action: 'ACCEPT' as const, reason: 'Member override.', verification: 'UNVERIFIED' as const } : decideUpdate(field, cur, incoming, ctx.now);
+        if (!ctx.force && field === 'balance' && decision.action === 'ACCEPT' && typeof o.value === 'number') {
+          const held = implausibleDrop({ before: cur ? Number(cur.value) : null, after: o.value, reliability, explainedPoints: await this.pointsOut(account.id, observations, ctx.now) });
+          if (held) decision = { ...decision, action: 'CONFLICT', reason: held };
+        }
         const outcome: ObservationOutcome = decision.action === 'ACCEPT' ? 'ACCEPTED' : decision.action === 'CONFIRM' ? 'CONFIRMED' : decision.action === 'KEEP' ? 'KEPT' : decision.action === 'CONFLICT' ? 'CONFLICT' : 'PENDING';
         const fresh = await log(o, 'ACCOUNT', account.id, field, outcome, decision.reason, cur?.value);
         if (!fresh) continue;
