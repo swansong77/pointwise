@@ -125,6 +125,10 @@ export interface CaptureStatus {
     credit: boolean;
     note: string | null;
   }>;
+  /** loyalty e-mails several members could own, waiting for the member (parsed facts only) */
+  needsMember?: Array<{ id: string; receivedAt: string; fromDomain: string; subject: string; note: string | null; program: string | null }>;
+  /** who a waiting e-mail can be given to */
+  members?: Array<{ id: string; name: string }>;
   recent: Array<{
     id: string;
     receivedAt: string;
@@ -146,7 +150,7 @@ export function viaTone(via: 'BANK' | 'EMAIL' | 'MANUAL', needsReauth = false): 
   return via === 'MANUAL' ? 'amber' : 'green';
 }
 
-export const INBOUND_STATUS_LABEL: Record<string, string> = { PROCESSED: 'added', NEEDS_CARD: 'which card?', DUPLICATE: 'already recorded', REJECTED: 'rejected' };
+export const INBOUND_STATUS_LABEL: Record<string, string> = { PROCESSED: 'added', NEEDS_CARD: 'which card?', NEEDS_MEMBER: 'whose?', DUPLICATE: 'already recorded', REJECTED: 'rejected' };
 
 export type BulkStatus = 'IMPORTED' | 'ALREADY_IMPORTED' | 'NEEDS_CARD' | 'ERROR';
 export interface BulkFileResult {

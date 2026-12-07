@@ -20,6 +20,7 @@ function recordable(p: { connectors: Array<{ provider: string }>; catalog?: Arra
   return (p.catalog ?? []).filter((c) => !have.has(c.code) && !c.code.startsWith('MOCK_')).map((c) => ({ provider: c.code, name: c.name }));
 }
 import { BenefitSyncClient, benefitSyncConfigured, BsLinkView } from './benefitsync.client';
+import { topUpCents } from '../domain/benefitsync-events';
 
 const REL = new Set(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'BUSINESS_PARTNER']);
 /** BenefitSync issuer codes → PointWise issuer names (the offer account belongs to one). */
@@ -167,6 +168,17 @@ export class BenefitSyncService {
     return sent;
   }
 
+  /**
+   * The sync orchestrator's nudge for a due account: a hint, never a forced run, so the service's own minimum gap, caps
+   * and backoff decide when. Returns when the service plans to read it, or null when the service is not configured.
+   */
+  async hint(userId: string, id: string, fields: string[]): Promise<Date | null> {
+    if (!benefitSyncConfigured()) return null;
+    const l = await this.own(userId, id);
+    const r = await this.client.hint(l.remoteLinkId, fields);
+    return r?.nextRunAt ? new Date(r.nextRunAt) : null;
+  }
+
   async syncNow(userId: string, id: string, override = false) {
     const r = await this.client.sync((await this.own(userId, id)).remoteLinkId, override);
     if ((r.status === 'OK' || r.status === 'PARTIAL') && r.changed !== undefined) await this.prisma.benefitSyncLink.update({ where: { id }, data: { lastCheckedAt: new Date(), ...(r.changed ? { lastResultAt: new Date() } : {}) } });
@@ -278,11 +290,18 @@ export class BenefitSyncService {
     const benefits = await this.prisma.userBenefit.findMany({ where: { walletCardId, enabled: true }, include: { category: { select: { slug: true } } } });
     const ub = matchUserBenefit(d, benefits.map((b) => ({ ...b, categorySlug: b.category?.slug ?? null })));
     if (!ub) return 'UNMATCHED';
+    // the same credit may already be recorded from the extension, a statement credit or the member: BenefitSync's
+    // period total tops up what PointWise has for that period, never adds on top of it (docs/sync-orchestrator.md)
+    const start = new Date(d.periodStart);
+    const end = d.periodEnd ? new Date(d.periodEnd) : null;
+    const recorded = await this.prisma.benefitUsage.aggregate({ where: { userBenefitId: ub.id, status: { not: 'DISMISSED' }, periodStart: { gte: start, ...(end && { lt: end }) } }, _sum: { amountCents: true } });
+    const add = topUpCents(d.usedCents, d.amountCents, recorded._sum.amountCents ?? 0);
+    if (add <= 0) return 'UP_TO_DATE';
     await this.prisma.benefitUsage.create({
-      data: { userBenefitId: ub.id, periodStart: new Date(d.periodStart), amountCents: d.amountCents, usedOn: new Date(e.occurredAt), source: 'BENEFITSYNC', status: 'CONFIRMED', detectionMethod: 'BSYNC', confidence: d.source === 'USER' ? 60 : (e.reliability ?? 70), verification: d.source === 'API' || d.source === 'AGENT' ? 'VERIFIED' : 'UNVERIFIED', note: `BenefitSync (${d.source.toLowerCase()}): ${d.name}`.slice(0, 200), evidence: { eventId: e.id, definition: d.definitionCode } },
+      data: { userBenefitId: ub.id, periodStart: start, amountCents: add, usedOn: new Date(e.occurredAt), source: 'BENEFITSYNC', status: 'CONFIRMED', detectionMethod: 'BSYNC', confidence: d.source === 'USER' ? 60 : (e.reliability ?? 70), verification: d.source === 'API' || d.source === 'AGENT' ? 'VERIFIED' : 'UNVERIFIED', note: `BenefitSync (${d.source.toLowerCase()}): ${d.name}`.slice(0, 200), evidence: { eventId: e.id, definition: d.definitionCode } },
     });
     void now;
-    return 'APPLIED';
+    return add < d.amountCents ? 'TOPPED_UP' : 'APPLIED';
   }
 
   private async offerEvent(userId: string, link: { offerAccountId: string | null } | null, e: SyncEvent, now: Date): Promise<string> {

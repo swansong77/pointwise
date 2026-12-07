@@ -7,6 +7,7 @@ import { Badge, Button, EmptyState, ErrorText, Field, Input, Panel, Select, Spin
 import { shortDate } from '@/lib/format';
 import { useApi } from '@/lib/api';
 import { ExtensionsLink } from '@/components/extension-setup';
+import { SyncHealth } from '@/components/sync-health';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 import {
   AuditResponse,
@@ -87,9 +88,10 @@ export function RefreshHealth() {
   const s = q.data;
   return (
     <div className="space-y-5" data-testid="refresh-health">
+      <SyncHealth />
       <HealthPanel />
       <Panel
-        title="Refresh health"
+        title="Loyalty refresh priority"
         action={
           <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => refresh.mutate()} loading={refresh.isPending} data-testid="refresh-now">
             Refresh now
@@ -97,7 +99,7 @@ export function RefreshHealth() {
         }
       >
         <p className="mb-3 text-sm text-slate-600">
-          PointWise never signs in to your programs. An account refreshes when your mailbox, a statement or the browser extension supplies new data; anything that stays stale shows exactly what to do.
+          How soon each loyalty account should be refreshed, and how far its current value can be trusted. Expiring points, a status at risk or an open transfer bonus move an account up; Refresh now syncs your mailboxes.
         </p>
         <ErrorText error={refresh.error} />
         {q.isLoading && <Spinner />}
@@ -176,7 +178,7 @@ function Conflicts() {
   const open = [...(q.data ?? []), ...(pend.data ?? [])];
   const name = (o: ObservationRow) => o.account?.program?.name ?? o.account?.currency?.name ?? o.account?.nickname ?? 'Account';
   return (
-    <Panel title="Changes that need your decision" data-testid="conflicts">
+    <Panel title="Changes that need your decision" data-testid="conflicts" id="conflicts">
       <p className="mb-2 text-sm text-slate-600">A lower-confidence source never overwrites a higher one. When two similar sources disagree, or the stored value is stale, the new value waits here.</p>
       {open.length === 0 ? (
         <p className="text-sm text-slate-600" data-testid="no-conflicts">Nothing is waiting for you.</p>

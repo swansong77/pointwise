@@ -11,6 +11,7 @@
  * Previews (and the statement file behind them) stay in this panel's memory, per member and bank; they are never
  * written to storage and never sent for another member.
  */
+import { cleanAutoSettings } from './common/visit.js';
 import { esc, isPlainHttp, normalizeServer, sha256Hex, tokenLooksValid, trimText, type AddRequest, type IssuerInfo } from './capture.js';
 import { activeServer, askAccess, bankOrigins, chromeApi, currentTab, fetchInTab, loadSaved, logActivity, postFile, postJson, pressAdd, readPage, serverOrigins, statementLinks, type ActivityEntry, type Tab } from './actions.js';
 import { cardsOf, fetchContext, memberLabel, pickMember, type CardsContext, type HouseholdMember } from './household.js';
@@ -19,6 +20,9 @@ import { cleanServers } from './common/servers.js';
 import { base64ToBytes, canRefetch, fileNameFor, pendingKey, rankStatementLinks, statementFormat, WATCH_MS, watchActive, MAX_FILE_BYTES, type Caught, type RankedLink, type Watch } from './statements.js';
 import { savedMessage, type SaveCounts } from './view-model.js';
 import { cardRows, CATEGORIES, CATEGORY_LABEL, creditsLine, detectIssuer, money, periodText, statusBadge, type CategoryFilter, type LastOutcome, type Row, type TabMatch } from './view-model.js';
+
+/** "Read automatically when I visit" (background.ts decides; the panel only stores the choice). */
+let autoReadSettings = cleanAutoSettings(null);
 
 type View = 'bank' | 'cards' | 'activity' | 'settings';
 
@@ -776,6 +780,7 @@ function renderActivity() {
 // ── Settings ────────────────────────────────────────────────────────────────────
 function renderSettings() {
   const http = servers.some(isPlainHttp);
+  const autoRead = autoReadSettings;
   const held = new Map<string, IssuerInfo>();
   for (const c of household?.cards ?? []) {
     const i = ISSUERS.find((x) => x.code === c.issuerCode);
@@ -798,6 +803,11 @@ function renderSettings() {
     <div class="card"><div class="title">Import statements automatically</div>
       <p class="muted small">Off: you see a preview and press Import. On: a statement imports straight away when it matches exactly one card of the chosen member, shows no other member's details and is not already imported; anything else still waits for you.</p>
       ${banks.length ? banks.map((i) => `<label class="toggle"><span>${esc(i.name)}</span><input type="checkbox" data-auto="${esc(i.code)}" ${autoImport[i.code] ? 'checked' : ''}/></label>`).join('') : '<p class="muted small">Your banks appear here once the household is loaded.</p>'}
+    </div>
+    <div class="card"><div class="title">Read automatically when I visit</div>
+      <label class="toggle"><span>On for the banks ticked below</span><input type="checkbox" data-autoread="on" ${autoRead.enabled ? 'checked' : ''}/></label>
+      <p class="muted small">When you open a ticked bank's credit tracker page (American Express) or its offers page yourself, already signed in, and PointWise says it is due, the extension reads it once without a click (at most every 12 hours) for the household member chosen above. It never signs in, types or clicks; a page showing another member's card is not saved. Banks whose terms allow reading only on your click are not offered.</p>
+      ${banks.filter((i) => i.scripted).map((i) => `<label class="toggle"><span>${esc(i.name)}</span><input type="checkbox" data-autoread-code="${esc(i.code)}" ${autoRead.codes.includes(i.code) ? 'checked' : ''} ${autoRead.enabled ? '' : 'disabled'}/></label>`).join('')}
     </div>
     <details><summary>Debug: the last statement preview</summary>${lastPreview ? `<dl class="kv"><dt>Status</dt><dd>${esc(lastPreview.status)}</dd><dt>Card</dt><dd>${lastPreview.card ? cardLine(lastPreview.card) : '—'}</dd><dt>Format</dt><dd>${esc(lastPreview.format ?? '—')}</dd><dt>Period</dt><dd>${esc(periodText(lastPreview.period))}</dd><dt>Rows</dt><dd>${esc(lastPreview.totals?.rows ?? '—')}</dd><dt>Check</dt><dd>${esc(lastPreview.validation?.status ?? '—')}</dd></dl>` : '<p class="muted small">Nothing yet.</p>'}<p class="muted small">Only these counts are kept here, never the statement or the page text.</p></details>`;
 }
@@ -953,3 +963,18 @@ chromeApi().storage.onChanged.addListener((changes) => {
 
 void load().catch(() => say('Something went wrong loading the panel. Close and reopen it.', 'error'));
 
+// ── Read automatically when I visit (background.ts decides; this only stores the choice) ──
+void chromeApi().storage.local.get(['autoCapture']).then((s) => {
+  autoReadSettings = cleanAutoSettings(s.autoCapture);
+});
+$('view-settings').addEventListener('change', (e) => {
+  const t = e.target as HTMLInputElement;
+  if (t.dataset.autoread === undefined && t.dataset.autoreadCode === undefined) return;
+  const codes = new Set(autoReadSettings.codes);
+  if (t.dataset.autoreadCode) {
+    if (t.checked) codes.add(t.dataset.autoreadCode);
+    else codes.delete(t.dataset.autoreadCode);
+  }
+  autoReadSettings = { enabled: t.dataset.autoread !== undefined ? t.checked : autoReadSettings.enabled, codes: [...codes] };
+  void chromeApi().storage.local.set({ autoCapture: autoReadSettings }).then(() => renderSettings());
+});

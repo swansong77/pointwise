@@ -12,14 +12,14 @@ const useAuthed = () => useSession().status === 'authenticated';
  * Without this, the first render fires the request with no token, gets a 401, and — because 4xx
  * errors are not retried and the key does not change — never recovers.
  */
-export function useAuthedQuery<T>(key: readonly unknown[], path: string, opts: { enabled?: boolean; refetchInterval?: number } = {}) {
+export function useAuthedQuery<T>(key: readonly unknown[], path: string, opts: { enabled?: boolean; refetchInterval?: number | ((data: T | undefined) => number | false) } = {}) {
   const api = useApi();
   const authed = useAuthed();
   return useQuery({
     queryKey: key as unknown[],
     queryFn: () => api<T>(path),
     enabled: authed && opts.enabled !== false,
-    refetchInterval: opts.refetchInterval,
+    refetchInterval: typeof opts.refetchInterval === 'function' ? (q) => (opts.refetchInterval as (d: T | undefined) => number | false)(q.state.data as T | undefined) : opts.refetchInterval,
   });
 }
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "PointWise loyalty capture",
-  "version": "0.3.0",
-  "description": "Capture your own loyalty account pages, on your click, and send them to your own PointWise server. Never reads passwords or form fields, never signs in for you.",
+  "version": "0.4.0",
+  "description": "Sends your own loyalty pages to your own PointWise server, on your click or on visits you opted in. Never signs in for you.",
   "action": {
     "default_popup": "popup.html",
     "default_title": "Capture this loyalty page",

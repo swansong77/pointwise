@@ -69,7 +69,7 @@ export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
   );
 }
 
-export function Panel({ title, action, children, className, ...rest }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string } & Record<`data-${string}`, string>) {
+export function Panel({ title, action, children, className, ...rest }: { title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; id?: string } & Record<`data-${string}`, string>) {
   return (
     <section {...rest} className={clsx('rounded-2xl border border-slate-200 bg-white p-5 shadow-sm', className)}>
       {(title || action) && (

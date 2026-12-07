@@ -132,6 +132,19 @@ describe('BenefitSync integration', () => {
     await hook(wrong).expect(400);
   });
 
+  it('a later period total tops up what the extension or a statement already recorded, never counts it twice', async () => {
+    const detail = (usedCents: number, amountCents: number, instanceId: string) => ({ instanceId, definitionCode: 'MOCK_GOLD_RIDES', name: 'Ride credit', category: 'rideshare', periodStart: new Date(Date.UTC(2026, 10, 1)).toISOString(), periodEnd: new Date(Date.UTC(2026, 11, 1)).toISOString(), valueCents: 1500, usedCents, amountCents, source: 'AGENT' });
+    const ub = (await prisma.benefitUsage.findFirstOrThrow({ where: { userBenefit: { walletCardId }, source: 'BENEFITSYNC' } })).userBenefitId;
+    // the extension read the tracker: 1000 used in total this period (500 more than BenefitSync's 500)
+    await prisma.benefitUsage.create({ data: { userBenefitId: ub, periodStart: new Date(Date.UTC(2026, 10, 1)), amountCents: 500, usedOn: new Date(), source: 'EXTENSION', status: 'CONFIRMED', verification: 'VERIFIED' } });
+    // BenefitSync now reports the same 1000: nothing to add
+    expect((await hook(event({ type: 'BenefitUsed', detail: detail(1000, 500, 'i2') })).expect(200)).body.outcome).toBe('UP_TO_DATE');
+    // then 1200 in total: only the 200 that is new
+    expect((await hook(event({ type: 'BenefitUsed', detail: detail(1200, 700, 'i3') })).expect(200)).body.outcome).toBe('TOPPED_UP');
+    const sum = await prisma.benefitUsage.aggregate({ where: { userBenefitId: ub }, _sum: { amountCents: true } });
+    expect(sum._sum.amountCents).toBe(1200);
+  });
+
   it('offers arrive in the inbox; an approval is forwarded with who and when; the result marks it added', async () => {
     expect((await hook(event({ detail: offer() })).expect(200)).body.outcome).toBe('APPLIED');
     const item = await prisma.offerSnapshotItem.findFirstOrThrow({ where: { accountId, externalId: 'boffer-1' } });

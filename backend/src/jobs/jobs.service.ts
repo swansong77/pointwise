@@ -32,6 +32,7 @@ import { CashbackReadService } from "../cashback/cashback-read.service";
 import { LoyaltySyncService } from '../loyaltysync/loyaltysync.service';
 import { BenefitSyncService } from '../benefitsync/benefitsync.service';
 import { BoardService } from "../copilot/board.service";
+import { SyncStatusService } from "../sync-status/sync-status.service";
 
 export const JOB_QUEUE = "pointwise-jobs";
 export type JobName =
@@ -54,6 +55,7 @@ export type JobName =
   | "scan-loyalty-expirations"
   | "snapshot-loyalty-balances"
   | "refresh-loyalty"
+  | "sync-orchestrate"
   | "loyalty-audit"
   | "offer-sync-due"
   | "offer-sync-recover"
@@ -89,6 +91,7 @@ export const JOB_NAMES: JobName[] = [
   "update-rotating-categories",
   "backup-nightly",
   "refresh-loyalty",
+  "sync-orchestrate",
   "loyalty-audit",
   "scan-loyalty-expirations",
   "snapshot-loyalty-balances",
@@ -152,6 +155,7 @@ export class JobsService {
     @Optional() private readonly cashbackRead?: CashbackReadService,
     @Optional() private readonly loyaltySync?: LoyaltySyncService,
     @Optional() private readonly benefitSync?: BenefitSyncService,
+    @Optional() private readonly syncStatus?: SyncStatusService,
   ) {}
 
   async run(
@@ -212,7 +216,11 @@ export class JobsService {
         created = (await this.loyaltyJobs?.scanExpirations(now)) ?? 0;
         break;
       case "refresh-loyalty":
-        created = (await this.loyaltyRefresh?.refreshDue(now, (id) => this.mailboxes?.sync(id, now) ?? Promise.resolve())) ?? 0;
+        // the mailbox nudging moved to sync-orchestrate; this keeps the schedules and the stale notices
+        created = (await this.loyaltyRefresh?.refreshDue(now, this.syncStatus ? () => Promise.resolve() : (id) => this.mailboxes?.sync(id, now) ?? Promise.resolve())) ?? 0;
+        break;
+      case "sync-orchestrate":
+        created = (await this.syncStatus?.orchestrateAll(now)) ?? 0;
         break;
       case "loyalty-audit":
         created = await this.loyaltyAudit(now);

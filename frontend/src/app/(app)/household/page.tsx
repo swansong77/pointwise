@@ -200,6 +200,7 @@ function EditMember({ member }: { member: Member }) {
   const [nickname, setNickname] = useState(member.nickname);
   const [relationship, setRelationship] = useState<Relationship>(member.relationship);
   const [email, setEmail] = useState(member.email ?? '');
+  const [aliases, setAliases] = useState((member.emailAliases ?? []).join(', '));
   const [birthYear, setBirthYear] = useState(member.birthYear ? String(member.birthYear) : '');
   const [creditBand, setCreditBand] = useState<string>(member.creditBand ?? '');
   const [goals, setGoals] = useState<string[]>(member.goals ?? []);
@@ -212,6 +213,7 @@ function EditMember({ member }: { member: Member }) {
         nickname: nickname.trim(),
         ...(member.isPrimary ? {} : { relationship }),
         ...(email.trim() ? { email: email.trim() } : {}),
+        emailAliases: aliases.split(/[,\s]+/).map((a) => a.trim()).filter(Boolean).slice(0, 5),
         ...(birthYear ? { birthYear: Number(birthYear) } : {}),
         creditBand: creditBand || null,
         goals,
@@ -253,6 +255,9 @@ function EditMember({ member }: { member: Member }) {
         )}
         <Field label="Email (optional)" htmlFor={`e-${id}`}>
           <Input id={`e-${id}`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </Field>
+        <Field label="Other e-mail addresses (optional)" htmlFor={`ea-${id}`} hint="Where this person's loyalty mail also arrives (up to 5, comma separated), so a forwarded e-mail is matched to them.">
+          <Input id={`ea-${id}`} value={aliases} onChange={(e) => setAliases(e.target.value)} placeholder="name@work.example" />
         </Field>
         <Field label="Birth year (optional)" htmlFor={`b-${id}`}>
           <Input id={`b-${id}`} inputMode="numeric" value={birthYear} onChange={(e) => setBirthYear(e.target.value.replace(/\D/g, '').slice(0, 4))} />

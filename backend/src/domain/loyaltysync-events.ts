@@ -28,6 +28,14 @@ export interface MappedEvent {
 /** API tier is an official integration; email reads the member's mail; the agent tier is an aggregator. */
 export const sourceTypeFor = (tier: LsTier | null | undefined): SourceType => (tier === 'API' ? 'OFFICIAL_API' : tier === 'EMAIL' ? 'EMAIL' : 'AGGREGATOR');
 
+/**
+ * A reading's reliability: the event's own, else its tier's. An agent read (an automated browser on the member's own
+ * pages) is worth what the browser extension's read is (70), not an aggregator's 90; a SyncResult carries no reliability
+ * of its own, and without this it would outrank the member's mail.
+ */
+export const AGENT_RELIABILITY = 70;
+export const reliabilityFor = (tier: LsTier | null | undefined, given: number | null | undefined): number | null => (given ?? (tier === 'AGENT' || !tier ? AGENT_RELIABILITY : null));
+
 const CERT: Record<string, 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE' | 'TRAVEL_CREDIT' | 'OTHER'> = { FREE_NIGHT: 'FREE_NIGHT', COMPANION: 'COMPANION', UPGRADE: 'UPGRADE', TRAVEL_CREDIT: 'TRAVEL_CREDIT', ECREDIT: 'TRAVEL_CREDIT', TRAVEL_BANK: 'TRAVEL_CREDIT', OTHER: 'OTHER' };
 const asDate = (v: unknown): Date | null => {
   if (v === null || v === undefined || v === '') return null;
@@ -39,7 +47,7 @@ const NUM_FIELDS = new Set(['balance', 'pendingBalance', 'lifetimePoints']);
 
 export function mapLoyaltySyncEvent(e: LsEvent): MappedEvent {
   const subject = e.subject ?? (e.account ? { provider: e.account.provider, last4: e.account.last4 } : null);
-  const base: MappedEvent = { kind: 'IGNORED', provider: subject?.provider ?? e.observations[0]?.provider ?? null, sourceType: sourceTypeFor(e.link?.tier ?? null), reliability: e.reliability, observations: [], notice: null, last4: subject?.last4 ?? null };
+  const base: MappedEvent = { kind: 'IGNORED', provider: subject?.provider ?? e.observations[0]?.provider ?? null, sourceType: sourceTypeFor(e.link?.tier ?? null), reliability: reliabilityFor(e.link?.tier ?? null, e.reliability), observations: [], notice: null, last4: subject?.last4 ?? null };
   if (e.type === 'SyncDisabled' || e.type === 'ApprovalRequested') {
     const d = e.detail as { status?: string; message?: string; prompt?: string; kind?: string; approveUrl?: string };
     return { ...base, kind: 'NOTICE', notice: { status: e.type === 'SyncDisabled' ? (d.status ?? 'DISABLED') : 'NEEDS_ATTENTION', text: (d.message ?? d.prompt ?? (e.type === 'SyncDisabled' ? 'Automatic sync was turned off.' : 'LoyaltySync needs you to act.')).slice(0, 300), actionUrl: d.approveUrl ?? null } };

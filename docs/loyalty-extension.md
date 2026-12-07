@@ -72,8 +72,13 @@ Every catalog program with a known account page can be refreshed this way. For a
 | Chase Ultimate Rewards | by hand only: its terms forbid scripts. Open the page and use Capture this page |
 | Capital One Miles | by hand only, until its terms are checked word for word |
 
+## Badges, automatic reading and Refresh stale accounts
+- **Badge:** on a program's own site that the extension already has access to, the toolbar icon shows a dot, or **!** when PointWise says that account is due for the chosen member. Only the address is used.
+- **Read automatically when I visit** (Settings, off by default, per program): reads the account page once, without a click, when you are already signed in, the program's terms allow it, PointWise says it is due, and it was not read automatically in the last 12 hours. A page that looks like another member's is not saved.
+- **Refresh stale accounts** in PointWise (Loyalty → Sync & Imports) starts Refresh here for the due programs of a member, through a relay on your own PointWise address. See [sync-orchestrator.md](sync-orchestrator.md).
+
 ## What it never does
-Run on a timer or without your click; type, click or read anything on a sign-in page; store or read passwords, form fields, cookies or storage (inputs, textareas, selects, password fields, scripts and iframes are removed before reading); retry a page the site refused; send anything to a third party; act on pages outside the chosen program's own domains, or a site you linked (the program list is generated from the backend catalog, so it cannot drift).
+Run on a timer or without your click (except reading a page you opened yourself, when you turned automatic reading on for that program); type, click or read anything on a sign-in page; store or read passwords, form fields, cookies or storage (inputs, textareas, selects, password fields, scripts and iframes are removed before reading); retry a page the site refused; send anything to a third party; act on pages outside the chosen program's own domains, or a site you linked (the program list is generated from the backend catalog, so it cannot drift).
 
 ## Install (local, unpacked)
 1. `bash extension/build.sh` → `extension/dist`.

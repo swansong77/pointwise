@@ -109,7 +109,7 @@ export class LoyaltyAutomationService {
 
   /** Recomputes priority, next refresh time and confidence for every account; returns the rows with their plans. */
   async refreshStatus(userId: string, now = new Date()) {
-    const [accts, statuses, certs, routes, pending, src, runs] = await Promise.all([
+    const [accts, statuses, certs, routes, pending, src, runs, links] = await Promise.all([
       this.loyalty.accounts(userId, now),
       this.loyalty.statuses(userId, now),
       this.loyalty.certificates(userId, undefined, now),
@@ -117,7 +117,9 @@ export class LoyaltyAutomationService {
       this.prisma.loyaltyObservation.groupBy({ by: ['accountId'], where: { userId, outcome: { in: ['CONFLICT', 'PENDING'] } }, _count: true }),
       this.sources(userId),
       this.prisma.loyaltySyncRun.findMany({ where: { userId, startedAt: { gte: new Date(now.getTime() - 30 * DAY) } }, select: { accountId: true, status: true } }),
+      this.prisma.loyaltySyncLink.findMany({ where: { userId, status: 'ACTIVE', loyaltyAccountId: { not: null } }, select: { loyaltyAccountId: true } }),
     ]);
+    const linked = new Set(links.map((l) => l.loyaltyAccountId));
     const pendingBy = new Map(pending.map((p) => [p.accountId, p._count]));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const rows: Array<Record<string, any>> = [];
@@ -145,7 +147,7 @@ export class LoyaltyAutomationService {
         source: a.balanceSource,
         reliability: a.balanceReliability,
         sync: summarizeRuns(runs.filter((r) => r.accountId === a.id)),
-        plan: refreshPlan(a.programName, fresh, { mailbox: src.mailbox, programHasEmailRules: !!rule, extension: src.extension }),
+        plan: refreshPlan(a.programName, fresh, { mailbox: src.mailbox, programHasEmailRules: !!rule, extension: src.extension, syncService: linked.has(a.id) }),
       });
     }
     const order: Record<string, number> = { CRITICAL: 0, HIGH: 1, NORMAL: 2, LOW: 3 };

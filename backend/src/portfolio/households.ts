@@ -32,6 +32,8 @@ export class MemberDto {
   @ApiPropertyOptional({ enum: CardholderRelationship, default: 'OTHER' }) @IsOptional() @IsEnum(CardholderRelationship)
   relationship?: CardholderRelationship;
   @ApiPropertyOptional() @IsOptional() @IsEmail() email?: string;
+  @ApiPropertyOptional({ type: [String], description: "Other addresses this member's mail arrives at (up to 5), so a forwarded loyalty e-mail can be matched to them" })
+  @IsOptional() @IsArray() @ArrayMaxSize(5) @IsEmail({}, { each: true }) emailAliases?: string[];
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1900) @Max(2100) birthYear?: number;
   @ApiPropertyOptional({ enum: CreditBand, nullable: true, description: 'Self-reported credit score band (optional; used only by the next-card scorer, never sent to an AI provider)' })
   @IsOptional() @IsEnum(CreditBand) creditBand?: CreditBand | null;
@@ -175,6 +177,7 @@ export class HouseholdsService {
         nickname: dto.nickname,
         relationship: dto.relationship ?? 'OTHER',
         email: dto.email,
+        emailAliases: [...new Set((dto.emailAliases ?? []).map((a) => a.trim().toLowerCase()))],
         birthYear: dto.birthYear,
         creditBand: dto.creditBand ?? null,
         goals: [...new Set(dto.goals ?? [])],
@@ -203,7 +206,7 @@ export class HouseholdsService {
     }
     return this.prisma.profile.update({
       where: { id },
-      data: { nickname: dto.nickname, relationship: dto.relationship, email: dto.email, birthYear: dto.birthYear, visibility: dto.visibility, canEdit: dto.canEdit, notifyOwner: dto.notifyOwner, ...(dto.creditBand !== undefined && { creditBand: dto.creditBand }), ...(dto.goals !== undefined && { goals: [...new Set(dto.goals)] }), ...(dto.hasBusiness !== undefined && { hasBusiness: dto.hasBusiness }) },
+      data: { nickname: dto.nickname, relationship: dto.relationship, email: dto.email, ...(dto.emailAliases !== undefined && { emailAliases: [...new Set(dto.emailAliases.map((a) => a.trim().toLowerCase()))] }), birthYear: dto.birthYear, visibility: dto.visibility, canEdit: dto.canEdit, notifyOwner: dto.notifyOwner, ...(dto.creditBand !== undefined && { creditBand: dto.creditBand }), ...(dto.goals !== undefined && { goals: [...new Set(dto.goals)] }), ...(dto.hasBusiness !== undefined && { hasBusiness: dto.hasBusiness }) },
     });
   }
 

@@ -15,6 +15,8 @@ import { pageDigits, statementDigits } from '../domain/email-alerts';
 import { cardFromDigits, seenCredits } from '../domain/page-activity';
 import { pageLines } from '../domain/page-blocks';
 import { issuerByCode, issuerForName, type CatalogIssuer } from '../domain/issuer-catalog';
+import { SOURCE_RELIABILITY } from '../domain/loyalty-provenance';
+import { capturedAt } from '../domain/captured-at';
 import { memberRole, type HouseholdMemberRef } from '../domain/loyalty-member';
 import { parseCreditPage, usedFromTracker, type TrackerItem } from '../domain/benefit-tracker';
 import { matchBenefit, type BenefitPeriodName } from '../domain/benefit-match';
@@ -272,7 +274,9 @@ export class CardExtensionService {
    * With `preview`, nothing is saved. Otherwise everything not in `skip` is saved in one transaction, and the reply
    * counts each kind. Usage is only ever topped up, never lowered.
    */
-  async benefitSnapshot(userId: string, dto: BenefitSnapshotInput, now = new Date()) {
+  async benefitSnapshot(userId: string, dto: BenefitSnapshotInput, at = new Date()) {
+    // the page as of when the extension read it (a capture sent later is not newer than what arrived meanwhile)
+    const now = capturedAt(dto.capturedAt, at);
     const h = await this.household(userId, dto.householdMemberId);
     const issuer = issuerByCode(dto.issuerCode);
     // the card: the digits sent, else the one of the member's cards the page's card numbers point to (a dashboard lists
@@ -330,7 +334,7 @@ export class CardExtensionService {
           }
           counts.created++;
         } else if (op.t === 'status') {
-          await tx.eliteStatus.create({ data: { userId, profileId: h.member.id, programId: op.programId, programName: op.program, level: op.level, kind: op.kind, maintained: true, source: 'EXTENSION', reliability: 85, observedAt: now, benefits: [`Through ${card.card.name}`.slice(0, 120)] } });
+          await tx.eliteStatus.create({ data: { userId, profileId: h.member.id, programId: op.programId, programName: op.program, level: op.level, kind: op.kind, maintained: true, source: 'EXTENSION', reliability: SOURCE_RELIABILITY.EXTENSION, observedAt: now, benefits: [`Through ${card.card.name}`.slice(0, 120)] } });
           counts.statuses++;
         } else if (op.t === 'membership') {
           const data = { notes: op.notes, expiresAt: op.until, observedAt: now, source: 'EXTENSION' as const, reliability: 85, linkedWalletCardId: card.id };
@@ -531,6 +535,8 @@ export interface BenefitSnapshotInput {
   lastFour?: string;
   text: string;
   pageHash?: string;
+  /** when the extension read the page (ISO) */
+  capturedAt?: string;
   preview?: boolean;
   confirmMember?: boolean;
   /** the captured tab's path (no query string), for the hint */

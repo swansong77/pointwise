@@ -6,7 +6,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
-import { TransactionKind } from "@prisma/client";
+import { Prisma, TransactionKind } from "@prisma/client";
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { simpleParser } from "mailparser";
 import { PrismaService } from "../common/prisma.service";
@@ -31,6 +31,10 @@ import { SpendService } from "../spend/spend.service";
 import { evidenceHashOf, LoyaltyIngestService } from "../loyalty/loyalty-ingest.service";
 import { parseLoyaltyEmail, programForDomain, ProgramRule } from "../domain/loyalty-email";
 import { parseLoyaltyStatement } from "../domain/loyalty-statement";
+import { mailRecipients, resolveMailMember } from "../domain/mail-member";
+import { digitsMatch } from "../domain/loyalty-member";
+import { catalogByCode, codesOf } from "../domain/program-catalog";
+import type { ParsedObservation } from "../domain/loyalty-email";
 
 const DAY = 86_400_000;
 const KEEP_DAYS = 90;
@@ -181,15 +185,19 @@ export class CaptureService {
     const text =
       mail.text?.trim() ||
       (typeof mail.html === "string" ? htmlToText(mail.html) : "");
-    const record: RecordFn = (data) =>
-      this.prisma.inboundEmail.create({
-        data: {
-          userId: scope.channelUserId,
-          fromDomain: fromDomain || "unknown",
-          subject,
-          ...data,
-        } as never,
-      });
+    // one message is recorded once with its hash; a re-delivery is still logged, without it
+    const messageHash = createHash("sha256").update(mail.messageId ?? `${fromAddr}|${subject}|${mail.date?.toISOString() ?? ""}`).digest("hex");
+    const seenBefore = !!(await this.prisma.inboundEmail.findFirst({ where: { userId: scope.channelUserId, messageHash }, select: { id: true } }));
+    const record: RecordFn = async (data) => {
+      const row = { userId: scope.channelUserId, fromDomain: fromDomain || "unknown", subject, ...data };
+      if (seenBefore) return this.prisma.inboundEmail.create({ data: row as never });
+      try {
+        return await this.prisma.inboundEmail.create({ data: { ...row, messageHash } as never });
+      } catch (e) {
+        if ((e as { code?: string }).code !== "P2002") throw e;
+        return this.prisma.inboundEmail.create({ data: row as never });
+      }
+    };
 
     const confirm =
       fromDomain === "google.com"
@@ -239,7 +247,7 @@ export class CaptureService {
     // loyalty program mail: balances, status, certificates, expiry notices (and loyalty statements)
     const program = programForDomain(fromDomain);
     if (program) {
-      const handled = await this.loyaltyMail(userId, profileId, program, mail, subject, text, fromDomain, verified, record, now);
+      const handled = await this.loyaltyMail(userId, profileId, program, mail, subject, text, fromDomain, verified, record, now, seenBefore);
       if (handled) return handled;
     }
 
@@ -346,8 +354,18 @@ export class CaptureService {
     verified: boolean,
     record: RecordFn,
     now: Date,
+    seenBefore = false,
   ): Promise<{ accepted: boolean; kind?: string; status?: string } | null> {
     const when = mail.date ?? now;
+    const headerValues = ["to", "cc", "delivered-to", "x-original-to", "x-forwarded-to"].flatMap((h) => {
+      const v = mail.headers.get(h);
+      if (!v) return [];
+      if (typeof v === "string") return [v];
+      const o = v as { text?: string; value?: Array<{ address?: string }> };
+      return [o.text ?? "", ...(o.value ?? []).map((x) => x.address ?? "")];
+    });
+    // whose is it: the channel's member, else what the message shows (digits, recipient, greeting)
+    const whose = async (programCode: string, digits: string | null) => profileId ?? (await this.mailMember(userId, programCode, digits, headerValues, text));
     const evidence = evidenceHashOf("email", mail.messageId ?? `${fromDomain}|${subject}|${when.toISOString()}`);
     // loyalty statements (PDF)
     for (const a of (mail.attachments ?? []).filter((x) => x.contentType === "application/pdf" || /\.pdf$/i.test(x.filename ?? "")).slice(0, 3)) {
@@ -360,7 +378,9 @@ export class CaptureService {
           ...st.activity.map((x) => ({ entity: "ACCOUNT" as const, field: "activity", value: { kind: x.kind, points: x.points, occurredAt: x.occurredAt, balanceAfter: x.balanceAfter, note: x.description }, rule: "statement.line", ruleConfidence: 90, observedAt: x.occurredAt })),
           ...st.extras,
         ];
-        const r = await this.loyalty.apply({ userId, profileId, programCode: st.program.programCode, sourceType: "STATEMENT", method: "statement-pdf", evidenceHash: evidenceHashOf("pdf", createHash("sha256").update(a.content).digest("hex")), now }, observations);
+        const ctx = { userId, profileId: await whose(st.program.programCode, st.memberDigits), programCode: st.program.programCode, sourceType: "STATEMENT" as const, method: "statement-pdf", evidenceHash: evidenceHashOf("pdf", createHash("sha256").update(a.content).digest("hex")), memberDigits: st.memberDigits, now };
+        const r = await this.loyalty.apply(ctx, observations);
+        if (await this.needsMember(r.unmatched, ctx, observations, `${st.program.name} statement`, verified, record)) return { accepted: true, kind: "LOYALTY", status: "NEEDS_MEMBER" };
         await record({ kind: "LOYALTY", status: "PROCESSED", verified, note: r.unmatched ?? `${st.program.name} statement: ${r.applied} applied, ${r.confirmed} confirmed${st.validation.status === "WARNING" ? " (needs review: " + st.validation.reasons[0] + ")" : ""}` });
         return { accepted: true, kind: "LOYALTY", status: "PROCESSED" };
       } catch {
@@ -369,11 +389,72 @@ export class CaptureService {
     }
     const parsed = parseLoyaltyEmail(fromDomain, subject, text, when);
     if (!parsed.observations.length) return null;
-    const r = await this.loyalty.apply({ userId, profileId, programCode: program.programCode, sourceType: "EMAIL", method: parsed.rules.join("+").slice(0, 60) || "email", evidenceHash: evidence, memberDigits: parsed.memberDigits, now }, parsed.observations);
-    const isCardAlert = parseAlert(subject, text, when).kind !== "IGNORED";
-    if (isCardAlert) return null; // also a card transaction alert: continue to the card flow
+    // a card transaction alert from a bank that is also a points program (Amex, Chase…) is a purchase, not a points
+    // update: the amounts in it are dollars, so it goes to the card flow and never touches the points balance
+    if (parseAlert(subject, text, when).kind !== "IGNORED") return null;
+    if (seenBefore) {
+      await record({ kind: "LOYALTY", status: "DUPLICATE", verified, note: "already received" });
+      return { accepted: true, kind: "LOYALTY", status: "DUPLICATE" };
+    }
+    const ctx = { userId, profileId: await whose(program.programCode, parsed.memberDigits), programCode: program.programCode, sourceType: "EMAIL" as const, method: parsed.rules.join("+").slice(0, 60) || "email", evidenceHash: evidence, memberDigits: parsed.memberDigits, now };
+    const r = await this.loyalty.apply(ctx, parsed.observations);
+    if (await this.needsMember(r.unmatched, ctx, parsed.observations, program.name, verified, record)) return { accepted: true, kind: "LOYALTY", status: "NEEDS_MEMBER" };
     await record({ kind: "LOYALTY", status: "PROCESSED", verified, note: r.unmatched ?? `${program.name}: ${r.applied} applied, ${r.confirmed} confirmed${r.conflicts + r.pending ? `, ${r.conflicts + r.pending} need your decision` : ""}` });
     return { accepted: true, kind: "LOYALTY", status: "PROCESSED" };
+  }
+
+  /** The member a household-wide loyalty e-mail is for, from what it shows (domain/mail-member.ts); null when unclear. */
+  private async mailMember(ownerId: string, programCode: string, digits: string | null, headerValues: string[], text: string): Promise<string | null> {
+    const p = catalogByCode(programCode);
+    const codes = p ? codesOf(p) : [programCode.toUpperCase()];
+    const [members, accounts] = await Promise.all([
+      this.prisma.profile.findMany({ where: { userId: ownerId }, select: { id: true, nickname: true, email: true, emailAliases: true } }),
+      this.prisma.loyaltyAccount.findMany({ where: { userId: ownerId, OR: [{ program: { code: { in: codes } } }, { currency: { code: { in: codes } } }] }, select: { profileId: true, accountLast4: true } }),
+    ]);
+    // only members who hold the program can be the one
+    const holders = members.filter((m) => accounts.some((a) => a.profileId === m.id));
+    if (!holders.length) return null;
+    const digitOwners = digits ? accounts.filter((a) => digitsMatch(digits, a.accountLast4)).map((a) => a.profileId) : [];
+    return resolveMailMember(holders.map((m) => ({ id: m.id, nickname: m.nickname, email: m.email, aliases: m.emailAliases })), { recipients: mailRecipients(headerValues, text), text, digitOwners }).profileId;
+  }
+
+  /**
+   * Several members hold the program and the message does not say whose it is: keep the parsed facts (never the body)
+   * for the member to pick, instead of losing them in a note.
+   */
+  private async needsMember(
+    unmatched: string | null,
+    ctx: { programCode: string; sourceType: "EMAIL" | "STATEMENT"; method: string; evidenceHash: string; memberDigits: string | null },
+    observations: ParsedObservation[],
+    label: string,
+    verified: boolean,
+    record: RecordFn,
+  ): Promise<boolean> {
+    if (!unmatched?.startsWith("More than one")) return false;
+    await record({
+      kind: "LOYALTY",
+      status: "NEEDS_MEMBER",
+      verified,
+      note: `${label}: more than one household member has this program, and the message does not say whose it is`.slice(0, 300),
+      pending: { ...ctx, observations } as never,
+    });
+    return true;
+  }
+
+  /** The member picked whose a NEEDS_MEMBER e-mail is: its stored facts go through the same funnel, once. */
+  async assignMember(channelUserId: string, id: string, profileId: string, now = new Date()) {
+    const scope = await channelScope(this.prisma, channelUserId);
+    const item = await this.prisma.inboundEmail.findFirst({ where: { id, userId: channelUserId } });
+    if (!item) throw new NotFoundException("Item not found");
+    if (item.status !== "NEEDS_MEMBER" || !item.pending) throw new BadRequestException("Only e-mails waiting for a member can be assigned");
+    const member = await this.prisma.profile.findFirst({ where: { id: profileId, userId: scope.ownerId, ...(scope.profileId && { id: scope.profileId }) }, select: { id: true } });
+    if (!member) throw new NotFoundException("Member not found");
+    const p = item.pending as unknown as { programCode: string; sourceType: "EMAIL" | "STATEMENT"; method: string; evidenceHash: string; memberDigits: string | null; observations: ParsedObservation[] };
+    const revive = (v: unknown): unknown => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T/.test(v) ? new Date(v) : Array.isArray(v) ? v.map(revive) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, revive(x)])) : v);
+    const observations = revive(p.observations) as ParsedObservation[];
+    const r = await this.loyalty.apply({ userId: scope.ownerId, profileId: member.id, programCode: p.programCode, sourceType: p.sourceType, method: p.method, evidenceHash: p.evidenceHash, memberDigits: p.memberDigits, now }, observations);
+    await this.prisma.inboundEmail.update({ where: { id }, data: { status: r.unmatched ? "NEEDS_MEMBER" : "PROCESSED", note: (r.unmatched ?? `${r.applied} applied, ${r.confirmed} confirmed${r.conflicts + r.pending ? `, ${r.conflicts + r.pending} need your decision` : ""}`).slice(0, 300), ...(r.unmatched ? {} : { pending: Prisma.DbNull }) } });
+    return { status: r.unmatched ? "NEEDS_MEMBER" : "PROCESSED", applied: r.applied, confirmed: r.confirmed, conflicts: r.conflicts, unmatched: r.unmatched };
   }
 
   private kindOf(a: { credit: boolean; merchant: string }): TransactionKind {
@@ -689,6 +770,13 @@ export class CaptureService {
           credit: i.credit,
           note: i.note,
         })),
+      // who a waiting loyalty e-mail can be given to: the household, or only the member signed in
+      members: items.some((i) => i.status === "NEEDS_MEMBER")
+        ? (await this.prisma.profile.findMany({ where: { userId: scope.ownerId, ...(scope.profileId && { id: scope.profileId }) }, select: { id: true, nickname: true }, orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] })).map((m) => ({ id: m.id, name: m.nickname }))
+        : [],
+      needsMember: items
+        .filter((i) => i.status === "NEEDS_MEMBER")
+        .map((i) => ({ id: i.id, receivedAt: i.receivedAt, fromDomain: i.fromDomain, subject: i.subject, note: i.note, program: (i.pending as { programCode?: string } | null)?.programCode ?? null })),
       recent: items.slice(0, 20).map((i) => ({
         id: i.id,
         receivedAt: i.receivedAt,

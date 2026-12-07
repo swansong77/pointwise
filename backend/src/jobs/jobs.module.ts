@@ -1,6 +1,7 @@
 import { BullModule, InjectQueue, Processor, WorkerHost } from "@nestjs/bullmq";
 import { OfferAutomationCoreModule } from '../offer-automation/offer-automation.module';
 import { DataJobsModule } from '../data/data.module';
+import { SyncStatusCoreModule } from '../sync-status/sync-status.module';
 import {
   Controller,
   HttpCode,
@@ -66,6 +67,8 @@ export const SCHEDULE: Record<JobName, string> = {
   "snapshot-loyalty-balances": "30 0 1 * *",
   /** syncs mailboxes for members with urgent due accounts; nudges about stale data */
   "refresh-loyalty": "10 * * * *",
+  /** every 15 minutes: rebuilds the unified sync status and nudges what a connected channel can refresh (mailbox sync, sync-service hint, bank sync) */
+  "sync-orchestrate": "7,22,37,52 * * * *",
   /** weekly loyalty audit (Mondays) */
   "loyalty-audit": "30 14 * * 1",
   /** hourly: runs every offer account whose local scheduled time (2 AM by default) has passed */
@@ -217,6 +220,7 @@ const jobDeps = () => [
   CashbackCoreModule,
   LoyaltySyncModule,
   BenefitSyncModule,
+  SyncStatusCoreModule,
 ];
 
 @Module({

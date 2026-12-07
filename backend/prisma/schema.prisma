@@ -99,6 +99,7 @@ model User {
   awardTrips           AwardTrip[]
   loyaltyObservations  LoyaltyObservation[]
   loyaltySyncRuns      LoyaltySyncRun[]
+  syncTargets          SyncTarget[]
   loyaltySyncLinks     LoyaltySyncLink[]
   benefitSyncLinks     BenefitSyncLink[]
   syncPrompts          SyncPrompt[]
@@ -244,6 +245,8 @@ model Profile {
   householdId          String?
   nickname             String
   email                String?
+  /// other addresses this member's mail arrives at (a work address, an old Gmail): used to tell whose a forwarded e-mail is
+  emailAliases         String[]                 @default([])
   relationship         CardholderRelationship   @default(OTHER)
   birthYear            Int?
   /// self-reported credit score band (optional input to the next-card scorer; never sent to an AI provider)
@@ -775,6 +778,7 @@ enum InboundKind {
 enum InboundStatus {
   PROCESSED
   NEEDS_CARD // which card? (no or ambiguous last digits) — the user assigns it
+  NEEDS_MEMBER // whose? (a loyalty e-mail at a household-wide address, two members hold the program) — the user picks the member
   DUPLICATE
   REJECTED // sender not an allow-listed issuer, or failed authentication
 }
@@ -870,8 +874,13 @@ model InboundEmail {
   note             String?
   confirmationCode String?
   confirmationUrl  String?
+  /// sha-256 of the Message-ID (or sender, subject and date): a re-delivered message is recorded once
+  messageHash      String?       @db.VarChar(64)
+  /// NEEDS_MEMBER only: the parsed facts (program, observations, member digits) to apply once the member is chosen; never the body
+  pending          Json?
   user             User          @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, messageHash])
   @@index([userId, receivedAt])
 }
 
@@ -3267,3 +3276,42 @@ model BenefitSyncCard {
   @@index([userId])
 }
 
+
+// ───────────────────────────── Unified sync status ─────────────────────────────
+
+/// One thing that can go stale (a loyalty account, a card's credits, an offers account, a card's statements) and how it
+/// is kept current. Derived from the channels' own records (observations, usages, offer runs, imports, sync-service
+/// links) by SyncStatusService; the orchestrator adds dispatch attempts and backoff. Holds no balances and no page text.
+model SyncTarget {
+  id           String    @id @default(uuid())
+  userId       String
+  profileId    String?
+  /// LOYALTY_ACCOUNT | CARD_CREDITS | CARD_OFFERS | CARD_STATEMENT
+  kind         String    @db.VarChar(16)
+  /// "<kind>:<id>" (loyalty account, wallet card or offer account)
+  key          String    @db.VarChar(80)
+  label        String    @db.VarChar(120)
+  /// the catalog program (loyalty) or issuer (cards) code, so the browser extensions can match a site to it
+  code         String?   @db.VarChar(40)
+  lastSyncedAt DateTime?
+  /// API | AGENT | EXTENSION | EMAIL | STATEMENT | BANK | MANUAL
+  lastSource   String?   @db.VarChar(12)
+  nextSyncAt   DateTime?
+  /// OK | DUE | QUEUED | RUNNING | NEEDS_USER | CONFLICT | FAILED
+  status       String    @default("DUE") @db.VarChar(12)
+  /// the best way it can be refreshed: SYNC_SERVICE | MAILBOX | BANK | EXTENSION | MANUAL
+  channel      String    @db.VarChar(14)
+  /// what the member must do: SIGN_IN | TWO_FACTOR | PICK_MEMBER | PICK_CARD | OPEN_PAGE | RESOLVE_CONFLICT | CONNECT
+  actionKind   String?   @db.VarChar(18)
+  actionText   String?   @db.VarChar(300)
+  actionUrl    String?   @db.VarChar(600)
+  attempts     Int       @default(0)
+  lastAttemptAt DateTime?
+  lastError    String?   @db.VarChar(300)
+  updatedAt    DateTime  @updatedAt
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([status, nextSyncAt])
+}

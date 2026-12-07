@@ -63,6 +63,10 @@ export class BenefitSyncClient {
   sync(id: string, override = false) {
     return this.call<{ status: string; decision: string; changed?: boolean; overridable?: boolean }>('POST', `/v1/links/${id}/sync`, override ? { override: true } : undefined);
   }
+  /** event-based refresh: asks the service to read these fields soon; its governor (minimum gap, caps, backoff) still decides */
+  hint(id: string, fields: string[]) {
+    return this.call<{ nextRunAt: string }>('POST', '/v1/sync/hint', { linkId: id, fields });
+  }
   /** the member's code for a live MFA wait, passed straight through */
   submitCode(approvalId: string, code: string) {
     return this.call<{ accepted: boolean }>('POST', `/v1/approvals/${approvalId}/code`, { code });

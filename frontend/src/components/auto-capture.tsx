@@ -20,6 +20,8 @@ export function AutoCapture({ member = false }: { member?: boolean }) {
     keys,
   );
   const discard = useApiMutation<string>((id) => ({ path: `/capture/items/${id}`, method: 'DELETE' }), keys);
+  const giveTo = useApiMutation<{ id: string; profileId: string }>(({ id, profileId }) => ({ path: `/capture/items/${id}/member`, method: 'POST', body: { profileId } }), [...keys, ['loyalty'], ['sync-status']]);
+  const [whose, setWhose] = useState<Record<string, string>>({});
   const toggle = useApiMutation<boolean>((enabled) => ({ path: '/capture/inbox', method: 'PATCH', body: { enabled } }), keys);
   const rotate = useApiMutation<void>(() => ({ path: '/capture/inbox/rotate', method: 'POST' }), keys);
   const [choice, setChoice] = useState<Record<string, string>>({});
@@ -171,6 +173,43 @@ export function AutoCapture({ member = false }: { member?: boolean }) {
             ))}
           </ul>
           <ErrorText error={assign.error ?? discard.error} />
+        </div>
+      )}
+
+      {(s.needsMember?.length ?? 0) > 0 && (
+        <div className="mt-4" data-testid="needs-member">
+          <p className="text-sm font-medium text-slate-900">Whose e-mail? ({s.needsMember!.length})</p>
+          <p className="text-xs text-slate-600">More than one person in the household has this program, and the e-mail does not say whose it is. Add their other e-mail addresses on the Household page so the next one is matched by itself.</p>
+          <ul className="divide-y divide-slate-100 text-sm">
+            {s.needsMember!.map((i) => (
+              <li key={i.id} className="flex flex-wrap items-center gap-2 py-2">
+                <span className="min-w-0 flex-1">
+                  {i.subject || i.fromDomain}
+                  <span className="block text-xs text-slate-500">
+                    {i.fromDomain} · {shortDate(i.receivedAt)}
+                  </span>
+                </span>
+                <label className="sr-only" htmlFor={`whose-${i.id}`}>
+                  Household member for {i.subject || i.fromDomain}
+                </label>
+                <Select id={`whose-${i.id}`} value={whose[i.id] ?? ''} onChange={(e) => setWhose({ ...whose, [i.id]: e.target.value })}>
+                  <option value="">Choose member…</option>
+                  {(s.members ?? []).map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </Select>
+                <Button disabled={!whose[i.id]} onClick={() => giveTo.mutate({ id: i.id, profileId: whose[i.id] })} loading={giveTo.isPending && giveTo.variables?.id === i.id}>
+                  Apply
+                </Button>
+                <Button variant="ghost" onClick={() => discard.mutate(i.id)}>
+                  Discard
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <ErrorText error={giveTo.error} />
         </div>
       )}
 

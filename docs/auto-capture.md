@@ -79,3 +79,7 @@ Step-by-step Gmail setup with an app password (and what each sign-in error means
 
 ## 10. Per person (2026-12)
 A household member with their own sign-in has their own forwarding address and mailboxes, pinned to their profile; the owner can also assign a mailbox to a member. See [household-management.md](household-management.md) section 7.
+
+## 11. Whose e-mail? (2026-12)
+At a household-wide address, a loyalty e-mail for a program more than one member holds is matched by member digits, then by the member's e-mail address or *other addresses* (Household page), then by the greeting. Otherwise it waits under **Whose e-mail?** with its parsed facts only, until you choose the member. Re-delivered messages are duplicates, and bank card alerts never touch a points balance. See [sync-orchestrator.md](sync-orchestrator.md).
+
