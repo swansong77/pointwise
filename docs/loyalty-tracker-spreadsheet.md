@@ -1,18 +1,18 @@
 # Loyalty Membership Tracker
 
-_Date: 2026-11-29, v2 layout 2026-12-04, v5 layout 2026-12-04 · Related: [loyalty-automation-architecture.md](loyalty-automation-architecture.md), [excel-import-design.md](excel-import-design.md)_
+_Date: 2026-11-29, v2 layout 2026-12-04, v5 layout 2026-12-04, v5 + settings and Trips 2026-12-07 · Related: [loyalty-automation-architecture.md](loyalty-automation-architecture.md), [excel-import-design.md](excel-import-design.md)_
 
 The Loyalty Membership Tracker covers points, elite status, certificates, travel credits, cash back and merchant rewards for every household member. It is the loyalty counterpart of the Credit Card Benefits Tracker workbook. PointWise imports it from Excel, CSV or a Google Sheet, and exports it with the same columns, so a file can go out, be edited and come back.
 
 | | Where |
 |---|---|
 | Download the empty tracker | **Import → Loyalty Membership Tracker → Download the empty tracker** (`GET /api/v1/imports/loyalty/template.xlsx`, public, no data and no household names) |
-| Export your tracker | **Export my tracker** (`GET /api/v1/loyalty/export.xlsx`), in the same nine-tab layout, or one tab as CSV (`GET /api/v1/loyalty/export.csv?sheet=programs\|certificates\|credits\|status\|cashback`) |
+| Export your tracker | **Export my tracker** (`GET /api/v1/loyalty/export.xlsx`), in the same ten-tab layout, or one tab as CSV (`GET /api/v1/loyalty/export.csv?sheet=programs\|certificates\|credits\|status\|cashback\|trips`) |
 | Import | Upload a file (`POST /api/v1/imports/loyalty`) or paste a Google Sheets link (`POST /api/v1/imports/loyalty/sheet-url`). Either one makes a **preview**; nothing changes until **Import these rows** (`POST /api/v1/imports/loyalty/:id/commit`). |
 
 ## 1. Workbook layout
 
-The workbook (v5) has nine tabs. The import reads the five data tabs and quietly skips the four helper tabs:
+The workbook (v5) has ten tabs. The import reads the six data tabs and quietly skips the four helper tabs:
 
 | Tab | Read by the import |
 |---|---|
@@ -22,11 +22,12 @@ The workbook (v5) has nine tabs. The import reads the five data tabs and quietly
 | Credits | Yes |
 | Elite Status | Yes |
 | Cashback | Yes |
+| Trips | Yes (added 2026-12-07): Owner, Kind (Flight, Hotel, Car, Train, Cruise, Other), Provider, Trip, From, To, Origin, Destination, Confirmation (last 4), Points Used, Cash Paid, Notes. A row needs Trip and From. Only the last 4 characters of a confirmation are kept, and a trip already in Trips (same person, trip and start date) is a duplicate. |
 | Expiration Dashboard | No: formulas only |
 | Dropdown options | No: the lists behind the drop-downs |
 | Dependent lists | No: program → tiers, certificate types and credit types; account owner → household member |
 
-A tab with any other name is reported as skipped. A file with none of the five data tabs is an error. The empty template and the export are built by the same code (`backend/src/loyalty/loyalty-workbook.ts`), so an exported file imports back as duplicates. Yellow cells are the ones to fill in. Each data tab is formatted, with its formulas and drop-downs, for 500 rows or more (Loyalty_Programs rows 2–512, the others rows 2–501). Rows whose identifying cells are empty are not rows: the import ignores them without a word. Those cells are Program Name on Loyalty_Programs, Program + Certificate Type on Certificates, Program + Credit Type on Credits, Program + Status Level on Elite Status, and Merchant on Cashback.
+A tab with any other name is reported as skipped. A file with none of the data tabs is an error. The empty template and the export are built by the same code (`backend/src/loyalty/loyalty-workbook.ts`), so an exported file imports back as duplicates. Yellow cells are the ones to fill in. Each data tab is formatted, with its formulas and drop-downs, for 500 rows or more (Loyalty_Programs rows 2–512, the others rows 2–501). Rows whose identifying cells are empty are not rows: the import ignores them without a word. Those cells are Program Name on Loyalty_Programs, Program + Certificate Type on Certificates, Program + Credit Type on Credits, Program + Status Level on Elite Status, and Merchant on Cashback.
 
 ### Loyalty_Programs
 
@@ -65,6 +66,19 @@ A row with Program Type **Membership** becomes a **membership** (Loyalty → Sta
 | Anything else (Costco Executive) | Other, with the name as written |
 
 The membership keeps the name, the person, the last 4 of Account Number (its member number), Expiration Date and the notes. Points Balance and Point Value stay blank. A row matches a membership of the same person, type and name, or the person's only one of that type ("U.S. Passport" for "Passport"). A different expiry is an update. If an earlier import put the membership on Loyalty programs as a 0-point custom program of the same name and person, importing it again moves it: the membership is created and that account is removed. The export writes memberships back as Membership rows.
+
+### Loyalty_Programs: the edit form's settings (columns T–W, added 2026-12-07)
+
+| Column | Values | On import |
+|---|---|---|
+| T Archived | Yes / No | Sets Archived; blank leaves it as it is |
+| U Don't Expire | Yes / No | Sets Don't expire; blank leaves it as it is |
+| V Updating | Background, Manual only, Don't update | Background updating on, off, or Don't update; blank leaves it as it is |
+| W Goal (points) | a number | The account's goal |
+
+**Expiry Months (O) and Expiry Rule (P)** now carry the account's own expiry rule (the expiration rules engine).
+- **Export:** only an account's own rule is written, never the program's. An activity rule fills Expiry Months, so Expiration Date can be worked out from Last Activity.
+- **Import:** these rules are understood: never expires; while the card is open; N months (or years) after earning; N months of inactivity. Expiry Months on its own means months without activity. Such a rule becomes the account's rule instead of a note; any other text stays in the notes, as before.
 
 ### Certificates
 

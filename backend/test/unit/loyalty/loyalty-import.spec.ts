@@ -1,4 +1,4 @@
-import {
+import { expiryRuleOf, updatingOf,
   accountLast4,
   alreadyTracked,
   CatalogProgram,
@@ -335,13 +335,14 @@ describe('Loyalty Membership Tracker workbook (v5)', () => {
       { name: 'Sam', label: 'Spouse', role: 'Spouse' },
     ],
     programs: [
-      { type: programTypeLabel('HOTEL', false), program: 'Hilton Honors', owner: 'Alex', member: 'Me', accountLast4: '6789', tier: 'Diamond', balance: 250_000, centsPerPoint: 0.5, lastUpdated: d('2026-11-01'), expiresAt: d('2027-12-01'), statusExpiresAt: d('2027-03-31'), active: true, lastActivityAt: d('2026-10-01'), notes: 'Aspire card' },
-      { type: 'Airline', program: 'United MileagePlus', owner: 'Sam', member: 'Spouse', accountLast4: '321z', tier: null, balance: 700, centsPerPoint: 1.2, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true },
+      { type: programTypeLabel('HOTEL', false), program: 'Hilton Honors', owner: 'Alex', member: 'Me', accountLast4: '6789', tier: 'Diamond', balance: 250_000, centsPerPoint: 0.5, lastUpdated: d('2026-11-01'), expiresAt: d('2027-12-01'), statusExpiresAt: d('2027-03-31'), active: true, lastActivityAt: d('2026-10-01'), notes: 'Aspire card', expiryMonths: 24, expiryRule: 'Expires after 24 months without activity', archived: false, doNotExpire: false, updating: 'Manual only', goalPoints: 300_000 },
+      { type: 'Airline', program: 'United MileagePlus', owner: 'Sam', member: 'Spouse', accountLast4: '321z', tier: null, balance: 700, centsPerPoint: 1.2, lastUpdated: null, expiresAt: null, statusExpiresAt: null, active: true, archived: true, doNotExpire: true, updating: "Don't update" },
     ],
     certificates: [{ owner: 'Spouse', program: 'Marriott Bonvoy', type: 'Marriott Free Night Award 35K', quantity: 1, issuedAt: d('2026-01-15'), expiresAt: d('2027-01-15'), valueCents: 25_000, restrictions: 'Up to 35,000 points', status: 'Available', notes: null }],
     credits: [{ owner: 'Spouse', program: 'United MileagePlus', type: 'TravelBank cash', balanceCents: 5_000, expiresAt: d('2027-12-31'), status: 'Available', source: 'United Explorer', annualCents: 10_000, resets: 'Calendar year', lastUpdated: null, notes: 'After $10k spend' }],
     statuses: [{ owner: 'Me', program: 'World of Hyatt', level: 'Globalist', earnedAt: d('2026-05-01'), expiresAt: d('2028-02-28'), lifetime: false, progress: '45/60 nights', valueCents: 150_000, benefits: ['Suite upgrades', 'Club access'] }],
     cashback: [{ owner: 'Me', merchant: 'Rakuten', balanceCents: 4250, pendingCents: 1000, lifetimeCents: 50_000, expiresAt: null }],
+    trips: [{ owner: 'Spouse', kind: 'Flight', provider: 'United', title: 'Flight SFO → EWR', startAt: d('2027-01-14'), endAt: d('2027-01-21'), origin: 'SFO', destination: 'EWR', confirmationLast4: 'QX2B', pointsUsed: 25_000, cashCents: 8640, notes: 'aisle' }],
   };
   const load = async (buf: Buffer) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -353,14 +354,19 @@ describe('Loyalty Membership Tracker workbook (v5)', () => {
   const formulaOf = (v: unknown) => (typeof v === 'object' && v && 'formula' in v ? String((v as { formula: string }).formula) : null);
   /** building and reading a nine-tab workbook takes a few seconds when the whole suite runs at once */
   const SLOW = 30_000;
-  const NINE = ['Summary', 'Loyalty_Programs', 'Certificates', 'Credits', 'Elite Status', 'Cashback', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists'];
+  const NINE = ['Summary', 'Loyalty_Programs', 'Certificates', 'Credits', 'Elite Status', 'Cashback', 'Trips', 'Expiration Dashboard', 'Dropdown options', 'Dependent lists'];
 
   it('exports all nine tabs, and the import reads the five data tabs back unchanged, with nothing to report', async () => {
     const sheets = await readUpload(await buildTrackerWorkbook(data), 'tracker.xlsx');
     expect(sheets.map((s) => s.name)).toEqual(NINE);
     const p = parseLoyaltyWorkbook(sheets, 'Alex');
     expect(p.issues).toEqual([]);
-    expect(p.sheetsRead.map((s) => [s.name, s.rows])).toEqual([['Loyalty_Programs', 2], ['Certificates', 1], ['Credits', 1], ['Elite Status', 1], ['Cashback', 1]]);
+    expect(p.sheetsRead.map((s) => [s.name, s.rows])).toEqual([['Loyalty_Programs', 2], ['Certificates', 1], ['Credits', 1], ['Elite Status', 1], ['Cashback', 1], ['Trips', 1]]);
+    // the edit form's settings and the account's own expiry rule come back (AwardWallet parity, Phase 5)
+    expect(p.programs[0]).toMatchObject({ archived: false, doNotExpire: false, updating: 'MANUAL', goalPoints: 300_000, expiryRule: { type: 'ACTIVITY', months: 24 } });
+    expect(p.programs[1]).toMatchObject({ archived: true, doNotExpire: true, updating: 'OFF', goalPoints: null, expiryRule: null });
+    expect(p.trips[0]).toMatchObject({ owner: 'Spouse', relationship: 'SPOUSE', kind: 'FLIGHT', provider: 'United', title: 'Flight SFO → EWR', origin: 'SFO', destination: 'EWR', confirmationLast4: 'QX2B', pointsUsed: 25_000, cashCents: 8640, notes: 'aisle' });
+    expect(p.trips[0].endAt).toEqual(d('2027-01-21'));
     expect(p.programs[0]).toMatchObject({ rowNumber: 2, programName: 'Hilton Honors', owner: 'Alex', relationship: 'SELF', accountLast4: '6789', balance: 250_000, centsPerPoint: 0.5, estimatedValueCents: 125_000, notes: 'Aspire card' });
     expect(p.programs[0].lastActivityAt).toEqual(d('2026-10-01'));
     expect(p.programs[1]).toMatchObject({ rowNumber: 3, owner: 'Sam', relationship: 'SPOUSE', accountLast4: '321z' });
@@ -395,7 +401,8 @@ describe('Loyalty Membership Tracker workbook (v5)', () => {
     expect(wb.worksheets.map((w) => w.name)).toEqual(NINE);
     const header = (name: string) => (wb.getWorksheet(name)!.getRow(1).values as unknown[]).slice(1);
     expect(header('Loyalty_Programs')).toEqual([...COLUMNS.programs]);
-    expect(header('Loyalty_Programs')).toHaveLength(19);
+    expect(header('Loyalty_Programs')).toHaveLength(23);
+    expect(header('Trips')).toEqual([...COLUMNS.trips]);
     expect(header('Certificates')).toEqual([...COLUMNS.certificates]);
     expect(header('Credits')).toEqual([...COLUMNS.credits]);
     expect(header('Elite Status')).toEqual([...COLUMNS.status]);
@@ -464,7 +471,7 @@ describe('Loyalty Membership Tracker workbook (v5)', () => {
     // and importing it finds nothing to import and nothing to complain about
     const p = parseLoyaltyWorkbook(await readUpload(await buildTemplateWorkbook(), 'template.xlsx'), 'Me');
     expect(p.issues).toEqual([]);
-    expect(p.sheetsRead.map((s) => [s.name, s.rows])).toEqual([['Loyalty_Programs', 0], ['Certificates', 0], ['Credits', 0], ['Elite Status', 0], ['Cashback', 0]]);
+    expect(p.sheetsRead.map((s) => [s.name, s.rows])).toEqual([['Loyalty_Programs', 0], ['Certificates', 0], ['Credits', 0], ['Elite Status', 0], ['Cashback', 0], ['Trips', 0]]);
   }, SLOW);
 
   it('v5 with children: Household Member "Child", names as Account Owner, a By child row each, and back again', async () => {
@@ -604,7 +611,9 @@ describe('loyalty import: the v2 tracker as a member fills it in', () => {
 
   it('keeps the last 4 characters of each account number, as written', () => {
     expect(p.programs.map((r) => r.accountLast4)).toEqual([null, null, '2345', '5678', '321z']);
-    expect(p.programs[4].notes).toBe('24 months without activity');
+    // an Expiry Rule PointWise understands becomes the account's own rule rather than a note
+    expect(p.programs[4].notes).toBeNull();
+    expect(p.programs[4].expiryRule).toEqual({ type: 'ACTIVITY', months: 24 });
   });
 
   it('Me and the Account Owner name are one person; Spouse and the name paired with it are one person', () => {
@@ -752,5 +761,53 @@ describe('loyalty import: sheets without a telling name', () => {
     expect(sheetKind(sheet([['nothing']]))).toBeNull();
     // a name that does not fit its columns falls back to the columns
     expect(sheetKind({ name: 'Certificates', rows: [['Program Name', 'Points Balance']] })).toBe('PROGRAMS');
+  });
+});
+
+describe('workbook phase 5: settings, expiry rules and trips', () => {
+  it('reads the Updating column', () => {
+    expect(updatingOf("Don't update")).toBe('OFF');
+    expect(updatingOf('off')).toBe('OFF');
+    expect(updatingOf('Manual only')).toBe('MANUAL');
+    expect(updatingOf('Background')).toBe('BACKGROUND');
+    expect(updatingOf('Balance Watch')).toBe('BACKGROUND');
+    expect(updatingOf('')).toBeNull();
+    expect(updatingOf('sometimes')).toBeNull();
+  });
+
+  it('reads an expiry rule from the text and the months', () => {
+    expect(expiryRuleOf('Never expires', null)).toEqual({ type: 'NEVER', months: null });
+    expect(expiryRuleOf("Don't expire", 12)).toEqual({ type: 'NEVER', months: null });
+    expect(expiryRuleOf('Kept while the card is open', null)).toEqual({ type: 'WHILE_CARD_OPEN', months: null });
+    expect(expiryRuleOf('Expires 36 months after earning', null)).toEqual({ type: 'FIXED', months: 36 });
+    expect(expiryRuleOf('Fixed: 3 years', null)).toEqual({ type: 'FIXED', months: 36 });
+    expect(expiryRuleOf('fixed', null)).toBeNull();
+    expect(expiryRuleOf('18 months of inactivity', null)).toEqual({ type: 'ACTIVITY', months: 18 });
+    expect(expiryRuleOf('after activity', null)).toBeNull();
+    expect(expiryRuleOf(null, 24)).toEqual({ type: 'ACTIVITY', months: 24 });
+    expect(expiryRuleOf(null, 999)).toBeNull();
+    expect(expiryRuleOf('something else', 12)).toBeNull();
+    expect(expiryRuleOf(null, null)).toBeNull();
+  });
+
+  it('reads a Trips sheet and skips a row without a date or a title', () => {
+    const p = parseLoyaltyWorkbook([
+      {
+        name: 'Trips',
+        rows: [
+          ['Owner', 'Kind', 'Provider', 'Trip', 'From', 'To', 'Confirmation', 'Cash Paid'],
+          ['Me', 'Hotel', 'Harbor Inn', 'Stay: Harbor Inn', '2027-03-02', '2027-03-01', 'ab-12 3456', '$612.00'],
+          ['Me', 'Train', '', 'Boston to New York', '2027-04-01', '', '', ''],
+          ['Me', 'Something', '', 'Mystery', '2027-05-01', '', '', ''],
+          ['Me', 'Flight', 'United', 'No date', '', '', '', ''],
+        ],
+      },
+    ]);
+    expect(p.trips.map((t) => [t.kind, t.provider, t.title, t.endAt, t.confirmationLast4, t.cashCents])).toEqual([
+      ['HOTEL', 'Harbor Inn', 'Stay: Harbor Inn', null, '3456', 61_200],
+      ['TRAIN', 'Boston to New York', 'Boston to New York', null, null, null],
+      ['OTHER', 'Mystery', 'Mystery', null, null, null],
+    ]);
+    expect(p.issues).toEqual([expect.objectContaining({ row: 5, severity: 'WARNING', message: expect.stringContaining('start date') })]);
   });
 });
