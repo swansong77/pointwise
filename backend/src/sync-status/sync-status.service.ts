@@ -22,6 +22,10 @@ import {
   creditsTarget,
   LinkFacts,
   loyaltyTarget,
+  liveSourceOf,
+  LoyaltyFacts,
+  RefreshPlan,
+  refreshPlan,
   mergeDispatch,
   offersTarget,
   statementTarget,
@@ -46,7 +50,30 @@ interface Derived extends TargetState {
   profileId: string | null;
   /** what the orchestrator would call to refresh it unattended */
   dispatch?: { kind: 'LOYALTY_LINK' | 'BENEFIT_LINK'; linkId: string; fields: string[] } | { kind: 'MAILBOX' } | { kind: 'BANK'; connectionId: string };
+  /** loyalty accounts: every way the member's own Refresh may update it (the account's sources) */
+  plan?: RefreshPlan;
+  accountId?: string;
 }
+
+export interface RetryAccountResult {
+  /** something ran on the server (PointWise Sync was asked, or the mailbox was read) */
+  dispatched: boolean;
+  status: string | null;
+  channel: string | null;
+  action: { kind: string; text: string | null; url: string | null } | null;
+  /** one line per source that ran or applies, in order */
+  results: Array<{ source: 'SYNC_SERVICE' | 'MAILBOX' | 'EXTENSION'; outcome: 'RUNNING' | 'UPDATED' | 'CONFIRMED' | 'CONFIRM' | 'NONE' | 'FAILED' | 'OPEN' | 'NEEDS_YOU'; message: string; delta?: number; url?: string | null }>;
+  /** the browser is the live source: where to open it */
+  extension: { url: string | null; program: string; autoLogin: boolean; storedSignIn: boolean } | null;
+  /** no live source and e-mails off: the page offers to type the balance */
+  manualOnly: boolean;
+  message: string;
+}
+
+const day = (d: Date) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+/** a program's site from its catalog domains, as an https address */
+const siteOf = (domains: string[]) => (domains[0] ? `https://${domains[0].replace(/^https?:\/\//, '')}` : null);
 
 const CREDIT_SOURCES = ['EXTENSION', 'BENEFITSYNC', 'MANUAL', 'AUTO_CREDIT'] as const;
 const enabled = () => process.env.SYNC_ORCHESTRATOR_ENABLED !== 'false';
@@ -71,7 +98,7 @@ export class SyncStatusService {
     const [members, accounts, refresh, conflicts, lsLinks, bsLinks, mailboxes, cards, offerAccounts, capture] = await Promise.all([
       this.prisma.profile.findMany({ where: { userId: ownerId }, select: { id: true, nickname: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }] }),
       // archived accounts and accounts set to Don't update are never refreshed (the account edit form)
-      this.prisma.loyaltyAccount.findMany({ where: { userId: ownerId, archived: false, dontUpdate: false }, select: { id: true, profileId: true, program: { select: { code: true } }, currency: { select: { code: true } } } }),
+      this.prisma.loyaltyAccount.findMany({ where: { userId: ownerId, archived: false, dontUpdate: false }, select: { id: true, profileId: true, credentialMode: true, emailUpdates: true, autoLogin: true, credential: { select: { id: true } }, program: { select: { code: true, domains: true } }, currency: { select: { code: true, domains: true } } } }),
       this.loyalty.refreshStatus(ownerId, now),
       this.prisma.loyaltyObservation.groupBy({ by: ['accountId'], where: { userId: ownerId, outcome: { in: ['CONFLICT', 'PENDING'] }, resolvedAt: null }, _count: true }),
       this.prisma.loyaltySyncLink.findMany({ where: { userId: ownerId, status: { in: ['ACTIVE', 'NEEDS_ATTENTION'] } }, select: { id: true, remoteLinkId: true, loyaltyAccountId: true, status: true, notice: true, actionUrl: true } }),
@@ -99,7 +126,7 @@ export class SyncStatusService {
       const link = lsLinks.find((l) => l.loyaltyAccountId === r.accountId) ?? null;
       const profileId = a?.profileId ?? primaryId;
       const mailbox = mailboxes.some((m) => !m.profileId || m.profileId === profileId);
-      const state = loyaltyTarget({
+      const facts: LoyaltyFacts = {
         program: r.program,
         lastObservedAt: r.lastObservedAt ?? null,
         source: r.source ?? null,
@@ -110,8 +137,12 @@ export class SyncStatusService {
         mailbox,
         emailRules: !!(code && programByCode(code)),
         extensionRefresh: !!cat?.refresh?.auto,
-        accountUrl: cat?.refresh?.url ?? null,
-      });
+        accountUrl: cat?.refresh?.url ?? siteOf(a?.program?.domains ?? a?.currency?.domains ?? []),
+        liveSource: liveSourceOf(a?.credentialMode),
+        emailUpdates: a?.emailUpdates ?? true,
+        autoLogin: !!a?.autoLogin && !!a?.credential,
+      };
+      const state = loyaltyTarget(facts);
       out.push({
         ...state,
         kind: 'LOYALTY_ACCOUNT',
@@ -120,6 +151,8 @@ export class SyncStatusService {
         label: `${r.program} · ${r.member}`.slice(0, 120),
         profileId,
         dispatch: state.channel === 'SYNC_SERVICE' && link ? { kind: 'LOYALTY_LINK', linkId: link.id, fields: ['balance'] } : state.channel === 'MAILBOX' ? { kind: 'MAILBOX' } : undefined,
+        plan: refreshPlan(facts),
+        accountId: r.accountId,
       });
     }
 
@@ -354,38 +387,96 @@ export class SyncStatusService {
   }
 
   /**
-   * POST /sync-status/loyalty/:accountId/retry, the Accounts page's per-row Refresh: refreshes that one account now
-   * through its own channel (PointWise Sync, the mailbox) even when it is not due, or says what the member can do
-   * (open the program's site with the extension, update it by hand). The server never signs in anywhere itself.
+   * POST /sync-status/loyalty/:accountId/retry, the Accounts page's per-row Refresh. Runs what the account is set to
+   * use, in order, and says what each one did: its PointWise Sync link (hinted now, due or not), the member's mailbox
+   * when program e-mails are on (with the real outcome for this account), and the program's site for the extension when
+   * the browser or a stored sign-in is the live source. An account with no live source and e-mails off is typed in by
+   * hand. The server never signs in anywhere itself.
    */
-  async retryAccount(scope: Scope, accountId: string, now = new Date()) {
-    const acct = await this.prisma.loyaltyAccount.findFirst({ where: { id: accountId, userId: scope.ownerId, ...(scope.profileId && { profileId: scope.profileId }) }, select: { archived: true, dontUpdate: true } });
+  async retryAccount(scope: Scope, accountId: string, now = new Date()): Promise<RetryAccountResult> {
+    const acct = await this.prisma.loyaltyAccount.findFirst({
+      where: { id: accountId, userId: scope.ownerId, ...(scope.profileId && { profileId: scope.profileId }) },
+      select: { archived: true, dontUpdate: true, balance: true, profileId: true, customName: true, program: { select: { name: true } }, currency: { select: { name: true } } },
+    });
     if (!acct) throw new NotFoundException('Not found');
-    if (acct.archived || acct.dontUpdate) return { dispatched: false, status: null, channel: null, action: null, message: 'Updating is off for this account (archived or Don’t update). Change it in the account’s edit form.' };
+    const none = { dispatched: false, status: null, channel: null, action: null, results: [], extension: null, manualOnly: false };
+    if (acct.archived || acct.dontUpdate) return { ...none, message: 'Updating is off for this account (archived or Don’t update). Change it in the account’s edit form.' };
+    const program = acct.program?.name ?? acct.currency?.name ?? acct.customName ?? 'this program';
     const key = `loyalty:${accountId}`;
-    let { derived, rows } = await this.refresh(scope.ownerId, now);
-    let d = derived.find((x) => x.key === key);
+    const { derived, rows } = await this.refresh(scope.ownerId, now);
+    const d = derived.find((x) => x.key === key);
     const r = rows.find((x) => x.key === key);
-    if (!d || !r) return { dispatched: false, status: null, channel: null, action: null, message: 'Nothing can update this account automatically yet. Update it by hand.' };
-    if (r.status === 'RUNNING') return { dispatched: true, status: 'RUNNING', channel: r.channel, action: null, message: 'Already updating.' };
-    if (d.dispatch) {
-      // a member's own Refresh: dispatch now, due or not, and clear any backoff
-      await this.prisma.syncTarget.update({ where: { id: r.id }, data: { status: 'DUE', attempts: 0, lastError: null } });
-      await this.dispatch(scope.ownerId, d, now);
-      if (d.dispatch.kind === 'MAILBOX') {
-        // the mailbox was read just now: nothing is still in flight, so show what it found (or that it found nothing)
-        ({ derived, rows } = await this.refresh(scope.ownerId, now));
-        d = derived.find((x) => x.key === key) ?? d;
-        const after = rows.find((x) => x.key === key);
-        const status = after?.status === 'RUNNING' ? d.status : after?.status ?? d.status;
-        await this.prisma.syncTarget.updateMany({ where: { userId: scope.ownerId, key }, data: { status } });
-        const err = after?.lastError ?? null;
-        return { dispatched: true, status, channel: d.channel, action: null, message: err ? `The mailbox could not be read: ${err}` : 'Checked your mailbox for this program’s e-mails.' };
+    if (!d?.plan || !r) return { ...none, manualOnly: true, message: 'Nothing updates this account automatically. Type the new balance in.' };
+    const plan = d.plan;
+    const results: RetryAccountResult['results'] = [];
+    let status: string = r.status;
+
+    // 1. PointWise Sync (the only thing that signs in, in its own service); a link waiting for the member says what it needs
+    if (!plan.syncLinkId && r.channel === 'SYNC_SERVICE' && r.status === 'NEEDS_USER') {
+      results.push({ source: 'SYNC_SERVICE', outcome: 'NEEDS_YOU', message: r.actionText ?? 'PointWise Sync needs you to sign in again.', url: r.actionUrl ?? null });
+    } else if (plan.syncLinkId) {
+      if (r.status === 'RUNNING') results.push({ source: 'SYNC_SERVICE', outcome: 'RUNNING', message: 'PointWise Sync is already updating it.' });
+      else {
+        await this.prisma.syncTarget.update({ where: { id: r.id }, data: { status: 'DUE', attempts: 0, lastError: null } });
+        await this.dispatch(scope.ownerId, { ...d, dispatch: { kind: 'LOYALTY_LINK', linkId: plan.syncLinkId, fields: ['balance'] } }, now);
+        const after = await this.prisma.syncTarget.findUnique({ where: { id: r.id }, select: { lastError: true } });
+        if (after?.lastError) results.push({ source: 'SYNC_SERVICE', outcome: 'FAILED', message: `PointWise Sync could not be asked: ${after.lastError}` });
+        else {
+          status = 'RUNNING';
+          results.push({ source: 'SYNC_SERVICE', outcome: 'RUNNING', message: 'Asked PointWise Sync to update it.' });
+        }
       }
-      return { dispatched: true, status: 'RUNNING', channel: d.channel, action: null, message: 'Asked PointWise Sync to update it.' };
     }
-    const action = r.actionKind ? { kind: r.actionKind, text: r.actionText, url: r.actionUrl } : null;
-    return { dispatched: false, status: r.status, channel: r.channel, action, message: action?.text ?? 'Nothing can update this account automatically. Open the program’s site with the PointWise extension, or update it by hand.' };
+
+    // 2. program e-mails, read now from the member's mailboxes; the outcome is this account's, not the mailbox's
+    if (plan.mailbox) {
+      const started = new Date();
+      const boxes = await this.prisma.mailbox.findMany({ where: { userId: scope.ownerId, active: true, OR: [{ profileId: null }, { profileId: acct.profileId }] }, select: { id: true }, take: 3 });
+      let error: string | null = null;
+      for (const b of boxes) {
+        try {
+          await this.mailboxes?.sync(b.id, now);
+        } catch (e) {
+          error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+        }
+      }
+      const [after, seen, lastEmail] = await Promise.all([
+        this.prisma.loyaltyAccount.findUnique({ where: { id: accountId }, select: { balance: true } }),
+        this.prisma.loyaltyObservation.findMany({ where: { accountId, sourceType: 'EMAIL', createdAt: { gte: started } }, select: { outcome: true } }),
+        this.prisma.loyaltyObservation.findFirst({ where: { accountId, sourceType: 'EMAIL' }, orderBy: { observedAt: 'desc' }, select: { observedAt: true } }),
+      ]);
+      const delta = (after?.balance ?? acct.balance) - acct.balance;
+      if (delta !== 0) results.push({ source: 'MAILBOX', outcome: 'UPDATED', delta, message: `Updated from e-mail (${delta > 0 ? '+' : '−'}${Math.abs(delta).toLocaleString('en-US')}).` });
+      else if (seen.some((o) => o.outcome === 'CONFLICT' || o.outcome === 'PENDING')) results.push({ source: 'MAILBOX', outcome: 'CONFIRM', message: 'An e-mail shows a different balance: confirm it on the row.' });
+      else if (seen.some((o) => o.outcome === 'CONFIRMED')) results.push({ source: 'MAILBOX', outcome: 'CONFIRMED', message: 'An e-mail confirmed the balance.' });
+      else if (error) results.push({ source: 'MAILBOX', outcome: 'FAILED', message: `The mailbox could not be read: ${error}` });
+      else results.push({ source: 'MAILBOX', outcome: 'NONE', message: lastEmail ? `No new e-mails for ${program} since ${day(lastEmail.observedAt)}.` : `No e-mails from ${program} yet.` });
+    } else if (plan.email && !plan.mailboxConnected) {
+      results.push({ source: 'MAILBOX', outcome: 'NONE', message: 'No mailbox is connected for this member: forward the program’s e-mails to PointWise, or connect a mailbox in Settings.' });
+    } else if (plan.email && !plan.emailRules) {
+      results.push({ source: 'MAILBOX', outcome: 'NONE', message: `PointWise cannot read ${program}’s e-mails yet.` });
+    }
+
+    // 3. the member's browser: the extension reads it (and signs in with the stored sign-in when Auto-login is on)
+    const extension = plan.extension ? { url: plan.extension.url, program, autoLogin: plan.extension.autoLogin, storedSignIn: plan.extension.storedSignIn } : null;
+    if (extension) {
+      const how = extension.autoLogin ? ' It signs you in with the stored sign-in.' : extension.storedSignIn ? ' Turn on Auto-login to let it sign in with the stored sign-in.' : '';
+      const noConnector = extension.storedSignIn && !plan.syncLinkId ? ' PointWise Sync has no connector for this program, so the extension does it.' : '';
+      results.push({ source: 'EXTENSION', outcome: 'OPEN', message: `Open ${program} with the PointWise extension to update it.${how}${noConnector}` });
+    }
+
+    const dispatched = plan.mailbox || results.some((x) => x.source === 'SYNC_SERVICE' && x.outcome === 'RUNNING');
+    if (plan.manualOnly && !results.length) return { ...none, status, channel: d.channel, manualOnly: true, message: `${program} is updated by hand: type the new balance in.` };
+    return {
+      dispatched,
+      status,
+      channel: d.channel,
+      action: extension?.url ? { kind: 'OPEN_PAGE', text: results.at(-1)?.message ?? null, url: extension.url } : null,
+      results,
+      extension,
+      manualOnly: false,
+      message: results.map((x) => x.message).join(' ') || 'Nothing could update this account automatically. Type the new balance in.',
+    };
   }
 
   /**

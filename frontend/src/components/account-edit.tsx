@@ -1,6 +1,7 @@
 'use client';
 
 import clsx from 'clsx';
+import { QuickBalance } from '@/components/quick-balance';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
@@ -8,7 +9,7 @@ import { BrandLogo } from '@/components/brand-logo';
 import { Button, EmptyState, ErrorText, Field, Input, Select, Spinner } from '@/components/ui';
 import type { Member } from '@/lib/loyalty';
 import { pointsLabel } from '@/lib/loyalty';
-import { applyToggle, CREDENTIAL_MODES, EXPIRY_RULES, type ExpiryRule, ruleText, type CredentialStatus, type EditableAccount, formFromAccount, liveSyncText, type SettingsForm, settingsPatch, validateSettings } from '@/lib/loyalty-catalog';
+import { applyToggle, LIVE_SOURCES, EXPIRY_RULES, type ExpiryRule, ruleText, type CredentialStatus, type EditableAccount, formFromAccount, liveSyncText, type SettingsForm, settingsPatch, validateSettings } from '@/lib/loyalty-catalog';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 
 const KEYS = [['loyalty'], ['sync-status']] as const;
@@ -114,20 +115,38 @@ function EditForm({ a }: { a: EditableAccount }) {
 
       <section className="space-y-3" aria-label="How it is updated">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">How PointWise gets the balance</h2>
-        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Sign-in mode">
-          {CREDENTIAL_MODES.map((m) => {
-            const disabled = m.id === 'SERVER_VAULT' && !a.credentialStored;
-            return (
-              <label key={m.id} className={clsx('flex cursor-pointer gap-2 rounded-lg border p-3 text-sm', f.credentialMode === m.id ? 'border-brand-500 bg-brand-50' : 'border-slate-200', disabled && 'cursor-not-allowed opacity-60')}>
-                <input type="radio" name="credentialMode" value={m.id} checked={f.credentialMode === m.id} disabled={disabled || (a.credentialStored && m.id !== 'SERVER_VAULT')} onChange={() => set('credentialMode', m.id)} />
-                <span>
-                  <span className="block font-medium text-slate-900">{m.label}</span>
-                  <span className="block text-xs text-slate-600">{disabled ? 'Save a sign-in below first.' : m.hint}</span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-slate-900">Live updates</legend>
+          <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Live updates">
+            {LIVE_SOURCES.map((m) => {
+              const disabled = m.id === 'SERVER_VAULT' && !a.credentialStored;
+              return (
+                <label key={m.id} className={clsx('flex cursor-pointer gap-2 rounded-lg border p-3 text-sm', f.credentialMode === m.id ? 'border-brand-500 bg-brand-50' : 'border-slate-200', disabled && 'cursor-not-allowed opacity-60')}>
+                  <input type="radio" name="credentialMode" value={m.id} checked={f.credentialMode === m.id} disabled={disabled || (a.credentialStored && m.id !== 'SERVER_VAULT')} onChange={() => set('credentialMode', m.id)} data-testid={`live-${m.id}`} />
+                  <span>
+                    <span className="block font-medium text-slate-900">{m.label}</span>
+                    <span className="block text-xs text-slate-600">{disabled ? 'Save a sign-in below first.' : m.hint}</span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-slate-900">Also</legend>
+          <label className={clsx('flex cursor-pointer gap-2 rounded-lg border p-3 text-sm', f.emailUpdates ? 'border-brand-500 bg-brand-50' : 'border-slate-200')}>
+            <input type="checkbox" checked={f.emailUpdates} onChange={(e) => set('emailUpdates', e.target.checked)} data-testid="email-updates" />
+            <span>
+              <span className="block font-medium text-slate-900">Program e-mails</span>
+              <span className="block text-xs text-slate-600">Forwarded or mailbox e-mails update the balance, status and expiry too. An older e-mail never replaces a newer reading.</span>
+            </span>
+          </label>
+          <div className="rounded-lg border border-slate-200 p-3 text-sm">
+            <p className="font-medium text-slate-900">I type it in</p>
+            <p className="mb-2 text-xs text-slate-600">Always allowed, whatever else is on: what you type is kept as your own correction.</p>
+            <QuickBalance accountId={a.id} balance={a.balance} unit={a.unit} program={a.programName} />
+          </div>
+        </fieldset>
         <StoredSignIn accountId={a.id} />
       </section>
 

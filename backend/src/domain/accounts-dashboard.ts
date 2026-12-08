@@ -55,6 +55,16 @@ export interface DashAccount {
   prediction: { expiresAt: Date | string | null; daysLeft: number | null; atRiskPoints: number; level: string };
   doNotExpire: boolean;
   balanceWatch: unknown;
+  /** the live source (EXTENSION | SERVER_VAULT | MANUAL = none; EMAIL from before the e-mail toggle = none) */
+  credentialMode?: string;
+  emailUpdates?: boolean;
+  credentialStored?: boolean;
+}
+
+/** How the account gets its balance, for the row's sources line and what Refresh will do. */
+export function sourcesOf(a: Pick<DashAccount, 'credentialMode' | 'emailUpdates' | 'credentialStored'>) {
+  const live = a.credentialMode === 'SERVER_VAULT' ? 'SERVER_VAULT' : a.credentialMode === 'MANUAL' || a.credentialMode === 'EMAIL' ? 'NONE' : 'EXTENSION';
+  return { live: live as 'EXTENSION' | 'SERVER_VAULT' | 'NONE', email: a.emailUpdates !== false, signInStored: !!a.credentialStored };
 }
 
 export interface PendingChange {
@@ -181,6 +191,7 @@ export function buildAccountsDashboard(i: BuildInput) {
       /** how it is refreshed and what (if anything) the member must do; never a sign-in or page text */
       sync: sy ? { targetId: sy.targetId, status: sy.status, channel: sy.channel, action: sy.actionKind ? { kind: sy.actionKind, text: sy.actionText, url: sy.actionUrl } : null, error: sy.lastError } : null,
       canRefresh: !a.archived && !a.dontUpdate,
+      sources: sourcesOf(a),
       subAccounts: (subsBy.get(a.id) ?? []).map((s) => ({
         kind: s.kind,
         name: s.name,

@@ -58,10 +58,17 @@ test.describe('Loyalty assets', () => {
     await expect(page.locator('[data-category="Dining"]')).toBeVisible();
     await expect(page.getByTestId('totals-row')).toContainText('Total · 1 account');
     await noSeriousA11y(page);
-    // Refresh on the row: nothing can update a hand-typed program unattended, so it says what to do instead
+    // Refresh on the row runs the account's own sources: e-mails (no mailbox here) and the browser (the extension)
     await row.getByTestId('refresh-row').click();
-    await expect(page.getByTestId('refresh-note')).toContainText('by hand');
-    await page.getByTestId('refresh-note').getByLabel('Dismiss').click();
+    const note = page.getByTestId('refresh-note');
+    await expect(note).toContainText('No mailbox is connected');
+    await expect(note).toContainText('with the PointWise extension');
+    await expect(note).not.toContainText('Checked your mailbox');
+    // typing it in is always there
+    await note.getByRole('button', { name: 'Type it in' }).click();
+    await page.getByTestId('quick-balance-row').getByLabel(/New Corner Bakery Club balance/).fill('3000');
+    await page.getByTestId('quick-balance-save').click();
+    await expect(row).toContainText('3,000');
     // the Tools menu and the light theme, whatever the system's colour scheme
     await page.getByTestId('tools-menu').click();
     await expect(page.getByTestId('card-tools').getByRole('menuitem')).toHaveCount(6);

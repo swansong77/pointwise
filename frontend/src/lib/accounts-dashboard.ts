@@ -13,13 +13,25 @@ export interface RowSync {
   error: string | null;
 }
 
-/** POST /sync-status/loyalty/:id/retry */
+/** POST /sync-status/loyalty/:id/retry: what each of the account's sources did */
 export interface RetryResult {
   dispatched: boolean;
   status: string | null;
   channel: string | null;
   action: { kind: string; text: string | null; url: string | null } | null;
+  results?: Array<{ source: 'SYNC_SERVICE' | 'MAILBOX' | 'EXTENSION'; outcome: string; message: string; delta?: number; url?: string | null }>;
+  /** the browser is the live source: where to open the program */
+  extension?: { url: string | null; program: string; autoLogin: boolean; storedSignIn: boolean } | null;
+  /** typed in by hand only: the page offers the balance field */
+  manualOnly?: boolean;
   message: string;
+}
+
+/** How the account gets its balance (the edit form's live source and e-mail toggle). */
+export interface RowSources {
+  live: 'EXTENSION' | 'SERVER_VAULT' | 'NONE';
+  email: boolean;
+  signInStored: boolean;
 }
 
 export interface SubAccount {
@@ -55,6 +67,7 @@ export interface DashRow {
   watching: boolean;
   sync: RowSync | null;
   canRefresh: boolean;
+  sources?: RowSources;
   subAccounts: SubAccount[];
 }
 

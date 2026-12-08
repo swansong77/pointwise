@@ -176,8 +176,14 @@ describe("TC-AWP2: the account edit form", () => {
   it("Auto-login and the server vault need a stored sign-in", async () => {
     await patch(`/loyalty/accounts/${id}`, { autoLogin: true }).expect(400);
     await patch(`/loyalty/accounts/${id}`, { credentialMode: "SERVER_VAULT" }).expect(400);
-    const email = await patch(`/loyalty/accounts/${id}`, { credentialMode: "EMAIL" }).expect(200);
-    expect(email.body.credentialMode).toBe("EMAIL");
+    // an older client's "Program e-mails" is no live source with e-mails on
+    const email = await patch(`/loyalty/accounts/${id}`, { credentialMode: "EMAIL", emailUpdates: false }).expect(200);
+    expect([email.body.credentialMode, email.body.emailUpdates]).toEqual(["MANUAL", false]);
+    const back = await patch(`/loyalty/accounts/${id}`, { credentialMode: "EMAIL" }).expect(200);
+    expect([back.body.credentialMode, back.body.emailUpdates]).toEqual(["MANUAL", true]);
+    // the live source and e-mails are set independently
+    const both = await patch(`/loyalty/accounts/${id}`, { credentialMode: "EXTENSION", emailUpdates: true }).expect(200);
+    expect([both.body.credentialMode, both.body.emailUpdates]).toEqual(["EXTENSION", true]);
   });
 
   it("another user cannot edit or read it", async () => {

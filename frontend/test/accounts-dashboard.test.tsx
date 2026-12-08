@@ -306,7 +306,8 @@ describe('Accounts dashboard: update status and Refresh on a row', () => {
     // the row reloads in place and stays Updating while the server says RUNNING
     await waitFor(() => expect(calls.filter((c) => c.url.includes('/loyalty/dashboard/accounts')).length).toBeGreaterThanOrEqual(2));
     expect(screen.getByTestId('account-row').getAttribute('data-state')).toBe('UPDATING');
-    expect(screen.queryByTestId('refresh-note')).toBeNull();
+    // what ran is said on the row
+    expect((await screen.findByTestId('refresh-note')).textContent).toContain('Asked PointWise Sync to update it.');
   });
 
   it('says what to do when nothing can refresh it unattended, and Refresh is off for Don\'t update', async () => {
@@ -321,9 +322,13 @@ describe('Accounts dashboard: update status and Refresh on a row', () => {
     fireEvent.click(first);
     const note = await screen.findByTestId('refresh-note');
     expect(note.textContent).toContain('Open stayclub.example with the PointWise extension.');
-    expect(within(note).getByText('Open it').getAttribute('href')).toBe('https://www.stayclub.example/account');
-    expect(within(note).getByText('Update it by hand').getAttribute('href')).toBe('/loyalty/accounts/h1/edit');
-    fireEvent.click(within(note).getByLabelText('Dismiss'));
+    expect(within(note).getByTestId('open-program').getAttribute('href')).toBe('https://www.stayclub.example/account');
+    fireEvent.click(within(note).getByText('Type it in'));
+    expect(screen.getByTestId('quick-balance-row')).toBeTruthy();
+    expect(screen.queryByTestId('refresh-note')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('quick-balance-row')).getByLabelText('Close'));
+    fireEvent.click(first);
+    fireEvent.click(within(await screen.findByTestId('refresh-note')).getByLabelText('Dismiss'));
     expect(screen.queryByTestId('refresh-note')).toBeNull();
   });
 
@@ -340,5 +345,54 @@ describe('Accounts dashboard: update status and Refresh on a row', () => {
     fireEvent.click(within(tr).getByLabelText('History of Stay Club'));
     onHistory.opened = !!(await screen.findByTestId('history-drawer'));
     expect(onHistory.opened).toBe(true);
+  });
+});
+
+describe('Accounts dashboard: Refresh follows the account’s own sources', () => {
+  const one = (o: Record<string, unknown>) => dash({ unconfirmed: [], expiringWithinYear: { accounts: 0, points: 0, valueCents: 0, next: [] }, groups: [{ ...groups[1], persons: [{ ...groups[1].persons[0], rows: [row({ id: 'h1', programName: 'Stay Club', ...o })] }] }] });
+
+  it('typed by hand only: ↻ opens the balance field instead of checking anything, and Save stores it', async () => {
+    stub((u, init) => {
+      if (u.includes('/loyalty/dashboard/accounts')) return ok(one({ sources: { live: 'NONE', email: false, signInStored: false } }));
+      if (u.endsWith('/loyalty/accounts/h1') && init?.method === 'PATCH') return ok({ id: 'h1' });
+      return null;
+    });
+    wrap(<AccountsDashboard />);
+    expect((await screen.findAllByTestId('row-sources'))[0].textContent).toBe('By hand');
+    fireEvent.click(screen.getByTestId('refresh-row'));
+    const editor = screen.getByTestId('quick-balance-row');
+    expect(calls.some((c) => c.url.includes('/retry'))).toBe(false);
+    fireEvent.change(within(editor).getByLabelText(/New Stay Club balance/), { target: { value: '12,345' } });
+    fireEvent.click(within(editor).getByTestId('quick-balance-save'));
+    await waitFor(() => expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ url: expect.stringContaining('/loyalty/accounts/h1'), body: { balance: 12345 } }));
+  });
+
+  it('extension + e-mail: shows what the mailbox found for this account and the program to open', async () => {
+    stub((u) => {
+      if (u.includes('/retry'))
+        return ok({
+          dispatched: true,
+          status: 'OK',
+          channel: 'MAILBOX',
+          action: null,
+          manualOnly: false,
+          results: [
+            { source: 'MAILBOX', outcome: 'UPDATED', delta: 1250, message: 'Updated from e-mail (+1,250).' },
+            { source: 'EXTENSION', outcome: 'OPEN', message: 'Open Stay Club with the PointWise extension to update it.' },
+          ],
+          extension: { url: 'https://www.stayclub.example/account', program: 'Stay Club', autoLogin: false, storedSignIn: false },
+          message: 'Updated from e-mail (+1,250). Open Stay Club with the PointWise extension to update it.',
+        });
+      if (u.includes('/loyalty/dashboard/accounts')) return ok(one({ sources: { live: 'EXTENSION', email: true, signInStored: false } }));
+      return null;
+    });
+    wrap(<AccountsDashboard />);
+    expect((await screen.findAllByTestId('row-sources'))[0].textContent).toBe('Extension + e-mail');
+    fireEvent.click(screen.getByTestId('refresh-row'));
+    const lines = within(await screen.findByTestId('refresh-results')).getAllByRole('listitem');
+    expect(lines.map((l) => l.textContent)).toEqual(['E-mail: Updated from e-mail (+1,250).', 'Extension: Open Stay Club with the PointWise extension to update it.']);
+    expect(screen.getByTestId('open-program').textContent).toBe('Open Stay Club');
+    expect(screen.getByTestId('open-program').getAttribute('href')).toBe('https://www.stayclub.example/account');
+    expect(screen.getByTestId('refresh-note').textContent).not.toContain('Checked your mailbox');
   });
 });
