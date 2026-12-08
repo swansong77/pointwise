@@ -283,8 +283,12 @@ function SmartPick({ profileId, member }: { profileId: string; member?: Member }
   // the checkboxes update at once; the saved value follows from the server
   const [goals, setGoals] = useState<string[]>(member?.goals ?? []);
   const [biz, setBiz] = useState<boolean>(!!member?.hasBusiness);
-  useEffect(() => setGoals(member?.goals ?? []), [member?.goals]);
-  useEffect(() => setBiz(!!member?.hasBusiness), [member?.hasBusiness]);
+  useEffect(() => {
+    setGoals(member?.goals ?? []);
+  }, [member?.goals]);
+  useEffect(() => {
+    setBiz(!!member?.hasBusiness);
+  }, [member?.hasBusiness]);
   const r = q.data?.recommended;
   return (
     <Panel title="Smart pick" data-testid="smart-pick">

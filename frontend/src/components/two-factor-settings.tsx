@@ -88,7 +88,10 @@ export function TwoFactorSettings({ account }: { account: string }) {
   const disable = useApiMutation<string>((c) => ({ path: '/me/two-factor/disable', method: 'POST', body: { code: c } }), [[...KEY]]);
 
   useEffect(() => {
-    if (!setupData) return setQr(null);
+    if (!setupData) {
+      setQr(null);
+      return;
+    }
     QRCode.toDataURL(setupData.uri, { margin: 1, width: 192 }).then(setQr, () => setQr(null));
   }, [setupData]);
 

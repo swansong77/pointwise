@@ -65,7 +65,9 @@ export function LoginForm({ providers }: { providers: { google: boolean; apple: 
   const [code, setCode] = useState('');
   // shown only where passkeys can work (https or localhost, and a browser that supports them)
   const [canPasskey, setCanPasskey] = useState(false);
-  useEffect(() => setCanPasskey(passkeysSupported()), []);
+  useEffect(() => {
+    setCanPasskey(passkeysSupported());
+  }, []);
   // nothing from a previous session (an expired one, or another person on this device) stays on the device
   // (a statement shared moments ago is kept: sharing while signed out leads here, then on to Spending)
   useEffect(() => {

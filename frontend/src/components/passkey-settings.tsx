@@ -35,7 +35,9 @@ export function PasskeySettings() {
   const [error, setError] = useState<unknown>(null);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const rows = Array.isArray(list.data) ? list.data : [];
-  useEffect(() => setSupported(passkeysSupported()), []);
+  useEffect(() => {
+    setSupported(passkeysSupported());
+  }, []);
 
   async function add() {
     if (!session?.accessToken) return;

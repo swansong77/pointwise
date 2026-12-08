@@ -86,7 +86,9 @@ export default function HouseholdPage() {
 function RenameHousehold({ name }: { name: string }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(name);
-  useEffect(() => setValue(name), [name]);
+  useEffect(() => {
+    setValue(name);
+  }, [name]);
   const save = useApiMutation<void>(() => ({ path: '/household', method: 'PATCH', body: { name: value } }), KEYS);
   if (!editing)
     return (
