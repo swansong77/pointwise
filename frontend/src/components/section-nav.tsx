@@ -52,7 +52,9 @@ export function SectionSidebar({ sections, isAdmin }: { sections: NavSection[]; 
 function TabRow({ tabs, active, label, small, testId }: { tabs: NavTab[]; active: NavTab | null; label: string; small?: boolean; testId: string }) {
   const ref = useRef<HTMLAnchorElement>(null);
   // keep the active tab in view on narrow screens
-  useEffect(() => ref.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }), [active?.href]);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [active?.href]);
   return (
     <nav aria-label={label} data-testid={testId} className={clsx('-mx-1 flex snap-x gap-1 overflow-x-auto px-1', small ? 'pb-1' : 'border-b border-slate-200')}>
       {tabs.map((t) => {

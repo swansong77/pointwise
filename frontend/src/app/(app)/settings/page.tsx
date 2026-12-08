@@ -40,7 +40,9 @@ function ProfileSection() {
   const api = useApi();
   const me = useAuthedQuery<Me>(['me'], '/me');
   const [name, setName] = useState('');
-  useEffect(() => setName(me.data?.name ?? ''), [me.data?.name]);
+  useEffect(() => {
+    setName(me.data?.name ?? '');
+  }, [me.data?.name]);
   const save = useApiMutation<void>(() => ({ path: '/me', method: 'PATCH', body: { name } }), [['me']]);
   if (me.isLoading) return <Spinner />;
   return (

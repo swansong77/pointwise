@@ -23,7 +23,9 @@ export function MailboxPanel({ assignable = false }: { assignable?: boolean }) {
   const api = useApi();
   const [banner, setBanner] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(null);
-  useEffect(() => setBanner(oauthBanner(window.location.search)), []);
+  useEffect(() => {
+    setBanner(oauthBanner(window.location.search));
+  }, []);
   const signIn = async (path: 'google' | 'microsoft') => {
     setOauthError(null);
     try {

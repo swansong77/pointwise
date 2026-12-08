@@ -34,10 +34,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (unread.data) void setIconBadge(unread.data.count);
   }, [unread.data]);
-  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
   const [more, setMore] = useState(false);
-  useEffect(() => setMore(false), [pathname]);
-  useEffect(() => setSearchOpen(false), [pathname]);
+  useEffect(() => {
+    setMore(false);
+  }, [pathname]);
+  useEffect(() => {
+    setSearchOpen(false);
+  }, [pathname]);
   // Ctrl+K or Cmd+K opens the search bar from any page; the platform decides which key the hint shows
   useEffect(() => {
     setMac(/mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent));

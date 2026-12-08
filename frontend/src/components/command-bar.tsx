@@ -340,8 +340,12 @@ export function CommandBar({ open, onClose, isAdmin, seed }: { open: boolean; on
   }, [open]);
 
   // the highlight starts over when the person types or an answer appears, not when late results arrive; it never points past the list
-  useEffect(() => setActive(-1), [q, answer, plan]);
-  useEffect(() => setActive((i) => (i >= items.length ? items.length - 1 : i)), [items.length]);
+  useEffect(() => {
+    setActive(-1);
+  }, [q, answer, plan]);
+  useEffect(() => {
+    setActive((i) => (i >= items.length ? items.length - 1 : i));
+  }, [items.length]);
 
   const runAsk = useCallback(
     (question: string) => {

@@ -14,7 +14,9 @@ export function useTabParam<T extends string>(valid: readonly T[], fallback: T):
   const raw = params?.get('tab');
   const fromUrl = valid.includes(raw as T) ? (raw as T) : fallback;
   const [tab, setTab] = useState<T>(fromUrl);
-  useEffect(() => setTab(fromUrl), [fromUrl]);
+  useEffect(() => {
+    setTab(fromUrl);
+  }, [fromUrl]);
   return [
     tab,
     (t: T) => {
