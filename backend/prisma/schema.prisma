@@ -1782,9 +1782,9 @@ enum CredentialMode {
   EXTENSION
   /// encrypted on the PointWise server, for PointWise Sync runs and extension auto-login
   SERVER_VAULT
-  /// balances from forwarded program e-mails
+  /// no longer used (e-mails are LoyaltyAccount.emailUpdates); kept so older backups restore
   EMAIL
-  /// typed in by the member
+  /// no live source: e-mails (when on) and what the member types
   MANUAL
 }
 
@@ -2371,7 +2371,11 @@ model LoyaltyAccount {
   dontUpdate              Boolean               @default(false)
   /// let the extension sign in with the stored sign-in (needs SERVER_VAULT)
   autoLogin               Boolean               @default(false)
+  /// the live source: EXTENSION (the member's browser), SERVER_VAULT (a stored sign-in: extension auto-login and PointWise
+  /// Sync where it has a connector) or MANUAL (none). EMAIL is no longer used: e-mails are the emailUpdates toggle below.
   credentialMode          CredentialMode        @default(EXTENSION)
+  /// program e-mails (forwarded or read from a connected mailbox) may update this account, alongside the live source
+  emailUpdates            Boolean               @default(true)
   /// Balance Watch: an expected transfer to watch for, checked more often until it lands
   watchStartedAt          DateTime?
   watchSource             String?               @db.VarChar(80)

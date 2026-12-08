@@ -67,10 +67,59 @@ export interface LoyaltyFacts {
   /** the program's extension Refresh may read it on the member's click (refresh.auto) */
   extensionRefresh: boolean;
   accountUrl?: string | null;
+  /** the account's live source (credentialMode): the member's browser, a stored sign-in, or none; default EXTENSION */
+  liveSource?: LiveSource;
+  /** program e-mails may update the account (LoyaltyAccount.emailUpdates); default true */
+  emailUpdates?: boolean;
+  /** a stored sign-in with Auto-login on: the extension can sign in by itself */
+  autoLogin?: boolean;
+}
+
+export type LiveSource = 'EXTENSION' | 'SERVER_VAULT' | 'NONE';
+
+/** credentialMode as stored → the live source (EMAIL predates the e-mail toggle and means none) */
+export function liveSourceOf(mode: string | null | undefined): LiveSource {
+  return mode === 'SERVER_VAULT' ? 'SERVER_VAULT' : mode === 'MANUAL' || mode === 'EMAIL' ? 'NONE' : 'EXTENSION';
+}
+
+/** Everything a member's Refresh on one account may do, in the order it runs. */
+export interface RefreshPlan {
+  /** an active PointWise Sync link to hint now */
+  syncLinkId: string | null;
+  /** e-mails are on and the program has e-mail rules: read the member's mailbox */
+  mailbox: boolean;
+  /** a mailbox is connected for the member (else e-mails only arrive by forwarding) */
+  mailboxConnected: boolean;
+  /** program e-mails are on for this account */
+  email: boolean;
+  /** PointWise has e-mail rules for the program */
+  emailRules: boolean;
+  /** the live source is the member's browser: where to open it, and whether the extension signs in by itself */
+  extension: { url: string | null; autoLogin: boolean; storedSignIn: boolean } | null;
+  /** no live source, e-mails off, no link: only the member's own typing updates it */
+  manualOnly: boolean;
+}
+
+export function refreshPlan(f: LoyaltyFacts): RefreshPlan {
+  const live = f.liveSource ?? 'EXTENSION';
+  const email = f.emailUpdates !== false;
+  const syncLinkId = f.link?.status === 'ACTIVE' ? f.link.id : null;
+  return {
+    syncLinkId,
+    mailbox: email && f.emailRules && f.mailbox,
+    mailboxConnected: f.mailbox,
+    email,
+    emailRules: f.emailRules,
+    extension: live === 'NONE' ? null : { url: f.accountUrl ?? null, autoLogin: live === 'SERVER_VAULT' && !!f.autoLogin, storedSignIn: live === 'SERVER_VAULT' },
+    manualOnly: !syncLinkId && !email && live === 'NONE',
+  };
 }
 
 export function loyaltyTarget(f: LoyaltyFacts): TargetState {
-  const channel: TargetChannel = f.link?.status === 'ACTIVE' ? 'SYNC_SERVICE' : f.mailbox && f.emailRules ? 'MAILBOX' : f.extensionRefresh ? 'EXTENSION' : 'MANUAL';
+  // the account's own choices decide: e-mails only when they are on, the browser only when it is the live source
+  const live = f.liveSource ?? 'EXTENSION';
+  const channel: TargetChannel =
+    f.link?.status === 'ACTIVE' ? 'SYNC_SERVICE' : f.emailUpdates !== false && f.mailbox && f.emailRules ? 'MAILBOX' : live !== 'NONE' && (f.extensionRefresh || live === 'SERVER_VAULT') ? 'EXTENSION' : 'MANUAL';
   const base = { channel, lastSyncedAt: f.lastObservedAt, lastSource: f.source, nextSyncAt: f.nextRefreshAt };
   if (f.conflicts > 0) return { ...base, status: 'CONFLICT', actionKind: 'RESOLVE_CONFLICT', actionText: `${f.conflicts} reading${f.conflicts === 1 ? '' : 's'} disagree with what is stored; choose which to keep.`, actionUrl: '/loyalty?tab=sync' };
   const attention = linkAttention(base, f.link);

@@ -186,6 +186,15 @@ describe('TC-SYNC-EXT: what the browser extensions see and report', () => {
 describe('TC-SYNC: one account from the Accounts page (Refresh on a row)', () => {
   const reset = (id: string) => prisma.syncTarget.updateMany({ where: { userId: owner.userId, key: `loyalty:${id}` }, data: { status: 'OK', attempts: 0, lastAttemptAt: null, lastError: null } });
 
+  it('a link waiting for a code or a sign-in: Refresh says what it needs instead of asking again', async () => {
+    await prisma.loyaltySyncLink.update({ where: { id: linkId }, data: { status: 'NEEDS_ATTENTION', notice: 'Enter the verification code', actionUrl: 'https://sync.example.test/approve/fixture' } });
+    hint.mockClear();
+    const r = (await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(owner.token)).expect(200)).body;
+    expect(r.results[0]).toEqual({ source: 'SYNC_SERVICE', outcome: 'NEEDS_YOU', message: 'Enter the verification code', url: 'https://sync.example.test/approve/fixture' });
+    expect(hint).not.toHaveBeenCalled();
+    await prisma.loyaltySyncLink.update({ where: { id: linkId }, data: { status: 'ACTIVE', notice: null, actionUrl: null } });
+  });
+
   it('asks PointWise Sync for a linked account even when it is not due, and the dashboard row shows Updating', async () => {
     await reset(linkedAcct);
     hint.mockClear();
@@ -197,7 +206,8 @@ describe('TC-SYNC: one account from the Accounts page (Refresh on a row)', () =>
     expect([row.state, row.sync.status, row.sync.channel, row.canRefresh]).toEqual(['UPDATING', 'RUNNING', 'SYNC_SERVICE', true]);
     // a second click while it runs does not ask again
     hint.mockClear();
-    expect((await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(owner.token)).expect(200)).body.message).toBe('Already updating.');
+    const again = (await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(owner.token)).expect(200)).body;
+    expect(again.results[0]).toMatchObject({ source: 'SYNC_SERVICE', outcome: 'RUNNING', message: 'PointWise Sync is already updating it.' });
     expect(hint).not.toHaveBeenCalled();
   });
 
@@ -223,5 +233,88 @@ describe('TC-SYNC: one account from the Accounts page (Refresh on a row)', () =>
     await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(memberToken)).expect(404);
     const other = await register(app);
     await api(app).post(`${V}/sync-status/loyalty/${linkedAcct}/retry`).set(bearer(other.token)).expect(404);
+  });
+});
+
+describe('TC-SYNC: Refresh runs the account’s own sources (live source + program e-mails, or by hand)', () => {
+  const retry = async (id: string) => (await api(app).post(`${V}/sync-status/loyalty/${id}/retry`).set(bearer(owner.token)).expect(200)).body;
+  const edit = (id: string, body: Record<string, unknown>) => api(app).patch(`${V}/loyalty/accounts/${id}`).set(bearer(owner.token)).send(body).expect(200);
+  const ingest = () => app.get(LoyaltyIngestService);
+  const emailReading = (id: string, value: number, at = new Date()) =>
+    ingest().apply({ userId: owner.userId, programCode: 'MAR_BONVOY', sourceType: 'EMAIL', method: 'fixture-mail', evidenceHash: `fx-${id}-${value}-${at.getTime()}`, accountId: id, now: new Date() }, [{ entity: 'ACCOUNT', field: 'balance', value, rule: 'fixture', ruleConfidence: 95, observedAt: at }]);
+  afterEach(() => mailboxSync.mockReset().mockResolvedValue({ processed: 0, skipped: 0, status: 'OK', more: false }));
+
+  it('browser + e-mail: reads the mailbox for this account (real outcome) and offers the program site for the extension', async () => {
+    await edit(mailAcct, { credentialMode: 'EXTENSION', emailUpdates: true });
+    mailboxSync.mockClear();
+    const r = await retry(mailAcct);
+    expect(mailboxSync).toHaveBeenCalled();
+    expect(r.results.map((x: any) => x.source)).toEqual(['MAILBOX', 'EXTENSION']);
+    expect(r.results[0].outcome).toBe('NONE');
+    expect(r.results[0].message).toMatch(/^No (new )?e-mails (for|from) Marriott/);
+    expect(r.extension).toMatchObject({ program: expect.stringContaining('Marriott'), autoLogin: false, storedSignIn: false });
+    expect(r.message).not.toBe('Checked your mailbox for this program’s e-mails.');
+  });
+
+  it('an e-mail the mailbox brings in that changes the balance is reported with its change', async () => {
+    const before = (await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: mailAcct } })).balance;
+    mailboxSync.mockImplementation(async () => {
+      await emailReading(mailAcct, before + 1_250);
+      return { processed: 1, skipped: 0, status: 'OK', more: false };
+    });
+    const r = await retry(mailAcct);
+    expect(r.results[0]).toMatchObject({ source: 'MAILBOX', outcome: 'UPDATED', delta: 1_250, message: 'Updated from e-mail (+1,250).' });
+    expect(r.dispatched).toBe(true);
+  });
+
+  it('e-mails off: the mailbox is not read; only the browser is offered', async () => {
+    await edit(mailAcct, { emailUpdates: false });
+    mailboxSync.mockClear();
+    const r = await retry(mailAcct);
+    expect(mailboxSync).not.toHaveBeenCalled();
+    expect(r.results.map((x: any) => x.source)).toEqual(['EXTENSION']);
+    // and the scheduled channel no longer routes it to the mailbox
+    expect((await byKey(`loyalty:${mailAcct}`)).channel).not.toBe('MAILBOX');
+  });
+
+  it('an e-mail for an account with e-mails off is kept as history and changes nothing', async () => {
+    const before = (await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: mailAcct } })).balance;
+    const out = await emailReading(mailAcct, before + 9_999);
+    expect([out.applied, out.kept]).toEqual([0, 1]);
+    expect((await prisma.loyaltyAccount.findUniqueOrThrow({ where: { id: mailAcct } })).balance).toBe(before);
+    const obs = await prisma.loyaltyObservation.findFirstOrThrow({ where: { accountId: mailAcct, sourceType: 'EMAIL' }, orderBy: { createdAt: 'desc' } });
+    expect([obs.outcome, obs.reason]).toEqual(['KEPT', 'E-mail updates are off for this account.']);
+  });
+
+  it('typed in by hand (no live source, e-mails off): nothing runs and the page is told to offer the balance field', async () => {
+    await edit(mailAcct, { credentialMode: 'MANUAL', emailUpdates: false });
+    mailboxSync.mockClear();
+    const r = await retry(mailAcct);
+    expect(mailboxSync).not.toHaveBeenCalled();
+    expect([r.manualOnly, r.dispatched, r.extension]).toEqual([true, false, null]);
+    expect(r.message).toMatch(/updated by hand/);
+  });
+
+  it('stored sign-in + e-mail with no PointWise Sync link: the mailbox, then the extension signing in with the stored sign-in', async () => {
+    await edit(mailAcct, { credentialMode: 'EXTENSION', emailUpdates: true });
+    await api(app).put(`${V}/loyalty/accounts/${mailAcct}/credential`).set(bearer(owner.token)).send({ login: 'fixture-login-1234', password: 'fixture-pass-5678' }).expect(200);
+    await edit(mailAcct, { credentialMode: 'SERVER_VAULT', autoLogin: true });
+    mailboxSync.mockClear();
+    const r = await retry(mailAcct);
+    expect(mailboxSync).toHaveBeenCalled();
+    expect(r.results.map((x: any) => x.source)).toEqual(['MAILBOX', 'EXTENSION']);
+    expect(r.extension).toMatchObject({ autoLogin: true, storedSignIn: true });
+    expect(r.results[1].message).toContain('signs you in with the stored sign-in');
+    expect(r.results[1].message).toContain('PointWise Sync has no connector for this program');
+    // nothing secret in the answer
+    expect(JSON.stringify(r)).not.toContain('fixture-pass');
+    await api(app).delete(`${V}/loyalty/accounts/${mailAcct}/credential`).set(bearer(owner.token)).expect((res) => expect([200, 204]).toContain(res.status));
+  });
+
+  it('the dashboard row says which sources the account uses', async () => {
+    await edit(mailAcct, { credentialMode: 'EXTENSION', emailUpdates: true });
+    const d = (await api(app).get(`${V}/loyalty/dashboard/accounts`).set(bearer(owner.token)).expect(200)).body;
+    const row = d.groups.flatMap((g: any) => g.persons.flatMap((p: any) => p.rows)).find((x: any) => x.id === mailAcct);
+    expect(row.sources).toEqual({ live: 'EXTENSION', email: true, signInStored: false });
   });
 });

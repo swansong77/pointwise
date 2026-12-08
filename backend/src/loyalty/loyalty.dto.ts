@@ -51,7 +51,8 @@ export class UpdateAccountDto {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() backgroundUpdating?: boolean;
   @ApiPropertyOptional({ description: "Don't update: never refreshed; turns off Background updating, Balance Watch and Auto-login" }) @IsOptional() @IsBoolean() dontUpdate?: boolean;
   @ApiPropertyOptional({ description: 'needs a stored sign-in' }) @IsOptional() @IsBoolean() autoLogin?: boolean;
-  @ApiPropertyOptional({ enum: CredentialMode }) @IsOptional() @IsEnum(CredentialMode) credentialMode?: CredentialMode;
+  @ApiPropertyOptional({ enum: CredentialMode, description: 'the live source: EXTENSION, SERVER_VAULT or MANUAL (none). EMAIL (from older clients) means MANUAL with e-mail updates on' }) @IsOptional() @IsEnum(CredentialMode) credentialMode?: CredentialMode;
+  @ApiPropertyOptional({ description: 'program e-mails may update this account, alongside the live source' }) @IsOptional() @IsBoolean() emailUpdates?: boolean;
   @ApiPropertyOptional({ type: () => BalanceWatchDto, nullable: true, description: 'null stops watching' }) @IsOptional() @ValidateNested() @Type(() => BalanceWatchDto) balanceWatch?: BalanceWatchDto | null;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) goalPoints?: number | null;
   @ApiPropertyOptional({ enum: ExpirationPolicyType, nullable: true, description: "this account's own expiry rule; null follows the program" }) @IsOptional() @IsEnum(ExpirationPolicyType) expiryPolicyType?: ExpirationPolicyType | null;

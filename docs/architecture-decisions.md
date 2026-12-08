@@ -289,3 +289,8 @@ Format: Context · Options · Decision · Consequences · Status. Evidence and i
      A system backup keeps the sign-ins, re-encrypted under the restoring server's `CREDENTIAL_ENC_KEY`.
 - **Unchanged:** PointWise's server never signs in to a program site itself, never solves a CAPTCHA, and never automates Chase or Capital One. Household-member scoping applies to every route.
 - **Status:** accepted (user-confirmed approach, 2026-12-07).
+- **Update (2026-12-08): balance sources are combinable.**
+  - `credentialMode` is now only the **live source**: `EXTENSION` (the member's browser), `SERVER_VAULT` (a stored sign-in) or `MANUAL` (none). Program e-mails are a separate per-account toggle, `LoyaltyAccount.emailUpdates`, and typing a balance is always allowed (a member override).
+  - Migration `20270120000000_balance_sources`: "I type it in" → none with e-mails off; "Program e-mails" → none with e-mails on; everything else keeps e-mails on.
+  - E-mails for an account with e-mails off are logged as `KEPT` and change nothing. An older reading never replaces a newer one (unchanged, `decideUpdate`).
+  - **What a stored sign-in does today:** PointWise Sync has no connector for real programs yet (only demo connectors). So for Amex, Citi, PenFed and the like, a stored sign-in lets the extension sign in by itself. The PointWise Sync handoff runs only for accounts with an active PointWise Sync link. Chase and Capital One remain excluded.

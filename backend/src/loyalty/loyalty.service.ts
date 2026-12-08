@@ -163,7 +163,9 @@ export class LoyaltyService {
       backgroundUpdating: a.backgroundUpdating,
       dontUpdate: a.dontUpdate,
       autoLogin: a.autoLogin,
-      credentialMode: a.credentialMode,
+      // the live source; EMAIL (before e-mails became a toggle) reads as none
+      credentialMode: a.credentialMode === 'EMAIL' ? 'MANUAL' : a.credentialMode,
+      emailUpdates: a.emailUpdates,
       credentialStored: !!a.credential,
       loginMasked: a.credential?.loginMasked ?? null,
       balanceWatch: a.watchStartedAt ? { startedAt: a.watchStartedAt, source: a.watchSource, expectedPoints: a.watchExpectedPoints, requestedAt: a.watchRequestedAt } : null,
@@ -329,10 +331,14 @@ export class LoyaltyService {
       if ((dto.expiryPolicyType === 'ACTIVITY' || dto.expiryPolicyType === 'FIXED') && !data.expiryPolicyMonths) throw new BadRequestException('Give the number of months for this rule');
     } else if (dto.expiryPolicyMonths !== undefined) data.expiryPolicyMonths = dto.expiryPolicyMonths;
     if (dto.credentialMode !== undefined) {
-      if (dto.credentialMode === 'SERVER_VAULT' && !a.credential) throw new BadRequestException('Save the sign-in first to keep it on the server');
-      if (dto.credentialMode !== 'SERVER_VAULT' && a.credential) throw new BadRequestException('Remove the stored sign-in first');
-      data.credentialMode = dto.credentialMode;
+      // an older client's "Program e-mails": no live source, e-mails on
+      const mode = dto.credentialMode === 'EMAIL' ? 'MANUAL' : dto.credentialMode;
+      if (dto.credentialMode === 'EMAIL' && dto.emailUpdates === undefined) data.emailUpdates = true;
+      if (mode === 'SERVER_VAULT' && !a.credential) throw new BadRequestException('Save the sign-in first to keep it on the server');
+      if (mode !== 'SERVER_VAULT' && a.credential) throw new BadRequestException('Remove the stored sign-in first');
+      data.credentialMode = mode;
     }
+    if (dto.emailUpdates !== undefined) data.emailUpdates = dto.emailUpdates;
     if (dto.autoLogin === true && !a.credential) throw new BadRequestException('Auto-login needs a stored sign-in');
     if (dto.autoLogin !== undefined) data.autoLogin = dto.autoLogin;
     if (dto.balanceWatch !== undefined) {

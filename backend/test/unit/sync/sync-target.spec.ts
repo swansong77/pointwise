@@ -1,10 +1,12 @@
-import { backoffMs, creditsTarget, loyaltyTarget, MAX_ATTEMPTS, mergeDispatch, offersTarget, statementTarget, TargetState } from '../../../src/domain/sync-target';
+import { backoffMs, creditsTarget, liveSourceOf, loyaltyTarget, MAX_ATTEMPTS, mergeDispatch, offersTarget, refreshPlan, statementTarget, TargetState } from '../../../src/domain/sync-target';
 
 const DAY = 86_400_000;
 const now = new Date('2026-12-06T12:00:00Z');
 const ago = (d: number) => new Date(now.getTime() - d * DAY);
 const loyalty = (over: Partial<Parameters<typeof loyaltyTarget>[0]> = {}) =>
   loyaltyTarget({ program: 'Fixture Rewards', lastObservedAt: ago(40), source: 'EMAIL', nextRefreshAt: ago(1), due: true, conflicts: 0, link: null, mailbox: false, emailRules: false, extensionRefresh: true, accountUrl: 'https://rewards.example.test/account', ...over });
+
+const loyaltyFacts = (): Parameters<typeof loyaltyTarget>[0] => ({ program: 'Fixture Rewards', lastObservedAt: ago(40), source: 'EMAIL', nextRefreshAt: ago(1), due: true, conflicts: 0, link: null, mailbox: false, emailRules: false, extensionRefresh: true, accountUrl: 'https://rewards.example.test/account' });
 
 describe('loyalty targets', () => {
   it('picks the best channel: a sync-service link, then a mailbox with e-mail rules, then the extension, then by hand', () => {
@@ -104,5 +106,39 @@ describe('the remaining paths', () => {
     const needs: TargetState = { status: 'NEEDS_USER', channel: 'EXTENSION', lastSyncedAt: ago(40), lastSource: null, nextSyncAt: null, actionKind: 'OPEN_PAGE', actionText: 'x', actionUrl: null };
     expect(mergeDispatch(needs, { status: 'RUNNING', attempts: 2, lastAttemptAt: ago(1), lastError: 'e' }, now)).toMatchObject({ attempts: 2, lastError: 'e' });
     expect(mergeDispatch(needs, null, now)).toMatchObject({ attempts: 0 });
+  });
+});
+
+describe('the account’s own balance sources', () => {
+  const link = { id: 'l1', remoteLinkId: 'r1', status: 'ACTIVE', notice: null, actionUrl: null };
+  const base = { mailbox: true, emailRules: true, extensionRefresh: true, accountUrl: 'https://program.example' };
+
+  it('maps the stored mode to a live source (EMAIL predates the e-mail toggle)', () => {
+    expect([liveSourceOf('EXTENSION'), liveSourceOf('SERVER_VAULT'), liveSourceOf('MANUAL'), liveSourceOf('EMAIL'), liveSourceOf(undefined)]).toEqual(['EXTENSION', 'SERVER_VAULT', 'NONE', 'NONE', 'EXTENSION']);
+  });
+
+  it('e-mails off never route to the mailbox, however the mailbox is connected', () => {
+    expect(loyalty({ ...base, emailUpdates: false }).channel).toBe('EXTENSION');
+    expect(loyalty({ ...base, emailUpdates: false, liveSource: 'NONE' }).channel).toBe('MANUAL');
+    expect(loyalty({ ...base, emailUpdates: true }).channel).toBe('MAILBOX');
+    expect(loyalty({ ...base, link }).channel).toBe('SYNC_SERVICE');
+    // a stored sign-in is a browser source even where the program has no one-click Refresh
+    expect(loyalty({ ...base, extensionRefresh: false, emailUpdates: false, liveSource: 'SERVER_VAULT' }).channel).toBe('EXTENSION');
+  });
+
+  it('plans every source an account uses, in order', () => {
+    const plan = (o: Partial<Parameters<typeof loyaltyTarget>[0]>) => refreshPlan({ ...loyaltyFacts(), ...base, ...o });
+    // browser + e-mail
+    expect(plan({ liveSource: 'EXTENSION', emailUpdates: true })).toMatchObject({ syncLinkId: null, mailbox: true, extension: { url: 'https://program.example', autoLogin: false, storedSignIn: false }, manualOnly: false });
+    // stored sign-in + e-mail, Auto-login on
+    expect(plan({ liveSource: 'SERVER_VAULT', emailUpdates: true, autoLogin: true })).toMatchObject({ mailbox: true, extension: { autoLogin: true, storedSignIn: true } });
+    // stored sign-in with a PointWise Sync link
+    expect(plan({ liveSource: 'SERVER_VAULT', link })).toMatchObject({ syncLinkId: 'l1' });
+    // e-mail only
+    expect(plan({ liveSource: 'NONE', emailUpdates: true })).toMatchObject({ mailbox: true, extension: null, manualOnly: false });
+    // e-mail on but no mailbox: nothing to read now, still not "by hand"
+    expect(plan({ liveSource: 'NONE', emailUpdates: true, mailbox: false })).toMatchObject({ mailbox: false, mailboxConnected: false, email: true, manualOnly: false });
+    // by hand only
+    expect(plan({ liveSource: 'NONE', emailUpdates: false })).toMatchObject({ syncLinkId: null, mailbox: false, extension: null, manualOnly: true });
   });
 });

@@ -4,6 +4,8 @@ import clsx from 'clsx';
 import Link from 'next/link';
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 import { AddProgramDialog } from '@/components/add-program';
+import { QuickBalance } from '@/components/quick-balance';
+import { sourcesText } from '@/lib/loyalty-catalog';
 import { BrandLogo } from '@/components/brand-logo';
 import { Button, EmptyState, ErrorText, Field, Input, Spinner } from '@/components/ui';
 import { accountText, type AccountsDashboardData, CARD_TOOLS, type ChangeLog, dollars, type DashRow, eventLine, expiryText, filterGroups, OUTCOME_LABEL, type RetryResult, signed, SOURCE_LABEL, statusView, STRIPE, TONE_CLASS } from '@/lib/accounts-dashboard';
@@ -54,6 +56,8 @@ export function AccountsDashboard() {
   const [history, setHistory] = useState<DashRow | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [notes, setNotes] = useState<Record<string, RetryResult>>({});
+  // a by-hand account's Refresh opens its balance field instead
+  const [typing, setTyping] = useState<string | null>(null);
   const pollUntil = useRef(0);
   const cols = useVisibleColumns();
   const path = `/loyalty/dashboard/accounts?tab=${tab}${person ? `&profileId=${person}` : ''}`;
@@ -83,13 +87,19 @@ export function AccountsDashboard() {
     });
   const refreshRow = (r: DashRow) => {
     if (busy.has(r.id)) return;
-    setBusyId(r.id, true);
     setNotes(({ [r.id]: _drop, ...rest }) => rest);
+    // typed in by hand only (no live source, e-mails off, no PointWise Sync): nothing to check, so type it
+    if (byHandOnly(r)) {
+      setTyping(r.id);
+      return;
+    }
+    setBusyId(r.id, true);
     retry.mutate(r.id, {
       onSuccess: (res) => {
-        if (res.dispatched && res.status === 'RUNNING') pollUntil.current = Date.now() + POLL_FOR_MS;
-        // what to do next when nothing could update it unattended, or what the mailbox found
-        if (!res.dispatched || res.channel === 'MAILBOX') setNotes((n) => ({ ...n, [r.id]: res }));
+        if (res.status === 'RUNNING') pollUntil.current = Date.now() + POLL_FOR_MS;
+        if (res.manualOnly) setTyping(r.id);
+        // what each source did (the mailbox's real outcome, PointWise Sync, the program site for the extension)
+        else setNotes((n) => ({ ...n, [r.id]: res }));
       },
       onError: (e) => setNotes((n) => ({ ...n, [r.id]: { dispatched: false, status: null, channel: null, action: null, message: e instanceof Error ? e.message : 'The refresh could not be started.' } })),
       onSettled: () => setBusyId(r.id, false),
@@ -260,6 +270,12 @@ export function AccountsDashboard() {
                         updating={busy.has(r.id)}
                         note={notes[r.id] ?? null}
                         onDismissNote={() => setNotes(({ [r.id]: _drop, ...rest }) => rest)}
+                        typing={typing === r.id}
+                        onTypeIt={() => {
+                          setNotes(({ [r.id]: _drop, ...rest }) => rest);
+                          setTyping(r.id);
+                        }}
+                        onDoneTyping={() => setTyping(null)}
                         onRefresh={() => refreshRow(r)}
                         onHistory={() => setHistory(r)}
                         onToggle={() => toggle(r.id)}
@@ -355,6 +371,11 @@ function MenuItem({ href, onClick, testid, children }: { href?: string; onClick?
   );
 }
 
+const SOURCE_NAME: Record<string, string> = { SYNC_SERVICE: 'PointWise Sync', MAILBOX: 'E-mail', EXTENSION: 'Extension' };
+
+/** No live source, e-mails off and no PointWise Sync link: only the member's typing updates it. */
+const byHandOnly = (r: DashRow) => !!r.sources && r.sources.live === 'NONE' && !r.sources.email && r.sync?.channel !== 'SYNC_SERVICE';
+
 const iconBtn = 'inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-40';
 
 function AccountRow(props: {
@@ -363,12 +384,15 @@ function AccountRow(props: {
   open: boolean;
   updating: boolean;
   note: RetryResult | null;
+  typing: boolean;
+  onDoneTyping: () => void;
   confirming: boolean;
   onToggle: () => void;
   onOk: () => void;
   onHistory: () => void;
   onRefresh: () => void;
   onDismissNote: () => void;
+  onTypeIt: () => void;
 }) {
   const { r, open, updating, note } = props;
   const sv = statusView(r, new Date(), updating);
@@ -382,6 +406,11 @@ function AccountRow(props: {
         {sv.label}
       </span>
       {sv.detail && <span className="ml-1 text-slate-600 sm:ml-0 sm:mt-0.5 sm:block">{sv.detail}</span>}
+      {r.sources && (
+        <span className="ml-1 text-slate-600 sm:ml-0 sm:block" data-testid="row-sources">
+          {sourcesText(r.sources)}
+        </span>
+      )}
       {sv.fix && (
         <Link href={fixHref} className="ml-1 font-medium text-red-800 underline sm:ml-0 sm:mt-0.5 sm:inline-block" title={sv.fix.text}>
           Fix
@@ -459,22 +488,50 @@ function AccountRow(props: {
         <tr className="bg-slate-50" data-testid="refresh-note">
           <td className="p-0" />
           <td colSpan={props.cols - 1} className="px-3 py-2 text-xs text-slate-700">
-            <span className="flex flex-wrap items-center gap-x-3 gap-y-1" role="status">
-              <span>{note.message}</span>
-              {note.action?.url && (
-                <a href={note.action.url} className="font-medium text-brand-700 underline" target={note.action.url.startsWith('http') ? '_blank' : undefined} rel="noreferrer">
-                  Open it
-                </a>
+            <div className="flex items-start gap-3" role="status">
+              {note.results?.length ? (
+                <ul className="space-y-0.5" data-testid="refresh-results">
+                  {note.results.map((x, i) => (
+                    <li key={i} data-source={x.source} className={clsx(x.outcome === 'UPDATED' && 'font-medium text-emerald-800', (x.outcome === 'FAILED' || x.outcome === 'NEEDS_YOU') && 'font-medium text-red-800')}>
+                      <span className="font-medium text-slate-900">{SOURCE_NAME[x.source]}:</span> {x.message}
+                      {x.url && (
+                        <a href={x.url} className="ml-1 font-medium text-brand-700 underline" target={x.url.startsWith('http') ? '_blank' : undefined} rel="noreferrer">
+                          Open
+                        </a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <span>{note.message}</span>
               )}
-              {!note.dispatched && (
-                <Link href={`/loyalty/accounts/${r.id}/edit`} className="font-medium text-brand-700 underline">
-                  Update it by hand
-                </Link>
-              )}
-              <button type="button" onClick={props.onDismissNote} className="ml-auto text-slate-600 hover:text-slate-900" aria-label="Dismiss">
+              <span className="ml-auto flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1">
+                {(note.extension?.url ?? note.action?.url) && (
+                  <a href={(note.extension?.url ?? note.action?.url) as string} className="font-medium text-brand-700 underline" target="_blank" rel="noreferrer" data-testid="open-program">
+                    Open {note.extension?.program ?? 'it'}
+                  </a>
+                )}
+                <button type="button" className="font-medium text-brand-700 underline" onClick={props.onTypeIt}>
+                  Type it in
+                </button>
+                <button type="button" onClick={props.onDismissNote} className="text-slate-600 hover:text-slate-900" aria-label="Dismiss">
+                  ✕
+                </button>
+              </span>
+            </div>
+          </td>
+        </tr>
+      )}
+      {props.typing && (
+        <tr className="bg-slate-50" data-testid="quick-balance-row">
+          <td className="p-0" />
+          <td colSpan={props.cols - 1} className="px-3 py-2">
+            <div className="flex flex-wrap items-end justify-between gap-2">
+              <QuickBalance accountId={r.id} balance={r.balance} unit={r.unit} program={r.programName} autoFocus onDone={props.onDoneTyping} />
+              <button type="button" onClick={props.onDoneTyping} className="text-xs text-slate-600 hover:text-slate-900" aria-label="Close">
                 ✕
               </button>
-            </span>
+            </div>
           </td>
         </tr>
       )}

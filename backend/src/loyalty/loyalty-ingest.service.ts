@@ -162,6 +162,15 @@ export class LoyaltyIngestService {
       else if (o === 'PENDING') result.pending++;
     };
 
+    // the member turned program e-mails off for this account: keep what the e-mail said as history, change nothing
+    if (ctx.sourceType === 'EMAIL' && account.emailUpdates === false) {
+      for (const o of observations) {
+        if (await log(o, o.entity, null, o.field, 'KEPT', 'E-mail updates are off for this account.', undefined)) count('KEPT');
+      }
+      await this.prisma.loyaltySyncRun.update({ where: { id: run.id }, data: { finishedAt: new Date(), observations: result.observations, changes: 0, status: 'OK', detail: { kept: result.kept, duplicates: result.duplicates, emailUpdatesOff: true } as Prisma.InputJsonValue } });
+      return result;
+    }
+
     for (const o of observations) {
       if (o.entity === 'ACCOUNT' && (ACCOUNT_FIELDS as readonly string[]).includes(o.field)) {
         const field = o.field as AccountField;
