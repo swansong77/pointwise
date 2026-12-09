@@ -1,5 +1,5 @@
 import { currencyKind } from '../domain/currency-kind';
-import { canonicalProgramCode, normalizeLast4 } from '../domain/balance-reconciliation';
+import { canonicalProgramCode, normalizeLast4, validateCardIdentityCandidate } from '../domain/balance-reconciliation';
 import { ALIASES } from '../domain/program-catalog';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { LoyaltyEventKind, LoyaltyKind, Prisma } from '@prisma/client';
@@ -214,6 +214,10 @@ export class LoyaltyService {
         id: s.id,
         subType: s.subType,
         cardName: s.cardName,
+        cardProductName: s.cardProductName,
+        cardNickname: s.cardNickname,
+        accountHolderName: s.accountHolderName,
+        providerAccountId: s.providerAccountId,
         last4: s.last4,
         balance: Math.max(0, s.balance),
         pendingBalance: s.pendingBalance,
@@ -411,6 +415,7 @@ export class LoyaltyService {
       const accountId = byProgram.get(key(s.program, s.member));
       if (accountId) subs.push({ accountId, kind: 'STATUS', name: `${s.level} status`, expiresAt: s.expiresAt, daysLeft: s.view.daysLeft });
     }
+    const memberById = new Map(members.map((m) => [m.id, m.nickname]));
     const walletById = new Map(cards.map((w) => [w.id, w]));
     const attachedWalletIds = new Set<string>();
     const attachedKeys = new Set<string>();
@@ -420,11 +425,19 @@ export class LoyaltyService {
         const l4 = normalizeLast4(s.last4);
         if (l4) attachedKeys.add(`${a.id}|${l4}`);
         const w = s.walletCardId ? walletById.get(s.walletCardId) : undefined;
+        const productTitle = w?.card.name ?? s.cardProductName ?? s.cardName;
+        const nickTitle = w?.nickname ?? s.cardNickname ?? null;
+        const holderTitle = s.accountHolderName ?? (w?.profileId ? memberById.get(w.profileId) ?? null : null);
+        const suspect = !w && s.subType === 'CARD' && !validateCardIdentityCandidate(productTitle).ok;
         subs.push({
           id: s.id,
           accountId: a.id,
           kind: 'CARD',
-          name: s.cardName,
+          name: productTitle,
+          cardProductName: productTitle,
+          cardNickname: nickTitle,
+          accountHolderName: holderTitle,
+          suspectIdentity: suspect,
           last4: l4,
           balance: s.balance,
           pendingBalance: s.pendingBalance,
@@ -454,7 +467,11 @@ export class LoyaltyService {
       subs.push({
         accountId: acct.id,
         kind: 'CARD',
-        name: w.nickname ?? w.card.name,
+        name: w.card.name,
+        cardProductName: w.card.name,
+        cardNickname: w.nickname ?? null,
+        accountHolderName: w.profileId ? memberById.get(w.profileId) ?? null : null,
+        suspectIdentity: false,
         last4: w.lastFour,
         balance: null,
         status: 'UNAVAILABLE',

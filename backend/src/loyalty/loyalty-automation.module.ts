@@ -37,6 +37,8 @@ export class CardCaptureDto {
   @ApiPropertyOptional({ enum: ['points', 'miles'] }) @IsOptional() @IsIn(['points', 'miles']) rewardUnit?: 'points' | 'miles';
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) rewardProgramLabel?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) inferredProgramCode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(120) providerAccountId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) accountHolderName?: string;
 }
 
 export class ReviewFieldsDto {
@@ -230,6 +232,8 @@ export class LoyaltyIngestController {
             inferredProgramCode: 'inferredProgramCode' in c ? c.inferredProgramCode : undefined,
             rewardUnit: 'rewardUnit' in c ? c.rewardUnit : undefined,
             rewardProgramLabel: 'rewardProgramLabel' in c ? c.rewardProgramLabel : undefined,
+            providerAccountId: 'providerAccountId' in c ? c.providerAccountId : undefined,
+            accountHolderName: 'accountHolderName' in c ? c.accountHolderName : undefined,
           })),
           member?.id ?? target?.profileId ?? null,
         )

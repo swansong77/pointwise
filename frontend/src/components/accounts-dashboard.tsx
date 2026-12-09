@@ -565,8 +565,21 @@ function AccountRow(props: {
             <tr key={`${r.id}-sub-${n}`} className="bg-slate-50/60 text-xs" data-testid="sub-account">
               <td className="p-0" />
               <td className="py-1.5 pl-12 pr-3 text-slate-800">
-                <span>{s.name}</span>
+                <span>{s.cardProductName ?? s.name}</span>
+                {s.cardNickname && s.cardNickname !== (s.cardProductName ?? s.name) && (
+                  <span className="ml-1.5 text-[11px] text-slate-500">({s.cardNickname})</span>
+                )}
+                {s.accountHolderName && (
+                  <span className="ml-1.5 rounded bg-slate-100 px-1 py-0.5 text-[10px] font-medium text-slate-600">
+                    {s.accountHolderName}
+                  </span>
+                )}
                 {s.cardholder === 'AUTHORIZED_USER' && <span className="ml-1.5 rounded bg-slate-200 px-1 py-0.5 text-[10px] font-medium text-slate-700">AU</span>}
+                {s.suspectIdentity && (
+                  <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                    Needs card match
+                  </span>
+                )}
               </td>
               <td className="hidden px-3 py-1.5 font-mono text-slate-600 xl:table-cell">{s.last4 ? `••${s.last4}` : ''}</td>
               <td className="hidden px-3 py-1.5 text-slate-600 sm:table-cell">

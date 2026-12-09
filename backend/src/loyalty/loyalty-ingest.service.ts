@@ -7,7 +7,7 @@ import { decideUpdate, FieldState, Incoming, refreshConfidence, SOURCE_RELIABILI
 import { ParsedObservation } from '../domain/loyalty-email';
 import { parseConditions } from '../domain/loyalty-conditions';
 import { ALIASES, catalogByCode, codesOf } from '../domain/program-catalog';
-import { canonicalProgramCode, cardExternalKey, matchWalletCard, normalizeLast4, programSubAccountStrategy, reconcileAccountBalance, resolveCardEcosystem, sanitizePoints, WalletCardCandidate } from '../domain/balance-reconciliation';
+import { canonicalProgramCode, cardExternalKey, matchWalletCard, normalizeLast4, programSubAccountStrategy, reconcileAccountBalance, resolveCardEcosystem, sanitizePoints, validateCardIdentityCandidate, WalletCardCandidate } from '../domain/balance-reconciliation';
 
 const ACCOUNT_FIELDS = ['balance', 'pendingBalance', 'lifetimePoints', 'statusLevel', 'statusDeadline', 'expiresAt', 'lastActivityAt'] as const;
 type AccountField = (typeof ACCOUNT_FIELDS)[number];
@@ -27,6 +27,8 @@ export interface SubAccountObservationInput {
   status?: 'ACTIVE' | 'STALE' | 'UNAVAILABLE' | 'ARCHIVED';
   subType?: 'CARD' | 'SUB_POOL' | 'SHARED_MEMBER' | 'PROMO_BUCKET';
   observedAt?: Date;
+  providerAccountId?: string | null;
+  accountHolderName?: string | null;
 }
 
 export interface IngestContext {
@@ -425,7 +427,7 @@ export class LoyaltyIngestService {
     const rawWalletCards = this.prisma.walletCard?.findMany
       ? await this.prisma.walletCard.findMany({
           where: { wallet: { userId }, status: { not: 'CLOSED' } },
-          select: { id: true, profileId: true, lastFour: true, nickname: true, cardholder: true, card: { select: { name: true, currency: { select: { code: true } } } } },
+          select: { id: true, profileId: true, lastFour: true, nickname: true, sourceRef: true, cardholder: true, profile: { select: { nickname: true, firstName: true, lastName: true } }, card: { select: { name: true, currency: { select: { code: true } } } } },
         })
       : [];
     const walletCandidates: Array<WalletCardCandidate & { currencyCode: string | null }> = rawWalletCards.map((w) => ({
@@ -435,11 +437,13 @@ export class LoyaltyIngestService {
       nickname: w.nickname,
       cardholder: w.cardholder,
       cardName: w.card.name,
+      sourceRef: w.sourceRef ?? null,
+      holderName: w.profile?.nickname ?? ([w.profile?.firstName, w.profile?.lastName].filter(Boolean).join(' ') || null),
       currencyCode: w.card.currency?.code ?? null,
     }));
     const groups = new Map<string, SubAccountObservationInput[]>();
     for (const c of cards) {
-      const matched = matchWalletCard(walletCandidates, c.cardName, c.last4, profileId) as (WalletCardCandidate & { currencyCode: string | null }) | null;
+      const matched = matchWalletCard(walletCandidates, c.cardName, c.last4, profileId, c.providerAccountId) as (WalletCardCandidate & { currencyCode: string | null }) | null;
       const targetCode = resolveCardEcosystem({
         inferredProgramCode: c.inferredProgramCode,
         walletCurrencyCode: matched?.currencyCode,
@@ -477,9 +481,13 @@ export class LoyaltyIngestService {
             wallet: { userId: ctx.userId },
             status: { not: 'CLOSED' },
           },
-          select: { id: true, profileId: true, lastFour: true, nickname: true, cardholder: true, card: { select: { name: true, currency: { select: { code: true } } } } },
+          select: { id: true, profileId: true, lastFour: true, nickname: true, sourceRef: true, cardholder: true, profile: { select: { nickname: true, firstName: true, lastName: true } }, card: { select: { name: true, currency: { select: { code: true } } } } },
         })
       : [];
+    const profiles = this.prisma.profile?.findMany
+      ? await this.prisma.profile.findMany({ where: { userId: ctx.userId }, select: { nickname: true, firstName: true, lastName: true } })
+      : [];
+    const holderNames = profiles.flatMap((p) => [p.nickname, p.firstName, p.lastName, [p.firstName, p.lastName].filter(Boolean).join(' ')].filter((x): x is string => Boolean(x)));
     const codeSet = new Set(codes);
     const eligibleWalletCards = rawWalletCards.filter((w) => !w.card.currency?.code || codeSet.has(w.card.currency.code));
     const earningWalletCards = eligibleWalletCards.filter((w) => w.card.currency?.code && codeSet.has(w.card.currency.code));
@@ -490,6 +498,8 @@ export class LoyaltyIngestService {
       nickname: w.nickname,
       cardholder: w.cardholder,
       cardName: w.card.name,
+      sourceRef: w.sourceRef ?? null,
+      holderName: w.profile?.nickname ?? ([w.profile?.firstName, w.profile?.lastName].filter(Boolean).join(' ') || null),
     }));
 
     let cardsUpdated = 0;
@@ -501,17 +511,31 @@ export class LoyaltyIngestService {
         await log(obs, 'CARD', null, 'balance', 'REJECTED', `Rejected negative/invalid balance for ${c.cardName}.`, undefined, `:${extKey}`);
         continue;
       }
-      const matchedCard = matchWalletCard(walletCandidates, c.cardName, c.last4, account.profileId);
+      const identityCheck = validateCardIdentityCandidate(c.cardName, { holderNames: [...holderNames, c.accountHolderName] });
+      if (!identityCheck.ok) {
+        await log(obs, 'CARD', null, 'balance', 'REJECTED', `Rejected suspect card identity "${c.cardName}" (${identityCheck.reason}).`, undefined, `:${extKey}`);
+        continue;
+      }
+      const matchedCard = matchWalletCard(walletCandidates, c.cardName, c.last4, account.profileId, c.providerAccountId);
       const pending = c.pendingBalance != null ? sanitizePoints(c.pendingBalance) : null;
+      const productTitle = (matchedCard?.cardName ?? c.cardName).slice(0, 120);
+      const nickTitle = matchedCard?.nickname?.trim() ? matchedCard.nickname.trim().slice(0, 80) : null;
+      const holderTitle = (matchedCard?.holderName ?? c.accountHolderName)?.trim()?.slice(0, 80) || null;
+      const providerId = (c.providerAccountId ?? matchedCard?.sourceRef)?.trim()?.slice(0, 120) || null;
+      const displayCardName = (nickTitle ?? productTitle).slice(0, 120);
       const upserted = await this.prisma.subAccountBalance.upsert({
         where: { loyaltyAccountId_externalKey: { loyaltyAccountId: account.id, externalKey: extKey } },
         create: {
           userId: ctx.userId,
           loyaltyAccountId: account.id,
           walletCardId: matchedCard?.id ?? null,
+          providerAccountId: providerId,
           subType: c.subType ?? 'CARD',
           externalKey: extKey,
-          cardName: matchedCard?.nickname ?? c.cardName.slice(0, 120),
+          cardName: displayCardName,
+          cardProductName: productTitle,
+          cardNickname: nickTitle,
+          accountHolderName: holderTitle,
           last4: normalizeLast4(c.last4) ?? normalizeLast4(matchedCard?.lastFour) ?? null,
           balance: cleanBalance,
           pendingBalance: pending,
@@ -527,7 +551,11 @@ export class LoyaltyIngestService {
         },
         update: {
           ...(matchedCard ? { walletCardId: matchedCard.id } : {}),
-          cardName: matchedCard?.nickname ?? c.cardName.slice(0, 120),
+          ...(providerId ? { providerAccountId: providerId } : {}),
+          cardName: displayCardName,
+          cardProductName: productTitle,
+          ...(nickTitle !== null ? { cardNickname: nickTitle } : {}),
+          ...(holderTitle !== null ? { accountHolderName: holderTitle } : {}),
           ...(normalizeLast4(c.last4) ? { last4: normalizeLast4(c.last4) } : {}),
           balance: cleanBalance,
           ...(pending !== null ? { pendingBalance: pending } : {}),
@@ -630,6 +658,94 @@ export class LoyaltyIngestService {
       },
       select: { id: true, balance: true, calculatedBalance: true, reportedBalance: true, reconciliationDelta: true, verificationStatus: true, verifiedAt: true },
     });
+  }
+
+  /**
+   * Backfills/repairs historical SubAccountBalance records where raw merchant names or holder names
+   * overwrote card product titles, resolving Priority 1 providerAccountId, Priority 2 last4, and Priority 3 name.
+   */
+  async repairSubAccountIdentities(userId: string) {
+    const [subs, rawWalletCards, profiles] = await Promise.all([
+      this.prisma.subAccountBalance.findMany({
+        where: { userId, subType: 'CARD', active: true },
+        include: {
+          loyaltyAccount: { select: { profileId: true } },
+          walletCard: { include: { card: { select: { name: true } }, profile: { select: { nickname: true, firstName: true, lastName: true } } } },
+        },
+      }),
+      this.prisma.walletCard.findMany({
+        where: { wallet: { userId }, status: { not: 'CLOSED' } },
+        select: { id: true, profileId: true, lastFour: true, nickname: true, sourceRef: true, cardholder: true, profile: { select: { nickname: true, firstName: true, lastName: true } }, card: { select: { name: true } } },
+      }),
+      this.prisma.profile.findMany({ where: { userId }, select: { nickname: true, firstName: true, lastName: true } }),
+    ]);
+
+    const walletCandidates: WalletCardCandidate[] = rawWalletCards.map((w) => ({
+      id: w.id,
+      profileId: w.profileId,
+      lastFour: w.lastFour,
+      nickname: w.nickname,
+      cardholder: w.cardholder,
+      cardName: w.card.name,
+      sourceRef: w.sourceRef ?? null,
+      holderName: w.profile?.nickname ?? ([w.profile?.firstName, w.profile?.lastName].filter(Boolean).join(' ') || null),
+    }));
+    const holderNames = profiles.flatMap((p) => [p.nickname, p.firstName, p.lastName, [p.firstName, p.lastName].filter(Boolean).join(' ')].filter((x): x is string => Boolean(x)));
+
+    let repaired = 0;
+    let flagged = 0;
+    for (const s of subs) {
+      const matched = s.walletCard
+        ? walletCandidates.find((w) => w.id === s.walletCardId) ?? {
+            id: s.walletCard.id,
+            profileId: s.walletCard.profileId,
+            lastFour: s.walletCard.lastFour,
+            nickname: s.walletCard.nickname,
+            cardholder: s.walletCard.cardholder,
+            cardName: s.walletCard.card.name,
+            sourceRef: s.walletCard.sourceRef ?? null,
+            holderName: s.walletCard.profile?.nickname ?? ([s.walletCard.profile?.firstName, s.walletCard.profile?.lastName].filter(Boolean).join(' ') || null),
+          }
+        : matchWalletCard(walletCandidates, s.cardName, s.last4, s.loyaltyAccount.profileId, s.providerAccountId);
+
+      if (matched) {
+        const productTitle = matched.cardName.slice(0, 120);
+        const nickTitle = matched.nickname?.trim()?.slice(0, 80) || null;
+        const displayTitle = (nickTitle ?? productTitle).slice(0, 120);
+        const holderTitle = matched.holderName?.trim()?.slice(0, 80) || s.accountHolderName;
+        const needsUpdate =
+          s.walletCardId !== matched.id ||
+          s.cardProductName !== productTitle ||
+          s.cardNickname !== nickTitle ||
+          s.cardName !== displayTitle ||
+          s.accountHolderName !== holderTitle;
+        if (needsUpdate) {
+          await this.prisma.subAccountBalance.update({
+            where: { id: s.id },
+            data: {
+              walletCardId: matched.id,
+              cardProductName: productTitle,
+              cardNickname: nickTitle,
+              accountHolderName: holderTitle,
+              cardName: displayTitle,
+              last4: normalizeLast4(matched.lastFour) ?? s.last4,
+              lastError: null,
+            },
+          });
+          repaired++;
+        }
+      } else {
+        const check = validateCardIdentityCandidate(s.cardName, { holderNames: [...holderNames, s.accountHolderName] });
+        if (!check.ok && s.status !== 'STALE') {
+          await this.prisma.subAccountBalance.update({
+            where: { id: s.id },
+            data: { status: 'STALE', lastError: 'Suspect card identity: link card in Wallet or recapture.' },
+          });
+          flagged++;
+        }
+      }
+    }
+    return { total: subs.length, repaired, flagged };
   }
 }
 

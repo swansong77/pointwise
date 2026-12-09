@@ -2730,9 +2730,13 @@ model SubAccountBalance {
   userId             String
   loyaltyAccountId   String
   walletCardId       String?
+  providerAccountId  String?                   @db.VarChar(120)
   subType            SubAccountType            @default(CARD)
   externalKey        String                    @db.VarChar(120)
   cardName           String                    @db.VarChar(120)
+  cardProductName    String?                   @db.VarChar(120)
+  cardNickname       String?                   @db.VarChar(80)
+  accountHolderName  String?                   @db.VarChar(80)
   last4              String?                   @db.VarChar(5)
   balance            Int                       @default(0)
   pendingBalance     Int?
@@ -2755,6 +2759,7 @@ model SubAccountBalance {
 
   @@unique([loyaltyAccountId, externalKey])
   @@index([userId, loyaltyAccountId, active])
+  @@index([userId, providerAccountId])
   @@index([walletCardId])
 }
 

@@ -54,6 +54,10 @@ export interface SubAccount {
   lastError?: string | null;
   walletCardId?: string | null;
   cardholder?: string | null;
+  cardProductName?: string | null;
+  cardNickname?: string | null;
+  accountHolderName?: string | null;
+  suspectIdentity?: boolean;
 }
 
 export interface DashRow {

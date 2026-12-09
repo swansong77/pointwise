@@ -106,6 +106,10 @@ export interface SubAccountInput {
   lastError?: string | null;
   walletCardId?: string | null;
   cardholder?: string | null;
+  cardProductName?: string | null;
+  cardNickname?: string | null;
+  accountHolderName?: string | null;
+  suspectIdentity?: boolean;
 }
 
 export interface Member {
@@ -234,6 +238,10 @@ export function buildAccountsDashboard(i: BuildInput) {
         lastError: s.lastError ?? null,
         walletCardId: s.walletCardId ?? null,
         cardholder: s.cardholder ?? null,
+        cardProductName: s.cardProductName ?? null,
+        cardNickname: s.cardNickname ?? null,
+        accountHolderName: s.accountHolderName ?? null,
+        suspectIdentity: Boolean(s.suspectIdentity),
       })),
     };
   };

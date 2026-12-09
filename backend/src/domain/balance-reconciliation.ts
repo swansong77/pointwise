@@ -107,33 +107,101 @@ export interface WalletCardCandidate {
   nickname: string | null;
   cardholder: string;
   cardName: string;
+  sourceRef?: string | null;
+  holderName?: string | null;
+}
+
+export type CardIdentityFailureReason =
+  | 'GENERIC_LABEL'
+  | 'MERCHANT_OR_TRANSACTION'
+  | 'HOLDER_NAME'
+  | 'INVALID_FORMAT';
+
+const GENERIC_NON_CARD_RE = /^(?:total|combined|all|hi|hello|welcome|mr\.?|ms\.?|mrs\.?|account|balance|available|rewards|points|miles|summary|statement|payment|minimum due|activity|transactions?|recent activity)$/i;
+const MERCHANT_TOKEN_RE = /\b(?:wal[-\s]?mart|sam'?s\s*club|costco|amazon(?:\.com)?|amzn|target|shell|exxon|chevron|mobil|sunoco|bp|starbucks|dunkin|mcdonald'?s|chipotle|home\s*depot|lowe'?s|best\s*buy|whole\s*foods|trader\s*joe'?s|kroger|publix|safeway|albertsons|cvs|walgreens|rite\s*aid|uber(?:\s*eats)?|lyft|doordash|grubhub|instacart|netflix|spotify|hulu|disney\+?|apple\.com|google\s*\*|paypal\s*\*|sq\s*\*|tst\*|sp\s+[a-z]|pos\s+|ach\s+|purchase|merchant|earning\s+on)\b/i;
+const CARD_PRODUCT_KEYWORD_RE = /\b(?:card|visa|mastercard|amex|american\s+express|chase|sapphire|freedom|ink|citi|strata|diamond|simplicity|costco\s+anywhere|custom\s+cash|double\s+cash|thankyou|aadvantage|capital\s+one|venture|quicksilver|savor|spark|wells\s+fargo|autograph|active\s+cash|reflect|attune|bilt|bank\s+of\s+america|customized\s+cash|unlimited\s+cash|premium\s+rewards|us\s+bank|altitude|discover|reserve|preferred|unlimited|flex|select|elite|premier|business|world|explorer|quest|club|united|delta|skymiles|bonvoy|honors|hyatt|ihg|one\s+rewards|southwest|alaska|jetblue|aeroplan)\b/i;
+const TX_ROW_DATE_OR_MONEY_RE = /(?:\$\s*\d[\d,]*\.\d{2}|\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])(?:\/\d{2,4})?\b|\+\s*\d[\d,]*\s*(?:pts|points?|miles?)\b)/i;
+
+/**
+ * Validates whether a captured card name looks like a real card product rather than a merchant,
+ * transaction row, generic label, or household/account-holder surname.
+ */
+export function validateCardIdentityCandidate(
+  rawCardName: string | null | undefined,
+  opts: { holderNames?: Array<string | null | undefined>; rawContext?: string | null } = {},
+): { ok: true } | { ok: false; reason: CardIdentityFailureReason } {
+  const name = (rawCardName ?? '').replace(/\s+/g, ' ').trim();
+  if (name.length < 3) return { ok: false, reason: 'INVALID_FORMAT' };
+  if (GENERIC_NON_CARD_RE.test(name)) return { ok: false, reason: 'GENERIC_LABEL' };
+
+  const hasCardKeyword = CARD_PRODUCT_KEYWORD_RE.test(name);
+  if (MERCHANT_TOKEN_RE.test(name) && !/costco\s+anywhere|amazon\s+prime\s+(?:visa|rewards|store)|target\s+circle\s+card|walmart\s+(?:rewards|onepay)/i.test(name)) {
+    return { ok: false, reason: 'MERCHANT_OR_TRANSACTION' };
+  }
+  if (opts.rawContext && TX_ROW_DATE_OR_MONEY_RE.test(opts.rawContext) && !hasCardKeyword) {
+    return { ok: false, reason: 'MERCHANT_OR_TRANSACTION' };
+  }
+
+  const normalizedName = name.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!hasCardKeyword) {
+    const holderTokens = new Set<string>();
+    for (const h of opts.holderNames ?? []) {
+      const clean = (h ?? '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!clean) continue;
+      if (clean.length >= 3) holderTokens.add(clean);
+      for (const part of clean.split(' ')) {
+        if (part.length >= 3) holderTokens.add(part);
+      }
+    }
+    if (holderTokens.has(normalizedName)) return { ok: false, reason: 'HOLDER_NAME' };
+    // Bare single-token uppercase strings (e.g. "JANG", "SMITH") without card keywords are not card product names
+    const words = normalizedName.split(' ').filter(Boolean);
+    if (words.length <= 1) return { ok: false, reason: 'HOLDER_NAME' };
+  }
+
+  return { ok: true };
 }
 
 /**
  * Matches a captured card reading against the user's wallet cards without hardcoding card names.
- * Exact last-4 digits take precedence; when omitted or ambiguous, falls back to normalized product tokens.
+ * Priority 1: issuer/provider account ID (`sourceRef`)
+ * Priority 2: exact last-4 digits (disambiguated by profile + normalized product title)
+ * Priority 3: authoritative card product name (rejected if candidate fails identity validation)
  */
 export function matchWalletCard(
   walletCards: WalletCardCandidate[],
   cardName: string,
   last4: string | null | undefined,
   profileId?: string | null,
+  providerAccountId?: string | null,
 ): WalletCardCandidate | null {
   const scoped = profileId
     ? walletCards.filter((w) => w.profileId === profileId || (w.profileId == null && walletCards.length === 1))
     : walletCards;
   const pool = scoped.length ? scoped : walletCards;
+
+  // Priority 1: Internal provider / issuer account ID
+  const pid = (providerAccountId ?? '').trim();
+  if (pid) {
+    const byPid = pool.filter((w) => w.sourceRef && w.sourceRef.trim() === pid);
+    if (byPid.length === 1) return byPid[0];
+  }
+
+  // Priority 2: Last 4/5 digits
   const d = normalizeLast4(last4);
   if (d) {
     const byDigits = pool.filter((w) => normalizeLast4(w.lastFour) === d);
     if (byDigits.length === 1) return byDigits[0];
     if (byDigits.length > 1) {
       const target = slugCardName(cardName);
-      const exact = byDigits.find((w) => slugCardName(w.nickname ?? w.cardName) === target);
+      const exact = byDigits.find((w) => slugCardName(w.cardName) === target || slugCardName(w.nickname ?? '') === target);
       if (exact) return exact;
       return byDigits[0];
     }
   }
+
+  // Priority 3: Normalized product tokens (never match merchants or holder names by name)
+  if (!validateCardIdentityCandidate(cardName).ok) return null;
   const tokens = slugCardName(cardName).split('-').filter((t) => t.length > 2 && !['chase', 'card', 'citi', 'amex', 'capital', 'one', 'wells', 'fargo'].includes(t));
   if (!tokens.length) return null;
   const matches = pool.filter((w) => {

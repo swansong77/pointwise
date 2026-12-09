@@ -7,7 +7,7 @@
  * against real program emails or pages, so every rule carries `verified: false`, the output says so, and a
  * rule that does not match produces nothing rather than a guess. Message bodies are never stored.
  */
-import { inferProgramCodeFromLabel } from './balance-reconciliation';
+import { inferProgramCodeFromLabel, validateCardIdentityCandidate } from './balance-reconciliation';
 import { parseOfferDate } from './offer-import';
 
 export const LOYALTY_PARSER_VERSION = 'loyalty-email/1';
@@ -207,17 +207,20 @@ export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
       .replace(/^(?:card|account|product|rewards?|selected|switch\s+to)\s*[:\-]\s*/i, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!cardName || cardName.length < 3 || noiseRe.test(cardName)) continue;
+    if (!validateCardIdentityCandidate(cardName, { rawContext: m[0] }).ok) continue;
     const last4 = m[2];
     const balance = toInt(m[3]);
     if (!Number.isFinite(balance) || balance < 0) continue;
     const inferred = inferProgramCodeFromLabel(`${m[0]} ${cardName}`);
-    out.set(`${last4}:${cardName.toLowerCase()}`, {
-      cardName,
-      last4,
-      balance,
-      ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : {}),
-    });
+    const existing = out.get(last4);
+    if (!existing) {
+      out.set(last4, {
+        cardName,
+        last4,
+        balance,
+        ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : {}),
+      });
+    }
   }
   return [...out.values()];
 }
