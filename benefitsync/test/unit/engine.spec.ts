@@ -128,31 +128,36 @@ const cards: CardView[] = [
 
 describe('household optimization', () => {
   it('benefit left + added offer + points, with the reason written out', () => {
-    const r = optimize({ merchant: 'Uber', category: 'rideshare', amountCents: 4000 }, cards);
+    const r = optimize({ merchant: 'Uber', category: 'rideshare', amountCents: 4000 }, cards, now);
     expect(r[0]).toMatchObject({ cardId: 'plat', benefit: { name: 'Uber Cash', cents: 1500, needsEnrollment: false }, offer: { id: 'o1', needsAdding: true } });
     expect(r[0].reason).toMatch(/^Use Alex's Amex Platinum ··1001: \$15 Uber Cash left \+ \$5 offer "Spend \$30, get \$5 back" \(add it first\) \+ 1x points/);
     expect(r[1]).toMatchObject({ cardId: 'gold', offer: { needsAdding: false } });
     expect(r.map((x) => x.cardId)).toEqual(['plat', 'gold', 'csr']);
   });
   it('earn rates decide when no benefit or offer applies; ties prefer fewer steps', () => {
-    const dine = optimize({ merchant: 'Corner Bistro', category: 'dining', amountCents: 10000 }, cards);
+    const dine = optimize({ merchant: 'Corner Bistro', category: 'dining', amountCents: 10000 }, cards, now);
     expect(dine[0].cardId).toBe('gold');
     expect(dine[0].benefit).toMatchObject({ name: 'Resy dining credit', needsEnrollment: true });
     expect(dine[0].reason).toContain('(enroll first)');
-    const travel = optimize({ merchant: 'Some Airline', kind: 'TRAVEL', amountCents: 50000 }, [cards[2]]);
+    const travel = optimize({ merchant: 'Some Airline', kind: 'TRAVEL', amountCents: 50000 }, [cards[2]], now);
     expect(travel[0].earnCents).toBe(Math.round(500 * 3 * 1.5));
-    const unknown = optimize({ merchant: 'x', amountCents: 1000 }, [{ ...cards[2], product: 'UNKNOWN' }]);
+    const unknown = optimize({ merchant: 'x', amountCents: 1000 }, [{ ...cards[2], product: 'UNKNOWN' }], now);
     expect(unknown[0].earnCents).toBe(10);
     const tie = optimize({ merchant: 'Uber', amountCents: 3000 }, [
       { ...cards[0], id: 'a', benefits: [], offers: [{ ...cards[0].offers[0], state: 'AVAILABLE' }] },
       { ...cards[0], id: 'b', benefits: [], offers: [{ ...cards[0].offers[0], state: 'ADDED' }] },
-    ]);
+    ], now);
     expect(tie[0].cardId).toBe('b');
     // on one card: the bigger offer wins; at equal value the added one
     const two = optimize({ merchant: 'Uber', amountCents: 5000 }, [
       { ...cards[0], benefits: [], offers: [{ ...cards[0].offers[0], id: 'small', rewardCents: 300 }, { ...cards[0].offers[0], id: 'big-available', rewardCents: 900 }, { ...cards[0].offers[0], id: 'big-added', state: 'ADDED', rewardCents: 900 }, { ...cards[0].offers[0], id: 'too-much', spendCents: 9000 }] },
-    ]);
+    ], now);
     expect(two[0].offer).toMatchObject({ id: 'big-added', needsAdding: false });
+    // expired offers are excluded even before the daily scan transitions their state
+    const expiredOnly = optimize({ merchant: 'Uber', amountCents: 5000 }, [
+      { ...cards[0], benefits: [], offers: [{ ...cards[0].offers[0], state: 'ADDED', expiresAt: D('2026-11-20') }] },
+    ], now);
+    expect(expiredOnly[0].offer).toBeNull();
   });
 });
 

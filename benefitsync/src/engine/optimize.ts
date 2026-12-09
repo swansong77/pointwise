@@ -50,7 +50,7 @@ const merchantMatch = (offerMerchant: string, merchant: string) => {
 };
 const CATEGORY_OF_KIND: Partial<Record<PurposeKind, string>> = { TRAVEL: 'travel', SUBSCRIPTION: 'subscription' };
 
-export function optimize(input: OptimizeInput, cards: readonly CardView[]): Option[] {
+export function optimize(input: OptimizeInput, cards: readonly CardView[], now = new Date()): Option[] {
   const category = input.category ?? CATEGORY_OF_KIND[input.kind ?? 'PURCHASE'] ?? null;
   const out: Option[] = [];
   for (const c of cards) {
@@ -58,9 +58,9 @@ export function optimize(input: OptimizeInput, cards: readonly CardView[]): Opti
     const bens = c.benefits.filter((b) => b.remainingCents > 0 && appliesTo(b.definition, input.merchant, category));
     const ben = bens.sort((a, b) => Math.min(b.remainingCents, input.amountCents) - Math.min(a.remainingCents, input.amountCents))[0];
     const benCents = ben ? Math.min(ben.remainingCents, input.amountCents) : 0;
-    // offer: added beats available at equal value
+    // offer: added beats available at equal value; exclude offers already past expiresAt
     const offs = c.offers
-      .filter((o) => (o.state === 'ADDED' || o.state === 'AVAILABLE') && merchantMatch(o.merchant, input.merchant))
+      .filter((o) => (o.state === 'ADDED' || o.state === 'AVAILABLE') && (!o.expiresAt || o.expiresAt > now) && merchantMatch(o.merchant, input.merchant))
       .map((o) => ({ o, cents: offerValue(o, input.amountCents), added: o.state === 'ADDED' }))
       .filter((x) => x.cents > 0)
       .sort((a, b) => b.cents - a.cents || Number(b.added) - Number(a.added));

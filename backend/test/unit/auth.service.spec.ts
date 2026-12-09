@@ -1,9 +1,20 @@
 import { ConflictException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
+import { generateKeyPairSync, JsonWebKey, sign as cryptoSign } from 'crypto';
 import { AuthService, sha256 } from '../../src/auth/auth.service';
+import { OAuthVerifierService } from '../../src/auth/oauth-verify';
 import { TooManySignInAttempts } from '../../src/auth/login-throttle.service';
 import { configMock, createPrismaMock, PrismaMock } from './prisma-mock';
+
+const oauthKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const oauthJwk = { ...(oauthKeys.publicKey.export({ format: 'jwk' }) as JsonWebKey), kid: 'test-k1', alg: 'RS256', use: 'sig' };
+function makeGoogleIdToken(sub: string, email: string): string {
+  const head = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'test-k1' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ iss: 'https://accounts.google.com', aud: 'g-test-client', sub, email, email_verified: true, exp: Math.floor(Date.now() / 1000) + 300 })).toString('base64url');
+  const sig = cryptoSign('sha256', Buffer.from(`${head}.${body}`), oauthKeys.privateKey).toString('base64url');
+  return `${head}.${body}.${sig}`;
+}
 
 describe('AuthService', () => {
   let prisma: PrismaMock;
@@ -20,7 +31,9 @@ describe('AuthService', () => {
     throttle = { assertMayTry: jest.fn().mockResolvedValue(undefined), recordFailure: jest.fn().mockResolvedValue({ failures: 1, waitSec: 0 }), clear: jest.fn(), notifyAt: 10 };
     notifications = { notify: jest.fn().mockResolvedValue({}) };
     twoFactor = { isEnabled: jest.fn().mockResolvedValue(false), verify: jest.fn() };
-    svc = new AuthService(prisma as never, new JwtService({}), configMock() as never, mail as never, throttle as never, notifications as never, twoFactor as never, {} as never);
+    const cfg = configMock({ GOOGLE_CLIENT_ID: 'g-test-client' });
+    const verifier = new OAuthVerifierService(cfg as never, jest.fn().mockResolvedValue({ keys: [oauthJwk], maxAgeSec: 300 }));
+    svc = new AuthService(prisma as never, new JwtService({}), cfg as never, mail as never, throttle as never, notifications as never, twoFactor as never, {} as never, verifier);
     prisma.refreshToken.create.mockResolvedValue({});
     prisma.analyticsEvent.create.mockResolvedValue({});
     user.passwordHash = await argon2.hash('correct-horse-1', { type: argon2.argon2id });
@@ -117,11 +130,14 @@ describe('AuthService', () => {
       expect(prisma.refreshToken.create.mock.calls[0][0].data.familyId).toBe('fam');
       expect(prisma.refreshToken.update.mock.calls[0][0].data.revokedAt).toBeInstanceOf(Date);
     });
-    it('detects reuse and revokes the family', async () => {
+    it('detects reuse, revokes the family, audits, and notifies the owner', async () => {
       prisma.refreshToken.findUnique.mockResolvedValue(stored({ revokedAt: new Date() }));
       prisma.refreshToken.updateMany.mockResolvedValue({ count: 2 });
+      prisma.auditLog.create.mockResolvedValue({});
       await expect(svc.refresh('reused')).rejects.toThrow('reuse');
       expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { familyId: 'fam', revokedAt: null } }));
+      expect(prisma.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ actorId: 'u1', action: 'auth.refresh.reuse-detected' }) }));
+      expect(notifications.notify).toHaveBeenCalledWith('u1', 'SYSTEM', expect.stringContaining('Suspicious'), expect.any(String), '/settings');
     });
     it('rejects unknown and expired tokens', async () => {
       prisma.refreshToken.findUnique.mockResolvedValueOnce(null);
@@ -142,10 +158,13 @@ describe('AuthService', () => {
   });
 
   describe('oauthExchange', () => {
-    const dto = { provider: 'google' as const, providerAccountId: 'g-1', email: 'a@b.co', name: 'A' };
+    const dto = { provider: 'google' as const, providerAccountId: 'g-1', email: 'a@b.co', name: 'A', idToken: makeGoogleIdToken('g-1', 'a@b.co') };
     it('rejects a bad internal secret', async () => {
       await expect(svc.oauthExchange(dto, 'wrong')).rejects.toBeInstanceOf(ForbiddenException);
       await expect(svc.oauthExchange(dto, undefined)).rejects.toBeInstanceOf(ForbiddenException);
+    });
+    it('rejects an invalid or mismatched idToken even with a valid internal secret', async () => {
+      await expect(svc.oauthExchange({ ...dto, idToken: makeGoogleIdToken('other-sub', 'a@b.co') }, 'internal-secret-for-tests')).rejects.toBeInstanceOf(UnauthorizedException);
     });
     it('logs in an existing linked account', async () => {
       prisma.oAuthAccount.findUnique.mockResolvedValue({ user });

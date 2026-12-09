@@ -102,7 +102,8 @@ export class BenefitController {
   @HttpCode(200)
   async optimize(@R() req: Req, @Param('id') id: string, @Body() body: unknown) {
     const b = parse(z.object({ merchant: z.string().min(1).max(120), category: z.string().max(40).nullable().optional(), amountCents: z.number().int().positive().max(100_000_00), kind: z.enum(['PURCHASE', 'SUBSCRIPTION', 'TRAVEL', 'EXPENSE', 'MERCHANT']).optional() }), body);
-    const options = optimize(b, await this.cardViews(tenantOf(req), id, new Date()));
+    const now = new Date();
+    const options = optimize(b, await this.cardViews(tenantOf(req), id, now), now);
     return { best: options[0] ?? null, options };
   }
 

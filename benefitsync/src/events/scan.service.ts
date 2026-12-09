@@ -28,12 +28,16 @@ export class ScanService {
     for (const card of cards) {
       n += await this.prisma.$transaction(async (tx) => {
         let k = 0;
-        const { created } = await this.warehouse.ensureInstances(tx, card, now);
-        for (const inst of created) {
-          const prev = await tx.benefitInstance.findFirst({ where: { cardId: card.id, definitionId: inst.definitionId, periodStart: { lt: inst.periodStart } }, orderBy: { periodStart: 'desc' } });
-          if (!prev) continue;
-          if (prev.status !== 'USED') await tx.benefitInstance.update({ where: { id: prev.id }, data: { status: 'EXPIRED' } });
-          if (await this.outbox.enqueue(tx, { tenantId: card.tenantId, memberId: card.memberId, subject: cardSubject(card), linkId: null, tier: null, reliability: null, type: 'BenefitReset', dedupeKey: `BenefitReset:${inst.id}`, observations: [], detail: { ...instanceDetail(inst), previous: { instanceId: prev.id, usedCents: prev.usedCents, valueCents: prev.valueCents, lostCents: Math.max(0, prev.valueCents - prev.usedCents) } }, now })) k++;
+        const { instances } = await this.warehouse.ensureInstances(tx, card, now);
+        const expired = await tx.benefitInstance.findMany({
+          where: { cardId: card.id, periodEnd: { lte: now }, status: { in: ['AVAILABLE', 'PARTIAL'] } },
+          orderBy: { periodStart: 'desc' },
+        });
+        for (const prev of expired) {
+          await tx.benefitInstance.update({ where: { id: prev.id }, data: { status: 'EXPIRED' } });
+          const cur = instances.find((i) => i.definitionId === prev.definitionId);
+          if (!cur) continue;
+          if (await this.outbox.enqueue(tx, { tenantId: card.tenantId, memberId: card.memberId, subject: cardSubject(card), linkId: null, tier: null, reliability: null, type: 'BenefitReset', dedupeKey: `BenefitReset:${cur.id}`, observations: [], detail: { ...instanceDetail(cur), previous: { instanceId: prev.id, usedCents: prev.usedCents, valueCents: prev.valueCents, lostCents: Math.max(0, prev.valueCents - prev.usedCents) } }, now })) k++;
         }
         return k;
       });

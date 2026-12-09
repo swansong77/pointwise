@@ -9,7 +9,7 @@ TSC_PACKAGES  := backend frontend sync-platform loyaltysync benefitsync
 
 .PHONY: help setup doctor up up-fast status down reset infra dev-api dev-web dev-worker dev-scheduler dev-notification \
         build test test-cov test-integration test-runner test-docker test-e2e test-cypress lint typecheck check \
-        db-migrate db-seed db-reset db-studio sync-copy sync-check send-test-alert logs \
+        db-migrate db-seed db-reset db-studio prisma-sync prisma-check sync-copy sync-check send-test-alert logs \
         test-deploy server-prep promote
 
 help: ## list the commands
@@ -59,7 +59,7 @@ build: ## build the API, the web app, both sync services and PointWise Sync
 typecheck: ## tsc --noEmit in every package (what each package's `npm run lint` does)
 	@set -e; for p in $(TSC_PACKAGES); do echo "== $$p"; (cd $$p && npm run -s lint); done
 	cd sync-runner && npx tsc -p tsconfig.json --noEmit
-lint: typecheck sync-check ## type check plus the sync-platform copy check (there is no ESLint in this repository)
+lint: typecheck sync-check prisma-check ## type check plus sync-platform and Prisma schema copy checks (there is no ESLint in this repository)
 test: ## unit tests in every package (no database needed)
 	@set -e; for p in $(UNIT_PACKAGES); do echo "== $$p"; (cd $$p && npm test --silent); done
 test-cov: ## unit tests with coverage
@@ -95,6 +95,10 @@ db-reset: ## DELETE the API's development database and recreate it with sample d
 	$(MAKE) db-migrate db-seed
 
 ## Sync services
+prisma-sync: ## copy canonical backend/prisma/schema.prisma to database/schema.prisma
+	cd backend && npm run -s prisma:sync
+prisma-check: ## check database/schema.prisma matches backend/prisma/schema.prisma
+	diff -u backend/prisma/schema.prisma database/schema.prisma
 sync-copy: ## copy sync-platform into loyaltysync, benefitsync and sync-runner after editing it
 	cd sync-platform && npm run sync:all
 sync-check: ## check the copies are current

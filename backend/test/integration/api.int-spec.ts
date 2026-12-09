@@ -1,6 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { api, bearer, createApp, login, register, uniqueEmail } from './helpers';
+import { api, bearer, createApp, login, makeTestGoogleIdToken, register, uniqueEmail } from './helpers';
 
 const V = '/api/v1';
 let app: INestApplication;
@@ -66,9 +66,12 @@ describe('auth', () => {
     await api(app).get(`${V}/me`).set(bearer('garbage')).expect(401);
   });
 
-  it('oauth exchange requires the internal secret', async () => {
-    const body = { provider: 'google', providerAccountId: `g-${Date.now()}`, email: uniqueEmail('oauth'), name: 'O' };
+  it('oauth exchange requires the internal secret and a valid idToken', async () => {
+    const sub = `g-${Date.now()}`;
+    const email = uniqueEmail('oauth');
+    const body = { provider: 'google', providerAccountId: sub, email, name: 'O', idToken: makeTestGoogleIdToken(sub, email) };
     await api(app).post(`${V}/auth/oauth`).send(body).expect(403);
+    await api(app).post(`${V}/auth/oauth`).set('x-internal-secret', process.env.INTERNAL_API_SECRET as string).send({ ...body, idToken: 'bad.jwt.token-0123456789' }).expect(401);
     const ok = await api(app).post(`${V}/auth/oauth`).set('x-internal-secret', process.env.INTERNAL_API_SECRET as string).send(body).expect(200);
     expect(ok.body.user.email).toBe(body.email);
     // second time logs into the same account

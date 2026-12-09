@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
@@ -12,6 +12,7 @@ import { AcceptInviteDto, OAuthExchangeDto, RegisterDto } from './dto/auth.dto';
 import { LoginThrottleService } from './login-throttle.service';
 import { TwoFactorService } from './two-factor.service';
 import { PasskeyService } from './passkey.service';
+import { OAuthVerifierService } from './oauth-verify';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MEMBER_HOME } from '../domain/member-access';
@@ -54,6 +55,7 @@ export class AuthService {
     private readonly notifications: NotificationsService,
     private readonly twoFactor: TwoFactorService,
     private readonly passkeys: PasskeyService,
+    @Optional() private readonly oauthVerifier?: OAuthVerifierService,
   ) {}
 
   private get accessTtl(): number {
@@ -212,6 +214,8 @@ export class AuthService {
     if (!isTrustedInternal(internalSecret, expected)) {
       throw new ForbiddenException('Invalid internal secret');
     }
+    const verifier = this.oauthVerifier ?? new OAuthVerifierService(this.config);
+    await verifier.verify(dto.provider, dto.idToken, { sub: dto.providerAccountId, email: dto.email });
     const account = await this.prisma.oAuthAccount.findUnique({
       where: { provider_providerAccountId: { provider: dto.provider, providerAccountId: dto.providerAccountId } },
       include: { user: true },
@@ -252,6 +256,16 @@ export class AuthService {
         data: { revokedAt: new Date() },
       });
       this.logger.warn(`Refresh token reuse detected for user ${stored.userId}; family revoked`);
+      await this.prisma.auditLog.create({
+        data: { actorId: stored.userId, action: 'auth.refresh.reuse-detected', entity: 'RefreshToken', entityId: stored.familyId },
+      }).catch(() => undefined);
+      await this.notifications.notify(
+        stored.userId,
+        'SYSTEM',
+        'Suspicious sign-in activity detected',
+        'A previously used session token was replayed, so all sessions in that sign-in family were signed out. Review your active sessions and change your password if this was not you.',
+        '/settings',
+      ).catch(() => undefined);
       throw new UnauthorizedException('Refresh token reuse detected');
     }
     if (stored.expiresAt.getTime() < Date.now() || stored.user.deletedAt) {

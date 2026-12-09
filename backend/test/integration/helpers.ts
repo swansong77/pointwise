@@ -1,11 +1,31 @@
 import { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
+import { generateKeyPairSync, JsonWebKey, sign as cryptoSign } from 'crypto';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
+import { OAuthVerifierService } from '../../src/auth/oauth-verify';
 import { configureApp } from '../../src/bootstrap';
 
+const intOauthKeys = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const intOauthJwk = { ...(intOauthKeys.publicKey.export({ format: 'jwk' }) as JsonWebKey), kid: 'int-k1', alg: 'RS256', use: 'sig' };
+
+export function makeTestGoogleIdToken(sub: string, email: string): string {
+  const head = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'int-k1' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ iss: 'https://accounts.google.com', aud: process.env.GOOGLE_CLIENT_ID || 'int-google-client', sub, email, email_verified: true, exp: Math.floor(Date.now() / 1000) + 300 })).toString('base64url');
+  const sig = cryptoSign('sha256', Buffer.from(`${head}.${body}`), intOauthKeys.privateKey).toString('base64url');
+  return `${head}.${body}.${sig}`;
+}
+
 export async function createApp(): Promise<INestApplication> {
-  const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  process.env.GOOGLE_CLIENT_ID ??= 'int-google-client';
+  const mod = await Test.createTestingModule({ imports: [AppModule] })
+    .overrideProvider(OAuthVerifierService)
+    .useFactory({
+      inject: [ConfigService],
+      factory: (cfg: ConfigService) => new OAuthVerifierService(cfg, async () => ({ keys: [intOauthJwk], maxAgeSec: 300 })),
+    })
+    .compile();
   const app = mod.createNestApplication({ logger: ['error'], forceCloseConnections: true });
   configureApp(app);
   await app.init();

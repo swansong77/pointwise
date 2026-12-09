@@ -1,5 +1,6 @@
 import { BullModule, InjectQueue, Processor, WorkerHost } from "@nestjs/bullmq";
 import { OfferAutomationCoreModule } from '../offer-automation/offer-automation.module';
+import { OfferSyncService } from '../offer-automation/offer-sync.service';
 import { DataJobsModule } from '../data/data.module';
 import { SyncStatusCoreModule } from '../sync-status/sync-status.module';
 import {
@@ -114,10 +115,17 @@ const JobNameEnum = Object.fromEntries(JOB_NAMES.map((n) => [n, n])) as Record<
 
 @Processor(JOB_QUEUE)
 export class JobsProcessor extends WorkerHost {
-  constructor(private readonly jobs: JobsService) {
+  constructor(
+    private readonly jobs: JobsService,
+    private readonly offerSync: OfferSyncService,
+  ) {
     super();
   }
   async process(job: Job): Promise<unknown> {
+    if (job.name === 'offer-sync-batch') {
+      const data = (job.data ?? {}) as { runIds?: string[]; override?: boolean };
+      return this.offerSync.processBatch(Array.isArray(data.runIds) ? data.runIds : [], { override: data.override === true });
+    }
     return this.jobs.run(job.name as JobName);
   }
 }

@@ -44,6 +44,10 @@ export class OAuthExchangeDto {
 
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80)
   name?: string;
+
+  @ApiProperty({ description: 'Signed OIDC id_token issued by Google or Apple' })
+  @IsString() @MinLength(20) @MaxLength(8192)
+  idToken: string;
 }
 
 export class ForgotPasswordDto {

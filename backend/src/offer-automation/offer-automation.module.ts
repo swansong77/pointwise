@@ -1,3 +1,4 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, ParseUUIDPipe, Post, Put, Query, Req, UnauthorizedException } from '@nestjs/common';
 import { ApiBearerAuth, ApiExcludeController, ApiTags } from '@nestjs/swagger';
 import { Request } from 'express';
@@ -148,7 +149,7 @@ export class OfferExtensionController {
 }
 
 @Module({
-  imports: [NotificationsModule],
+  imports: [NotificationsModule, BullModule.registerQueue({ name: 'pointwise-jobs' })],
   providers: [OfferSyncService, EnrollmentService, OfferAutomationService, OfferAutomationJobs, { provide: CONNECTORS, useFactory: defaultRegistry }, BenefitSyncClient, BenefitSyncRemote, { provide: OFFER_REMOTE, useExisting: BenefitSyncRemote }],
   exports: [OfferSyncService, EnrollmentService, OfferAutomationService, OfferAutomationJobs],
 })

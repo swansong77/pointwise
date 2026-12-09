@@ -162,7 +162,11 @@ export class BenefitWarehouse {
     const exists = await tx.benefitUsageEvent.findUnique({ where: { instanceId_evidenceHash: { instanceId: inst.id, evidenceHash: evidence } } });
     if (exists) return { changes, events };
     await tx.benefitUsageEvent.create({ data: { instanceId: inst.id, amountCents: c.amountCents, source: SOURCE[ctx.tier], reliability: ctx.reliability, observedAt: o.observedAt, evidenceHash: evidence, note: `statement credit: ${c.merchant}`.slice(0, 200) } });
-    const used = inst.usedCents + c.amountCents;
+    // Avoid double-counting when a cumulative issuer tracker already captured this period's utilization.
+    const trackerEvents = await tx.benefitUsageEvent.findMany({ where: { instanceId: inst.id }, select: { amountCents: true, note: true } });
+    const hasTracker = trackerEvents.some((e) => e.note === 'issuer tracker');
+    const nonTrackerSum = trackerEvents.filter((e) => e.note !== 'issuer tracker').reduce((s, e) => s + e.amountCents, 0);
+    const used = hasTracker ? Math.max(inst.usedCents, nonTrackerSum) : inst.usedCents + c.amountCents;
     const updated = await tx.benefitInstance.update({ where: { id: inst.id }, data: { usedCents: used, status: statusOf(used, inst.valueCents) }, include: { definition: true } });
     changes++;
     await emit('BenefitUsed', card, `${inst.id}:credit:${evidence}`, { ...instanceDetail(updated), amountCents: c.amountCents, source: SOURCE[ctx.tier] });

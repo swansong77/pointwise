@@ -2,7 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { MailService } from '../../src/jobs/mail.service';
 import { PrismaService } from '../../src/common/prisma.service';
 import { sha256 } from '../../src/auth/auth.service';
-import { api, bearer, createApp, login, register, uniqueEmail } from './helpers';
+import { api, bearer, createApp, login, makeTestGoogleIdToken, register, uniqueEmail } from './helpers';
 
 /** Security phase 2 (M-2): email confirmation, the Google/Apple linking rule, closed sign-up, and the administrator's override. */
 const V = '/api/v1';
@@ -36,7 +36,7 @@ afterAll(async () => {
 
 const tokenFrom = (text: string) => /verify-email\?token=([\w-]+)/.exec(text)![1];
 const oauth = (email: string, id = `g-${Date.now()}-${Math.random()}`) =>
-  api(app).post(`${V}/auth/oauth`).set('x-internal-secret', SECRET).send({ provider: 'google', providerAccountId: id, email, name: 'G' });
+  api(app).post(`${V}/auth/oauth`).set('x-internal-secret', SECRET).send({ provider: 'google', providerAccountId: id, email, name: 'G', idToken: makeTestGoogleIdToken(id, email) });
 
 describe('email confirmation', () => {
   it('sign-up sends a link; opening it confirms the address once; only a hash is stored', async () => {

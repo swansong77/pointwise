@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
 import { isoDay } from '../domain/dates';
 import { BASE_POLICY } from './agents';
-import { modelHistory } from './privacy';
+import { modelHistory, redactForModel } from './privacy';
 import { McpClientService } from './mcp-client';
 import { ModelRouter } from './router';
 import { ToolRegistry } from './tools';
@@ -132,13 +132,14 @@ export class AiService {
     const chain = await this.router.resolveChain(profile.modelChain, input.modelId ?? settings.preferredModelId);
     if (input.modelId && !chain.some((m) => m.id === input.modelId)) throw new NotFoundException('Model not available');
 
-    conversation ??= await this.prisma.aiConversation.create({ data: { userId, agentKey, title: input.message.slice(0, 80) } });
+    const redactedInput = redactForModel(input.message);
+    conversation ??= await this.prisma.aiConversation.create({ data: { userId, agentKey, title: redactedInput.slice(0, 80) } });
     emit?.({ type: 'start', conversationId: conversation.id, agent: agentKey });
     const sink = emit && { text: (d: string) => emit({ type: 'delta', text: d }), reset: () => emit({ type: 'reset' }) };
     const history = await this.prisma.aiMessage.findMany({ where: { conversationId: conversation.id }, orderBy: { createdAt: 'desc' }, take: MAX_HISTORY });
-    // only non-private turns are replayed to the model, with card numbers / emails redacted
+    // only non-private turns are replayed to the model, with PII and secrets redacted
     const messages: ChatMessage[] = modelHistory(trimHistory(history.reverse().map((h) => h.content as unknown as ChatMessage)));
-    const userMsg: ChatMessage = { role: 'user', text: input.message };
+    const userMsg: ChatMessage = { role: 'user', text: redactedInput };
     messages.push(...modelHistory([userMsg]));
     const newMessages: ChatMessage[] = [userMsg];
 

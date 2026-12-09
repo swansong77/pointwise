@@ -1,5 +1,7 @@
-import { BadRequestException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import { OfferAccount, OfferEventType, OfferSource, OfferSyncRun, OfferSyncTrigger, Prisma } from '@prisma/client';
+import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../common/prisma.service';
 import { MerchantIdentity, isTrusted, resolveMerchant } from '../domain/merchant-resolve';
@@ -43,6 +45,7 @@ export class OfferSyncService {
     @Inject(CONNECTORS) private readonly registry: ConnectorRegistry,
     @Inject(forwardRef(() => EnrollmentService)) private readonly enrollment: EnrollmentService,
     @Inject(OFFER_REMOTE) private readonly remote: RemoteOffers,
+    @Optional() @InjectQueue('pointwise-jobs') private readonly jobQueue?: Queue,
   ) {}
 
   // ───────────── helpers ─────────────
@@ -107,13 +110,19 @@ export class OfferSyncService {
     }
     await this.event(userId, 'SYNC', opts.actor ?? 'USER', { action: 'start', batchId, trigger: opts.trigger ?? 'MANUAL', accounts: runs.length, skipped: skipped.length });
     if (runs.length === 0 && opts.accountId && skipped.length) throw new BadRequestException(skipped[0].reason);
-    const job = this.processBatch(runs.map((r) => r.id), { override: opts.override === true });
-    if (opts.wait) await job;
-    else void job.catch((e) => this.logger.error(`batch ${batchId} failed: ${e instanceof Error ? e.message : e}`));
-    return { batchId, runs: runs.map((r) => r.id), skipped };
+    const runIds = runs.map((r) => r.id);
+    const override = opts.override === true;
+    if (opts.wait || !this.jobQueue) {
+      const job = this.processBatch(runIds, { override });
+      if (opts.wait) await job;
+      else void job.catch((e) => this.logger.error(`batch ${batchId} failed: ${e instanceof Error ? e.message : e}`));
+    } else if (runIds.length > 0) {
+      await this.jobQueue.add('offer-sync-batch', { runIds, override }, { removeOnComplete: 100, removeOnFail: 500 });
+    }
+    return { batchId, runs: runIds, skipped };
   }
 
-  private async processBatch(runIds: string[], o: { override?: boolean } = {}) {
+  async processBatch(runIds: string[], o: { override?: boolean } = {}) {
     for (let i = 0; i < runIds.length; i++) {
       if (i > 0 && !noWait()) await new Promise((r) => setTimeout(r, pacingDelayMs(Math.random())));
       await this.processRun(runIds[i], new Date(), o);

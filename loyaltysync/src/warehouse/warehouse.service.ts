@@ -118,19 +118,54 @@ export class WarehouseService {
 
     const level = rest.find((o) => o.entity === 'ACCOUNT' && o.field === 'statusLevel')?.value as string | undefined;
     const status = rest.find((o) => o.entity === 'STATUS')?.value as { level: string; expiresAt: Date | null; progress?: number | null; required?: number | null } | undefined;
-    if (level && level !== acct.statusLevel) {
-      data.statusLevel = level;
-      const observedAt = rest.find((o) => o.field === 'statusLevel')!.observedAt;
-      await tx.statusSnapshot.create({ data: { accountId: acct.id, level, validThrough: status?.expiresAt ?? date('statusDeadline') ?? null, progress: status?.progress ?? null, required: status?.required ?? null, observedAt } });
-      changes++;
-      await emit('StatusChanged', acct.id, key(acct.id, acct.statusLevel, level, observedAt), rest.filter((o) => o.entity === 'STATUS' || o.field === 'statusLevel' || o.field === 'statusDeadline'), { previous: acct.statusLevel });
+    const effectiveLevel = level ?? status?.level;
+    const statusValidThrough = status?.expiresAt ?? date('statusDeadline') ?? null;
+    const statusProgress = status?.progress ?? null;
+    const statusRequired = status?.required ?? null;
+    if (effectiveLevel || status) {
+      const lastStatus = await tx.statusSnapshot.findFirst({ where: { accountId: acct.id }, orderBy: { observedAt: 'desc' } });
+      const levelChanged = !!(effectiveLevel && effectiveLevel !== acct.statusLevel);
+      const progressChanged =
+        !!status &&
+        (!lastStatus ||
+          lastStatus.level !== (effectiveLevel ?? lastStatus.level) ||
+          (lastStatus.validThrough?.getTime() ?? null) !== (statusValidThrough?.getTime() ?? null) ||
+          (lastStatus.progress ?? null) !== statusProgress ||
+          (lastStatus.required ?? null) !== statusRequired);
+      if (levelChanged || progressChanged) {
+        const snapLevel = effectiveLevel ?? acct.statusLevel ?? lastStatus?.level ?? 'UNKNOWN';
+        const observedAt = (rest.find((o) => o.entity === 'STATUS') ?? rest.find((o) => o.field === 'statusLevel'))?.observedAt ?? ctx.now;
+        await tx.statusSnapshot.create({ data: { accountId: acct.id, level: snapLevel, validThrough: statusValidThrough, progress: statusProgress, required: statusRequired, observedAt } });
+        changes++;
+      }
+      if (levelChanged) {
+        data.statusLevel = effectiveLevel;
+        const observedAt = rest.find((o) => o.field === 'statusLevel')?.observedAt ?? ctx.now;
+        await emit('StatusChanged', acct.id, key(acct.id, acct.statusLevel, effectiveLevel, observedAt), rest.filter((o) => o.entity === 'STATUS' || o.field === 'statusLevel' || o.field === 'statusDeadline'), { previous: acct.statusLevel });
+      }
     }
 
     for (const o of rest.filter((x) => x.entity === 'CERTIFICATE')) {
       const v = o.value as { category: string; name: string; expiresAt: Date | null; quantity: number; valueCents?: number | null; pointCap?: number | null; externalKey?: string };
       const externalKey = (v.externalKey ?? key(v.category, v.name, v.expiresAt ?? 'none')).slice(0, 120);
       const exists = await tx.certificate.findUnique({ where: { accountId_externalKey: { accountId: acct.id, externalKey } } });
-      if (exists) continue;
+      if (exists) {
+        const nextName = v.name.slice(0, 160);
+        const changed =
+          exists.name !== nextName ||
+          exists.quantity !== v.quantity ||
+          exists.valueCents !== (v.valueCents ?? null) ||
+          exists.pointCap !== (v.pointCap ?? null) ||
+          (exists.expiresAt?.getTime() ?? null) !== (v.expiresAt?.getTime() ?? null);
+        if (changed) {
+          await tx.certificate.update({
+            where: { id: exists.id },
+            data: { name: nextName, quantity: v.quantity, valueCents: v.valueCents ?? null, pointCap: v.pointCap ?? null, expiresAt: v.expiresAt },
+          });
+          changes++;
+        }
+        continue;
+      }
       await tx.certificate.create({ data: { tenantId: ctx.tenantId, accountId: acct.id, externalKey, category: v.category as CertificateCategory, name: v.name.slice(0, 160), quantity: v.quantity, valueCents: v.valueCents ?? null, pointCap: v.pointCap ?? null, expiresAt: v.expiresAt } });
       changes++;
       await emit('CertificateAdded', acct.id, key(acct.id, externalKey), [o], {});

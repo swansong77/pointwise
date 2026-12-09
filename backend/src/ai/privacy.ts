@@ -13,10 +13,20 @@ import { ChatMessage } from './types';
  */
 
 const CARD_NUMBER = /\b\d(?:[ -]?\d){11,18}\b/g;
+const SSN = /\b\d{3}-\d{2}-\d{4}\b/g;
 const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const PHONE = /(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b/g;
+const ACCOUNT_ID = /\b(?:acct|account|routing|member|ffn|loyalty)(?:\s+(?:num(?:ber)?|id|no))?[\s#:-]*[A-Z0-9-]{6,20}\b/gi;
+const SECRET_TOKEN = /\b(?:pw_pat_[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._-]{16,}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g;
 
 export function redactForModel(text: string): string {
-  return text.replace(CARD_NUMBER, '[number removed]').replace(EMAIL, '[email removed]');
+  return text
+    .replace(SECRET_TOKEN, '[token removed]')
+    .replace(SSN, '[ssn removed]')
+    .replace(CARD_NUMBER, '[number removed]')
+    .replace(EMAIL, '[email removed]')
+    .replace(PHONE, '[phone removed]')
+    .replace(ACCOUNT_ID, '[account removed]');
 }
 
 /** What may be replayed to a model: no private turns; user text redacted; starts with a user turn. */

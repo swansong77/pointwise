@@ -176,6 +176,7 @@ export const authOptions: NextAuthOptions = {
           providerAccountId: account.providerAccountId,
           email: user.email,
           name: user.name ?? undefined,
+          idToken: account.id_token,
         });
         return true;
       } catch (e) {
@@ -196,6 +197,7 @@ export const authOptions: NextAuthOptions = {
           providerAccountId: account.providerAccountId,
           email: user.email,
           name: user.name ?? undefined,
+          idToken: account.id_token,
         });
         return fromPair(pair);
       }

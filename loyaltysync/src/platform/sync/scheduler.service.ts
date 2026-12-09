@@ -30,8 +30,11 @@ export class SchedulerService implements OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private lastStart: Record<string, Date> = {};
   private lastScanDay = '';
+  private redis: IORedis | null = null;
   private queue: Queue | null = null;
+  private localQueue: Queue | null = null;
   private worker: Worker | null = null;
+  private localWorker: Worker | null = null;
   private events: QueueEvents | null = null;
   private readonly timeouts = new Set<NodeJS.Timeout>();
 
@@ -43,17 +46,49 @@ export class SchedulerService implements OnModuleDestroy {
     @Inject(CONFIG) private readonly cfg: Config,
   ) {}
 
+  private lastStartKey(): string {
+    return `${this.cfg.service}:lastStart`;
+  }
+
+  private async hydrateLastStart(): Promise<void> {
+    if (!this.redis) return;
+    try {
+      const entries = await this.redis.hgetall(this.lastStartKey());
+      for (const [provider, iso] of Object.entries(entries)) {
+        const d = new Date(iso);
+        if (!Number.isNaN(d.getTime())) this.lastStart[provider] = d;
+      }
+    } catch (e) {
+      this.log.warn(`lastStart hydrate failed: ${(e as Error).message}`);
+    }
+  }
+
+  private async persistLastStart(provider: string, at: Date): Promise<void> {
+    if (!this.redis) return;
+    await this.redis.hset(this.lastStartKey(), provider, at.toISOString()).catch((e) => {
+      this.log.warn(`lastStart persist failed: ${(e as Error).message}`);
+    });
+  }
+
   start(): void {
     if (this.cfg.redisUrl) {
+      this.redis = new IORedis(this.cfg.redisUrl, { maxRetriesPerRequest: null });
       const connection = new IORedis(this.cfg.redisUrl, { maxRetriesPerRequest: null });
+      const localConn = new IORedis(this.cfg.redisUrl, { maxRetriesPerRequest: null });
       this.queue = new Queue('sync', { connection, prefix: this.cfg.service });
+      this.localQueue = new Queue('sync-local', { connection: localConn, prefix: this.cfg.service });
       this.worker = new Worker('sync', async (job) => this.sync.run(job.data.linkId as string, job.data.trigger as Trigger), { connection, prefix: this.cfg.service, concurrency: DEFAULT_LIMITS.global });
+      // Dedicated pool for LOCAL runner jobs so 15-minute local browser polls cannot starve API/headless sync workers.
+      this.localWorker = new Worker('sync-local', async (job) => this.sync.run(job.data.linkId as string, job.data.trigger as Trigger), { connection: localConn, prefix: this.cfg.service, concurrency: 100 });
     }
-    const loop = () => {
-      this.tick().catch((e) => this.log.error(`tick failed: ${(e as Error).message}`));
+    const loop = async () => {
+      await this.hydrateLastStart();
+      await this.tick();
     };
-    loop();
-    this.timer = setInterval(loop, this.cfg.tickMs);
+    void loop().catch((e) => this.log.error(`tick failed: ${(e as Error).message}`));
+    this.timer = setInterval(() => {
+      this.tick().catch((e) => this.log.error(`tick failed: ${(e as Error).message}`));
+    }, this.cfg.tickMs);
   }
 
   /**
@@ -75,8 +110,11 @@ export class SchedulerService implements OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
     for (const t of this.timeouts) clearTimeout(t);
     await this.worker?.close();
+    await this.localWorker?.close();
     await this.events?.close();
     await this.queue?.close();
+    await this.localQueue?.close();
+    await this.redis?.quit().catch(() => undefined);
   }
 
   async tick(now = new Date()): Promise<number> {
@@ -93,9 +131,12 @@ export class SchedulerService implements OnModuleDestroy {
       // lease: the link is not due again until the run has had time to finish and reschedule it
       await this.prisma.linkSyncState.update({ where: { linkId: p.linkId }, data: { nextRunAt: new Date(p.startAt.getTime() + LEASE_MS) } });
       this.lastStart[p.provider] = p.startAt;
+      await this.persistLastStart(p.provider, p.startAt);
       const delay = Math.max(0, p.startAt.getTime() - now.getTime());
-      if (this.queue) await this.queue.add('sync', { linkId: p.linkId, trigger }, { delay, priority: PRIORITY[trigger], attempts: 1, jobId: `sync-${p.linkId}-${p.startAt.getTime()}`, removeOnComplete: 1000, removeOnFail: 1000 });
-      else {
+      if (this.queue) {
+        const targetQueue = (await this.sync.isLocal(p.linkId)) && this.localQueue ? this.localQueue : this.queue;
+        await targetQueue.add('sync', { linkId: p.linkId, trigger }, { delay, priority: PRIORITY[trigger], attempts: 1, jobId: `sync-${p.linkId}-${p.startAt.getTime()}`, removeOnComplete: 1000, removeOnFail: 1000 });
+      } else {
         const t = setTimeout(() => {
           this.timeouts.delete(t);
           this.sync.run(p.linkId, trigger).catch((e) => this.log.error(`run ${p.linkId}: ${(e as Error).message}`));
