@@ -2,7 +2,7 @@
 
 > **Branch:** `pointwise-v2` (branched from `main` at `8461927`)  
 > **Repository:** `/Volumes/SamsungT7/Applications/cardpointers/project-analysis`  
-> **Updated:** 2026-12-08 (Post–Week 1 Foundation)
+> **Updated:** 2026-12-09 (Weeks 1–4 Complete on `pointwise-v2`)
 
 ---
 
@@ -13,11 +13,11 @@
 ### Core Capabilities Implemented on `pointwise-v2`
 - **Credit Card & 5/24 Intelligence (`backend/src/catalog/`, `wallet/`, `recommendations/`, `strategy/`):** Curated card catalog (`SEED_CATALOG=demo|real|both`), SCD-Type-2 welcome-offer history (`CardOffer`), Chase 5/24 calculator (authorized users, business-card reporting rules, projections), product changes (`ProductChange`), retention reports (`RetentionOfferReport`), and automated catalog refresh/research.
 - **Household Portfolio & Delegated Access (`portfolio/households.ts`, `member/`):** Multi-member households (`SELF`, `SPOUSE`, `PARTNER`, `CHILD`, `PARENT`, `OTHER`, `BUSINESS_PARTNER`), optional independent member logins (`/my/*`, `OWN`/`HOUSEHOLD` visibility, `canEdit` permissions), and combined optimization.
-- **BenefitSync & Statement Credits (`portfolio/benefits.ts`, `benefit-audit/`, `benefitsync/`):** Period-aware tracking (`MONTHLY`–`MULTI_YEAR` / `ONE_TIME`, calendar or cardmember year), statement PDF auto-detection (`pdfjs-dist`), utilization reconciliation, and expiration risk monitoring.
-- **LoyaltySync & Asset Intelligence (`loyalty/`, `trips/`, `loyaltysync/`):** 592-program catalog (`71` active sync catalog providers in `loyaltysync`), points/miles balances, provenance confidence scoring (`OFFICIAL_API` 100 down to `MANUAL` 25), `LoyaltyCertificate` (free nights, companions, upgrades, travel credits), `EliteStatus`, `Membership` tracking, `Itinerary` segments, transfer partners/bonuses, and expiration policy prediction.
-- **Merchant Offer Platform & Shopping Planner (`offers/`, `offer-automation/`, `cashback/`):** Offer inventory & 9-factor opportunity scoring, `EnrollmentRule` (`ALWAYS`/`NEVER`) + `EnrollmentPolicy` (`RECOMMEND`/`BULK_APPROVAL`/`AUTO`), `buildStack()` stacking planner (`POST /api/v1/offers/intel/plan`), and `CashbackSite`/`PortalRate` tracking.
-- **Privacy-First AI Platform, Copilot & Universal Search (`ai/`, `copilot/`, `search/`):** 30 agent profiles, 38 tools (`PUBLIC` vs `USER` boundary), `AiPendingAction` confirmation gates, `AiDisclosure` audit logging, `CopilotService` / `ChiefService` board reports, `/mcp` Streamable HTTP server (`PUBLIC` tools only), and deterministic 15-intent `⌘K` Universal Search.
-- **Decoupled Sync & Capture Ecosystem:** `LoyaltySync` (`:4100`), `BenefitSync` (`:4200`), `sync-runner/` local Chrome CLI (`bash sync.sh`), two Chrome MV3 extensions (`extension/`, `extension-offers/` + `extension-common/`), read-only OAuth/IMAP mailboxes (`mailbox/`), inbound email forwarding (`capture/`), Plaid (`connections.ts`), and Excel/CSV workbook pipelines (`imports.ts`, `loyalty-import.service.ts`).
+- **BenefitSync & Statement Credits (`portfolio/benefits.ts`, `benefit-audit/`, `benefitsync/`):** Period-aware tracking (`MONTHLY`–`MULTI_YEAR` / `ONE_TIME`, calendar or cardmember year), statement PDF auto-detection (`pdfjs-dist`), utilization reconciliation, multi-card `cardFor()` matching + `normalizeProductCode()`, certificate auto-minting (`CertificateMintService`), and expiration risk monitoring.
+- **LoyaltySync & Asset Intelligence (`loyalty/`, `trips/`, `loyaltysync/`):** 592-program catalog (`71` active sync catalog providers in `loyaltysync`), ADR-036 credential handoff (`PUT /v1/links/:id/credential`), points/miles balances, provenance confidence scoring (`OFFICIAL_API` 100 down to `MANUAL` 25), `LoyaltyCertificate` (free nights, companions, upgrades, travel credits), `EliteStatus`, `Membership` tracking, `Itinerary` segments, transfer partners/bonuses, and expiration policy prediction.
+- **Merchant Offer Platform, Shopping Planner & Monetization (`offers/`, `offer-automation/`, `cashback/`, `subscriptions/`, `referrals/`, `affiliates/`):** Offer inventory & 9-factor opportunity scoring, `EnrollmentRule` (`ALWAYS`/`NEVER`) + `EnrollmentPolicy` (`RECOMMEND`/`BULK_APPROVAL`/`AUTO`), AI Shopping Mode v3 (`purchase-plan/3` URL/SKU parsing, merchant exclusions, warranty/protection scoring, N-merchant comparisons), `CashbackSite`/`PortalRate` + Boost commission reconciliation, Stripe/LemonSqueezy hosted billing (`/pricing`, raw-body webhooks), `?ref=` referral rewards, and `/go/*` HTTPS-validated affiliate redirects.
+- **Privacy-First AI Platform, Copilot & Hybrid Search (`ai/`, `copilot/`, `search/`):** 30 agent profiles, 38 tools (`PUBLIC` vs `USER` boundary), centralized `redactForModel()` enforcement inside `ModelRouter.chat()`, `AiPendingAction` confirmation gates, `AiDisclosure` audit logging, `CopilotService` / `ChiefService` board reports, `/mcp` Streamable HTTP server (`PUBLIC` tools only), and Hybrid `⌘K` Universal Search (`BANK`/`AIRLINE`/`HOTEL` entity docs + Redis cache + PostgreSQL `websearch_to_tsquery` FTS + `UNKNOWN` redacted fallback).
+- **Decoupled Sync & Companion Ecosystem:** `LoyaltySync` (`:4100`), `BenefitSync` (`:4200`), `sync-runner/` local Chrome CLI (`bash sync.sh`), unified **PointWise Companion** (`extension-companion/` for Chrome/Edge/Firefox/Safari with Checkout Advisor pill + cards + loyalty) alongside legacy `extension/` & `extension-offers/`, unified Day-1 onboarding (`?welcome=1`) and Sync Hub (`/settings/connections`), read-only OAuth/IMAP mailboxes (`mailbox/`), inbound email forwarding (`capture/`), Plaid (`connections.ts`), and Excel/CSV workbook pipelines.
 
 ---
 
@@ -25,15 +25,16 @@
 
 | Directory / File | Role & Contents | Key Entrypoints / Config |
 |---|---|---|
-| `backend/` | NestJS 11 REST API, BullMQ worker, cron scheduler, notification delivery worker, Prisma ORM (`118` models) | `src/main.ts`, `src/worker.ts`, `src/scheduler.ts`, `src/notification.ts`, `prisma/schema.prisma` |
+| `backend/` | NestJS 11 REST API, BullMQ worker, cron scheduler, notification delivery worker, Prisma ORM (`123` models) | `src/main.ts`, `src/worker.ts`, `src/scheduler.ts`, `src/notification.ts`, `prisma/schema.prisma` |
 | `frontend/` | Next.js 15 (React 19, App Router) web app + PWA, NextAuth v4, TanStack Query v5, Tailwind CSS | `next.config.mjs`, `src/middleware.ts`, `src/lib/auth.ts`, `src/app/(app)/*` |
 | `loyaltysync/` | Multi-tenant NestJS microservice for loyalty sync (`23` Prisma models, BullMQ, Playwright, `71` providers + `2` mocks) | `src/main.ts`, `src/app.module.ts`, `prisma/schema.prisma`, `recipes/*.json` |
 | `benefitsync/` | Multi-tenant NestJS microservice for benefit & offer sync (`24` Prisma models, BullMQ, Playwright, `39` issuers + `2` mocks) | `src/main.ts`, `src/app.module.ts`, `prisma/schema.prisma`, `recipes/*.json` |
 | `sync-platform/` | Shared platform core (vault, governor, connector SDK, BullMQ scheduler, runner bridge, outbox) synced via `scripts/sync-into.js` | `package.json`, `src/platform.module.ts`, `prisma/platform.prisma` |
 | `sync-runner/` | Local desktop CLI (`bash sync.sh`) executing recipes in user's Chrome + interactive selector recorder (`teach.ts`) | `src/cli.ts`, `src/runner.ts`, `src/teach.ts`, `platform-files.json` |
-| `extension/` | Chrome MV3 extension (`PointWise loyalty capture` v0.5.0) | `manifest.json`, `build.sh`, `src/background.ts`, `src/panel.ts` |
-| `extension-offers/` | Chrome MV3 extension (`PointWise Cards` v0.3.0: statements, benefit trackers, offer capture/enroll) | `manifest.json`, `build.sh`, `src/background.ts`, `src/panel.ts` |
-| `extension-common/` | Shared extension helpers symlinked into `extension/src/common` and `extension-offers/src/common` | `src/bridge.ts`, `src/bridge-protocol.ts`, `src/net.ts`, `src/servers.ts` |
+| `extension-companion/` | Unified symlink-free extension (`PointWise Companion` v2.0.0: Checkout Advisor, Cards/Offers/Statements, Loyalty Sync) built to `dist/` (Chrome/Edge/Safari) & `dist-firefox/` (Firefox) | `manifest.json`, `manifest.firefox.json`, `build.sh`, `src/background.ts`, `src/checkout-advisor.ts`, `src/panel.ts` |
+| `extension/` | Legacy Chrome MV3 extension (`PointWise loyalty capture` v0.5.0) | `manifest.json`, `build.sh`, `src/background.ts`, `src/panel.ts` |
+| `extension-offers/` | Legacy Chrome MV3 extension (`PointWise Cards` v0.3.0: statements, benefit trackers, offer capture/enroll) | `manifest.json`, `build.sh`, `src/background.ts`, `src/panel.ts` |
+| `extension-common/` | Legacy shared helpers symlinked into `extension/src/common` and `extension-offers/src/common` | `src/bridge.ts`, `src/bridge-protocol.ts`, `src/net.ts`, `src/servers.ts` |
 | `database/` | Reference Prisma schema copy enforced via `make prisma-check` | `schema.prisma` |
 | `api/` | Exported OpenAPI specs (`openapi.json`: 280 paths, 341 operations) | `openapi.json`, `cardpointers-observed.openapi.json` |
 | `.github/workflows/` | GitHub Actions CI pipeline (`check`, `integration`, `audit`) added on `pointwise-v2` | `ci.yml` |

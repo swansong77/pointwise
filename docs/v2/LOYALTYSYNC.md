@@ -2,7 +2,7 @@
 
 > **Branch:** `pointwise-v2`  
 > **Code Scope:** `loyaltysync/`, `sync-platform/`, `sync-runner/`, `backend/src/loyaltysync/`, `backend/src/loyalty/`  
-> **Updated:** 2026-12-08 (Post–Week 1 Fixes)
+> **Updated:** 2026-12-09 (Weeks 1–4 Fixes & ADR-036 Handoff Landed)
 
 ---
 
@@ -18,17 +18,15 @@
 
 ---
 
-## 2. Week 1 Fixes Landed on `pointwise-v2`
-1. **Queue Isolation (`scheduler.service.ts`):** Separated `LOCAL` runner links onto `sync-local` (`concurrency: 100`) so 15-minute `RunnerService` polls cannot block API/headless `sync` workers (`concurrency: 20`). Persisted provider `lastStart` pacing timestamps in Redis.
-2. **Warehouse Accuracy (`loyaltysync/src/warehouse/warehouse.service.ts`):**
-   - `StatusSnapshot` is now created whenever `progress`, `required`, `validThrough`, or `level` changes (previously skipped when `statusLevel` string stayed the same).
-   - `Certificate` observations now update `name`, `quantity`, `valueCents`, `pointCap`, and `expiresAt` on existing `externalKey` matches instead of skipping via `if (exists) continue;`.
+## 2. Weeks 1–4 Improvements Landed on `pointwise-v2`
+1. **Queue Isolation (`scheduler.service.ts` — Week 1):** Separated `LOCAL` runner links onto `sync-local` (`concurrency: 100`) and persisted Redis `lastStart` pacing timestamps.
+2. **Warehouse Accuracy (`loyaltysync/src/warehouse/warehouse.service.ts` — Week 1):** Updated `StatusSnapshot` on field changes even when `statusLevel` matches, and updated existing `Certificate` matches by `externalKey`.
+3. **`ADR-036` Credential Handoff (`OPP-31` — Week 3):** Added `PUT /v1/links/:id/credential` in `sync-platform/src/gateway/tenant.controller.ts`, pre-seeded `vaultRefs.credential` consent UX in `connect.controller.ts`, and wired `LoyaltyCredentialsService.use(..., 'pointwise-sync')` into `LoyaltySyncService.connect()`.
+4. **Certificate Auto-Minting & SyncResult Certificates (`OPP-13` — Week 3):** Added `CertificateMintService` (`backend/src/loyalty/certificate-mint.service.ts`) and `detail.benefits` handling in `syncResultObservations()`.
 
 ---
 
-## 3. Open Gaps & Week 3–Q3 Roadmap
-1. **OAuth Program Connectors & Verified Starter Recipes (`OPP-24`):** All 33 email rules and starter `recipes/*.json` are `verified: false`; `AA_AADVANTAGE`/`DL_SKYMILES` hit headless 403, `WOH_HYATT` hits 429, `AMEX_MR` (`method: "extension"`), and `CHASE_UR`/`C1_MILES` (`method: "manual"`) are blocked from automated agent runs. Verify top 30 recipes via `sync-runner` (`LOCAL`) + extension bridge.
+## 3. Open Q2–Q3 Roadmap
+1. **OAuth Program Connectors & Verified Starter Recipes (`OPP-24`):** Verify top 30 recipes via `sync-runner` (`LOCAL`) + `extension-companion/` bridge (`verified: false` starter recipes).
 2. **Expand Email Rules:** Close the gap from `33` email rules to the full `71` catalog providers.
-3. **`ADR-036` Credential Handoff (`OPP-31`):** Implement the receiver for `LoyaltyCredentialsService.use(..., 'pointwise-sync')` so consented users do not maintain duplicate credentials across PointWise and LoyaltySync.
-4. **Certificate & Expiration Policy Closure (`OPP-13`, `OPP-19`):** Auto-mint `LoyaltyCertificate` rows from `UserBenefit` certificates and seed verified expiration rules for the top 80 US programs (replacing `549` `UNKNOWN` policies).
-5. **Vanished Certificate Reconciliation:** Mark `Certificate.used = true` when a full authoritative read omits a previously active certificate.
+3. **Top-80 Expiration Policies (`OPP-19`) & Vanished Certificate Reconciliation:** Seed verified expiration rules (replacing `549` `UNKNOWN` policies) and mark `Certificate.used = true` when omitted by full authoritative reads.

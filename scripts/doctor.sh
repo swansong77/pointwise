@@ -84,6 +84,11 @@ done
 if (cd sync-platform && node scripts/sync-into.js ../loyaltysync --check && node scripts/sync-into.js ../benefitsync --check && node scripts/sync-into.js ../sync-runner --check) >/dev/null 2>&1; then
   pass "sync-platform copies in loyaltysync, benefitsync and sync-runner are current"
 else bad "sync-platform copies are out of date (cd sync-platform && npm run sync:all)"; fi
+if [ -f extension-companion/dist/manifest.json ] && [ -f extension-companion/dist-firefox/manifest.json ]; then
+  pass "extension-companion: built (dist/ & dist-firefox/)"
+else
+  meh "extension-companion is not built yet (make companion-build)"
+fi
 
 section "Postgres and Redis"
 if [ "$DOCKER" = 1 ]; then

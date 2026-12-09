@@ -1,7 +1,7 @@
 # PointWise V2 — System Architecture
 
 > **Branch:** `pointwise-v2`  
-> **Updated:** 2026-12-08 (Post–Week 1 Foundation)
+> **Updated:** 2026-12-09 (Weeks 1–4 Complete on `pointwise-v2`)
 
 ---
 
@@ -12,8 +12,8 @@ PointWise uses a **multi-process, service-isolated architecture** separating the
 ```mermaid
 flowchart TB
   Browser["User Browser & Mobile PWA"]
-  ExtL["Chrome Ext: Loyalty Capture (extension/)"]
-  ExtC["Chrome Ext: PointWise Cards (extension-offers/)"]
+  ExtComp["PointWise Companion (extension-companion/)\nChrome, Edge, Firefox & Safari"]
+  ExtL["Legacy Chrome Ext (extension/ & extension-offers/)"]
   Runner["Local Chrome Runner (sync-runner/)"]
 
   subgraph Edge["Edge / Reverse Proxy"]
@@ -34,16 +34,16 @@ flowchart TB
   end
 
   subgraph Data["Stateful Infrastructure"]
-    PG[("PostgreSQL 16.4\n(pointwise: 118, loyaltysync: 23, benefitsync: 24)")]
-    Redis[("Redis 7.4\n(Queues, Throttle, Pacing State)")]
+    PG[("PostgreSQL 16.4\n(pointwise: 123, loyaltysync: 23, benefitsync: 24)")]
+    Redis[("Redis 7.4\n(Queues, Throttle, Pacing, Search Cache)")]
   end
 
   Browser -->|HTTPS| Caddy
   Caddy -->|/loyaltysync/*| LS
   Caddy -->|/benefitsync/*| BS
   Caddy -->|/*| Next
+  ExtComp -->|pw_pat_* + /companion/recommend| Next
   ExtL -->|pw_pat_* + Bridge| Next
-  ExtC -->|pw_pat_* + Bridge| Next
   Runner -->|runner key| Caddy
 
   Next -->|/api/v1 proxy + OAuth id_token| API
@@ -85,14 +85,14 @@ flowchart TB
 
 ## 3. Data Topology (`prisma/schema.prisma`)
 
-- **Core `pointwise` (`backend/prisma/schema.prisma` & `database/schema.prisma`):** `118` models verified 1:1 against `DATA_RULES` (`backend/src/domain/data-registry.ts`) and synchronized via `make prisma-sync` / `make prisma-check`.
+- **Core `pointwise` (`backend/prisma/schema.prisma` & `database/schema.prisma`):** `123` models verified 1:1 against `DATA_RULES` (`backend/src/domain/data-registry.ts`) and synchronized via `make prisma-sync` / `make prisma-check`.
 - **`loyaltysync` (`loyaltysync/prisma/schema.prisma`):** `23` models (`18` shared `sync-platform` models + `LoyaltyAccount`, `BalanceSnapshot`, `StatusSnapshot`, `Certificate`, `CashbackAccount`).
 - **`benefitsync` (`benefitsync/prisma/schema.prisma`):** `24` models (`18` shared `sync-platform` models + `BenefitDefinition`, `CardAccount`, `BenefitInstance`, `BenefitUsageEvent`, `MerchantOffer`, `OfferEnrollmentRequest`).
 
 ---
 
-## 4. Known Remaining Architectural Weaknesses (Post–Week 1)
-1. **In-Process Memory Caches (`backend/`):** `SearchService` (`Memo`), `SearchAskService` (`answers` map), `ModelRouter` (`CircuitBreaker` map), and `BenefitClassifyService` (`Map`) remain process-local and must migrate to Redis before horizontal API scaling.
+## 4. Known Remaining Architectural Weaknesses (Post–Week 4)
+1. **Remaining Process-Local Caches (`backend/`):** `SearchService` now caches catalog docs in Redis when `REDIS_URL` is configured (falling back to `Memo`), while `SearchAskService` (`answers`), `ModelRouter` (`CircuitBreaker` map), and `BenefitClassifyService` (`Map`) remain process-local and must migrate to Redis before horizontal API scaling.
 2. **Monolithic Cron Loops (`JobsService`):** Sequential per-user loops in `sync-mailboxes`, `sync-bank-connections`, `copilot-daily`, and `email-digest` should fan out to per-user BullMQ child jobs (`Queue.addBulk`).
-3. **Source-Copy Coupling (`sync-platform`, `extension-common`):** `scripts/sync-into.js` copies files into consumers, and `extension-common/src` uses symlinks; migrating to npm workspaces is planned post-Week 1.
+3. **Source-Copy Coupling (`sync-platform`):** While `extension-companion/` eliminated symlinks cleanly, `sync-platform/scripts/sync-into.js` still copies files into sync consumers; migrating to npm workspaces is planned for Q3.
 4. **Browser Client JWT Exposure (`L-4`):** NextAuth copies `accessToken` into `session.accessToken` for browser `/api/v1/*` requests; migrating to a Next.js BFF proxy route eliminates client-side bearer token visibility.

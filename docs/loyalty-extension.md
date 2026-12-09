@@ -1,5 +1,7 @@
 # Browser extension (loyalty capture)
 
+> **V2 Upgrade Note:** All capabilities below (plus Cards/Offers/Statements capture and real-time merchant Checkout Advisor) are now unified in **`extension-companion/`** ("PointWise Companion", `make companion-build` — see [docs/v2/POINTWISE_COMPANION.md](v2/POINTWISE_COMPANION.md)). `extension/` remains available for legacy single-extension setups.
+
 Source: `extension/` (Manifest V3, plain TypeScript, no remote code, no bundler). Decision: ADR-019.
 
 ## What it does

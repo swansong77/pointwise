@@ -1,7 +1,7 @@
 # PointWise V2 — Security Review
 
 > **Branch:** `pointwise-v2`  
-> **Updated:** 2026-12-08 (Post–Week 1 Hardening)
+> **Updated:** 2026-12-09 (Weeks 1–4 Security & Privacy Hardening Complete)
 
 ---
 
@@ -17,7 +17,8 @@ PointWise demonstrates strong foundational security engineering across authentic
 - **Delegated Member Isolation:** `JwtAuthGuard` queries `Profile` by `loginUserId` on every `payload.mem` request and denies routes lacking `@MemberSafe()`.
 - **At-Rest Encryption:** AES-256-GCM (`TOKEN_ENC_KEY`, `CREDENTIAL_ENC_KEY` optional/off-by-default for `ProgramCredential`, `LocalEnvelopeVault` per-tenant DEKs in `loyaltysync`/`benefitsync`).
 - **SSRF & Input Controls:** Constant-time secret comparisons (`timingSafeEqual`), `assertPublicHost` on IMAP (`MAILBOX_ALLOW_PRIVATE_HOSTS=false`), Web Push endpoint allowlists, external MCP HTTPS + metadata IP blocking + SHA-256 `approvedHash` pinning, Plaid ES256 webhook verification, strict `ValidationPipe({ whitelist: true, forbidNonWhitelisted: true })`, and per-request CSP nonces (`frontend/src/middleware.ts`).
-- **AI PII & Secret Redaction (Hardened Week 1):** `redactForModel()` (`backend/src/ai/privacy.ts`) removes card-number digit runs, emails, SSNs, phone numbers, account identifiers, and `pw_pat_*`/`sk-*`/Bearer/JWT tokens before LLM dispatch and before persisting `AiConversation.title` / `AiMessage`.
+- **AI PII & Secret Redaction (Centralized in Week 4):** `redactForModel()` (`backend/src/ai/privacy.ts`) removes card-number digit runs, emails, SSNs, phone numbers, alphanumeric account identifiers, and `pw_pat_*`/`sk-*`/Bearer/JWT tokens. `ModelRouter.chat()` (`backend/src/ai/router.ts`) enforces centralized redaction on `req.system` and every user/assistant/tool message before any provider runs, backed by defense-in-depth calls in `AiService`, `OrchestratorService.narrate()`, `BenefitClassifyService.classify()`, and `SearchAskService`.
+- **Hosted Billing & Affiliate Redirect Security (Week 4):** Stripe & LemonSqueezy checkout/portal sessions stay within **SAQ-A** PCI scope with raw-body HMAC signature verification (`billing-providers.ts`) and `BillingWebhookEvent` idempotency; `/go/*` affiliate redirects validate `assertSafeHttpsUrl()` to prevent open redirects/SSRFs.
 
 ---
 
@@ -32,4 +33,4 @@ PointWise demonstrates strong foundational security engineering across authentic
 | **L-9** | Low | Untrusted output from admin-registered remote MCP servers. | Admin-only, HTTPS, SHA-256 `approvedHash` pinning, `"Untrusted external content"` framing. | Enforce response schema/length caps & periodic re-approval (`OPP-L9`). |
 | **S-1** | Info | `docker-compose.yml` carries `dev-*` fallback strings; `docker-compose.prod.yml` leaves `CREDENTIAL_ENC_KEY` optional (`:-`). | `docker-compose.prod.yml` enforces `:?` on core secrets; empty `CREDENTIAL_ENC_KEY` keeps stored program sign-ins disabled. | Add key-rotation CLI for `TOKEN_ENC_KEY`/`CREDENTIAL_ENC_KEY` and HashiCorp Vault guide. |
 | **S-2** | Info | `LoginThrottleService` fails open when Redis is unreachable; `ClientIpThrottlerGuard` skips trusted `/auth/refresh` & `/auth/logout` without `x-client-ip`. | Logs Redis warning; refresh protected by single-use rotation & reuse revocation. | Monitor Redis health; forward `x-client-ip` where possible. |
-| **S-3** | Low | `extension/` & `extension-offers/` store `pw_pat_*` in `chrome.storage.local` with `optional_host_permissions` (`https://*/*`). | Scope-limited PATs, `senderAllowed()` origin check, explicit user permission prompts. | Add default PAT expiry options & step-up confirmation for `loyalty:autologin`. |
+| **S-3** | Low | `extension-companion/`, `extension/` & `extension-offers/` store `pw_pat_*` in `chrome.storage.local` with `optional_host_permissions` (`https://*/*`). | Scope-limited PATs (`companion:recommend`), local `merchants.generated.ts` filtering before backend calls, `senderAllowed()` origin check, CSP-safe `textContent` Shadow DOM overlay. | Add shorter default PAT expiry options & step-up confirmation for `loyalty:autologin`. |

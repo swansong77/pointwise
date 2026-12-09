@@ -110,3 +110,14 @@ Results: backend unit 424 · integration 111 · frontend 51 · Playwright 59 (×
 | Docker validation | ✅ PASSED | docs/docker-validation.md §F |
 
 Results: backend unit 428 · integration 116 · frontend 53 · Playwright 61 (×3) · Cypress 37 (×2) · evals 16/16.
+
+## PointWise V2 — Weeks 1–4 (`pointwise-v2`, 2026-12-08 to 2026-12-09)
+
+| Week | Focus | Highlights | Doc |
+|---|---|---|---|
+| **Week 1** | Foundation, CI, Security & BullMQ | `database/schema.prisma` sync + `prisma-check`, `.github/workflows/ci.yml`, Google/Apple `id_token` RS256 verification, `RefreshToken` reuse alerts, expanded `redactForModel()`, `offer-sync-batch` BullMQ offload, `sync-local` queue isolation + Redis pacing, LoyaltySync/BenefitSync warehouse fixes | [docs/v2/SPRINT_STATUS.md](v2/SPRINT_STATUS.md) |
+| **Week 2** | UX Cleanup & Day-1 Onboarding | Removed 13 nav stubs (`nav.ts` / `stubs.ts`), live `/cards/annual-fees` workbench, 12 legacy route redirects, flattened Offers sub-nav, `?welcome=1` 60-second onboarding wizard, `/settings/connections` unified Sync Hub | [docs/v2/SPRINT_STATUS.md](v2/SPRINT_STATUS.md) |
+| **Week 3** | Multi-Card Offers, Handoff & Auto-Certs | `BenefitWarehouse.cardFor()` + `US_BANK.json` + 7-bank offer recipes, migration `20270121000000_week3_offers_certs`, card-scoped offers/enrollment + shadow-DOM capture, `PUT /v1/links/:id/credential` ADR-036 handoff, `CertificateMintService` | [docs/v2/SPRINT_STATUS.md](v2/SPRINT_STATUS.md) |
+| **Week 4** | Billing, Affiliates, Companion & AI v3 | Migration `20270122000000_week4_revenue_companion`, Stripe & LemonSqueezy checkout/portal/webhooks, `?ref=` referral rewards, `/go/*` HTTPS affiliates & Boost reconciliation, unified `extension-companion/` (`dist` + `dist-firefox` + Checkout Advisor pill), `purchase-plan/3` URL/SKU & N-merchant compare, Hybrid `tsvector` + Redis Search & centralized `ModelRouter.chat()` redaction | [docs/v2/SPRINT_STATUS.md](v2/SPRINT_STATUS.md) |
+
+Results: `backend` unit 122 suites (1,828 tests) + integration 63 suites (759 tests) · `frontend` 61 files (425 tests) · `sync-platform` 7 suites (105 tests) · `loyaltysync` 4 suites (93 tests) · `benefitsync` 4 suites (65 tests).

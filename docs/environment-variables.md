@@ -33,7 +33,12 @@ When the same secret appears in two files, the values must match. `bash scripts/
 | `API_INTERNAL_URL` | yes (web) | `http://localhost:4000`; in Docker `http://backend:4000` | Where the web app's server forwards `/api/v1/*` |
 | `NEXT_PUBLIC_API_URL` | no | `http://localhost:4000` (a build argument) | Baked into the web image at build time |
 | `NEXTAUTH_URL` | yes (web) | `http://localhost:3000` | The web app's own address for NextAuth redirects |
-| `BILLING_PROVIDER` | no | `mock` | Plans and billing. Only the free mock provider exists |
+| `BILLING_PROVIDER` | no | `mock` | Plans and billing: `mock` (default, instant activation), `stripe`, or `lemonsqueezy` (hosted checkout/portal + signed webhooks) |
+| `APP_PUBLIC_URL` | no | `APP_URL` / first `CORS_ORIGINS` | Origin used for Stripe/LemonSqueezy return and portal redirect URLs |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | when `stripe` | empty | Stripe API key & HMAC webhook secret (`POST /api/v1/subscription/webhook/stripe`) |
+| `STRIPE_PRICE_MONTH`, `_YEAR`, `_LIFETIME` | when `stripe` | empty | Stripe recurring/one-time price IDs for Pro tiers |
+| `LEMONSQUEEZY_API_KEY`, `LEMONSQUEEZY_WEBHOOK_SECRET`, `LEMONSQUEEZY_STORE_ID` | when `lemonsqueezy` | empty | LemonSqueezy API key, HMAC secret (`POST /api/v1/subscription/webhook/lemonsqueezy`), and store ID |
+| `LEMONSQUEEZY_VARIANT_MONTH`, `_YEAR`, `_LIFETIME` | when `lemonsqueezy` | empty | LemonSqueezy product variant IDs for Pro tiers |
 | `PUBLIC_SIGNUP` | no | `true` (dev); a server install writes `false` | `false` closes the sign-up page; administrators add members |
 | `SWAGGER_ENABLED` | no | on | `false` hides the API reference at `/api/docs` |
 | `TRUST_PROXY` | no | `loopback, uniquelocal` | Express `trust proxy` setting, which decides how client IPs are read behind Caddy |

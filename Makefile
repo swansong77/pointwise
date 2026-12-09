@@ -8,7 +8,7 @@ UNIT_PACKAGES := backend frontend sync-platform loyaltysync benefitsync
 TSC_PACKAGES  := backend frontend sync-platform loyaltysync benefitsync
 
 .PHONY: help setup doctor up up-fast status down reset infra dev-api dev-web dev-worker dev-scheduler dev-notification \
-        build test test-cov test-integration test-runner test-docker test-e2e test-cypress lint typecheck check \
+        build companion-build test test-cov test-integration test-runner test-docker test-e2e test-cypress lint typecheck check \
         db-migrate db-seed db-reset db-studio prisma-sync prisma-check sync-copy sync-check send-test-alert logs \
         test-deploy server-prep promote
 
@@ -50,12 +50,15 @@ dev-notification: ## e-mail and push delivery (needs a build)
 	cd backend && npm run start:notification
 
 ## Build and check
-build: ## build the API, the web app, both sync services and PointWise Sync
+build: ## build the API, the web app, both sync services, PointWise Sync and PointWise Companion
 	cd backend && npm run build
 	cd frontend && npm run build
 	cd loyaltysync && npm run build
 	cd benefitsync && npm run build
 	cd sync-runner && npm run build
+	bash extension-companion/build.sh
+companion-build: ## build the unified PointWise Companion browser extension (dist & dist-firefox)
+	bash extension-companion/build.sh
 typecheck: ## tsc --noEmit in every package (what each package's `npm run lint` does)
 	@set -e; for p in $(TSC_PACKAGES); do echo "== $$p"; (cd $$p && npm run -s lint); done
 	cd sync-runner && npx tsc -p tsconfig.json --noEmit

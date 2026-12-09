@@ -2,7 +2,7 @@
 
 # project-analysis — CardPointers analysis & PointWise web app
 
-Start with **[final-report/final-report.md](final-report/final-report.md)**. Progress log: [docs/progress.md](docs/progress.md).
+Start with **[docs/v2/SPRINT_STATUS.md](docs/v2/SPRINT_STATUS.md)** (PointWise V2 Weeks 1–4 summary) and **[final-report/final-report.md](final-report/final-report.md)**. Progress log: [docs/progress.md](docs/progress.md).
 
 ```
 project-analysis/
@@ -16,7 +16,8 @@ project-analysis/
 ├── benefitsync/     BenefitSync: separate card benefit and offer sync service (on by default)
 ├── sync-platform/   shared code of the sync services (vault, safety rules, connectors, recipes); copied into them by npm run sync:all
 ├── sync-runner/     PointWise Sync: runs recipes in your own browser on your Mac
-├── extension/       browser extension: loyalty capture · extension-offers/: assisted offer activation
+├── extension-companion/ PointWise Companion unified browser extension (Chrome, Edge, Firefox, Safari)
+├── extension/       legacy loyalty capture extension · extension-offers/: legacy cards & offers extension
 ├── deploy/          production: install, deploy, backup, restore, migrate to another server
 ├── docker/          postgres init, pgAdmin servers, validation and transfer helpers
 ├── playwright/      E2E suite (+ axe accessibility) · cypress/: E2E suite
@@ -85,6 +86,7 @@ git clone <repository address> pointwise && cd pointwise
 
 | Everyday commands | |
 |---|---|
+| `make build` · `make companion-build` | build all services · build `extension-companion/dist` and `dist-firefox` |
 | `make test` · `make test-integration` · `make test-e2e` | unit tests in every package · with Postgres · Playwright against the Docker stack |
 | `make lint` (= `make typecheck` + `make sync-check`) | `tsc --noEmit` in every package, and the sync-platform copy check |
 | `make check` | what a pull request should pass: lint and unit tests |

@@ -2,7 +2,7 @@
 
 > **Branch:** `pointwise-v2`  
 > **Code Scope:** `benefitsync/`, `backend/src/benefitsync/`, `backend/src/offer-automation/`, `backend/src/offers/`  
-> **Updated:** 2026-12-08 (Post–Week 1 Fixes)
+> **Updated:** 2026-12-09 (Weeks 1–4 Fixes & Multi-Card Offer Execution Landed)
 
 ---
 
@@ -17,18 +17,14 @@
 
 ---
 
-## 2. Week 1 Fixes Landed on `pointwise-v2`
-1. **BullMQ Offload (`backend/src/offer-automation/offer-sync.service.ts`):** `OfferSyncService.start()` now enqueues `'offer-sync-batch'` onto BullMQ `pointwise-jobs` (`worker.ts`) instead of firing untracked promises inside the HTTP API process (`OPP-25`).
-2. **Period Rollover Race (`benefitsync/src/events/scan.service.ts`):** `ScanService.scan()` now marks all past-period `AVAILABLE`/`PARTIAL` `BenefitInstance`s as `EXPIRED` and emits `BenefitReset` even when `ensureInstances()` already created the new period row on an earlier GET/POST request.
-3. **Tracker + Credit Double-Counting (`benefitsync/src/warehouse/benefit-warehouse.service.ts`):** `CREDIT` observations reconcile against cumulative `'issuer tracker'` `BenefitUsageEvent`s so delayed statement-credit emails do not double-count already-tracked usage.
-4. **Expired Offer Exclusion (`benefitsync/src/engine/optimize.ts`):** `optimize()` now filters `(!o.expiresAt || o.expiresAt > now)` so expired offers are never recommended prior to the daily scan.
+## 2. Weeks 1–4 Improvements Landed on `pointwise-v2`
+1. **BullMQ Offload (`backend/src/offer-automation/offer-sync.service.ts`):** `OfferSyncService.start()` enqueues `'offer-sync-batch'` onto BullMQ `pointwise-jobs` (`worker.ts`, Week 1).
+2. **Period Rollover Race (`benefitsync/src/events/scan.service.ts`):** Marks all past-period `AVAILABLE`/`PARTIAL` `BenefitInstance`s as `EXPIRED` and emits `BenefitReset` reliably (Week 1).
+3. **Tracker + Credit Double-Counting & Expired Offer Filter (`benefit-warehouse.service.ts`, `optimize.ts`):** Reconciles cumulative `'issuer tracker'` usage events and excludes expired offers before daily scans (Week 1).
+4. **Multi-Card `cardFor()` & `US_BANK` Offer Coverage (`OPP-04`, `OPP-06`, `OPP-08` — Week 3):** Replaced `cardKey: "primary"` single-card assumptions with `BenefitWarehouse.cardFor()` + `normalizeProductCode()`, added `US_BANK.json` offers/`ADD_OFFER`, updated `AMEX.json` 4–5 digit matching + `percentBp`/`capCents` across all 7 bank offer recipes, added `OfferSnapshotItem.terms`, card-scoped `OfferSyncService` diffing, shadow-DOM `pageAddScript` + active-card verification (`extension-offers/` & `extension-companion/`), and `CertificateMintService` auto-minting (`OPP-13`).
 
 ---
 
-## 3. Open Gaps & Week 3 Automation Plan
-1. **Multi-Card `cardKey: "primary"` Bug (`OPP-04`):** `AMEX.json`, `CHASE.json`, `CITI.json`, `CAPITAL_ONE.json`, `BOA.json`, and `WELLS_FARGO.json` hardcode `"cardKey": "primary"` on `OFFER` pages while `CARD` pages key by `last4`. Replace with dynamic card-context matching (`cardFor()`) and card-switcher cycling.
-2. **Product Name Normalization:** Scraped `CARD.product` display strings (e.g., `"The Platinum Card"`) must map cleanly to catalog codes (`AMEX_PLATINUM`) before `ensureInstances()` runs.
-3. **7-Bank Recipe Completeness (`OPP-06`, `OPP-08`):**
-   - **Amex:** Card-switcher cycling + 100-offer pagination + pre-enroll `minSpendCents`/terms snapshot.
-   - **Chase:** Extension-only ToS compliance + card-switcher guidance + allowlisted Cardlytics iframe capture.
-   - **Citi / BofA / Wells Fargo / CapOne / US Bank:** Verify live selectors, add `US_BANK.json` offers page, and expand `BenefitDefinition` catalog beyond 7 cards.
+## 3. Open Q2–Q3 Verification & Expansion Plan
+1. Live selector verification against authenticated bank portals beyond starter recipes (`verified: true` promotion).
+2. Expand `BenefitDefinition` catalog coverage beyond the initial 7 flagship card products.

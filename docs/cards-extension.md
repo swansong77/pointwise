@@ -1,5 +1,7 @@
 # PointWise Cards browser extension
 
+> **V2 Upgrade Note:** All capabilities below (plus Loyalty capture and real-time merchant Checkout Advisor) are now unified in **`extension-companion/`** ("PointWise Companion", `make companion-build` — see [docs/v2/POINTWISE_COMPANION.md](v2/POINTWISE_COMPANION.md)). `extension-offers/` remains available for legacy single-extension setups.
+
 Folder `extension-offers/` (Manifest V3, "PointWise Cards", 0.2.0). It replaces the Offers extension and keeps what that extension did.
 
 Build it with `bash extension-offers/build.sh`, then load `extension-offers/dist` as an unpacked extension at `chrome://extensions` with Developer mode on. The build copies the shared modules from `extension-common/` (addresses, token, site matching, household members) and generates the bank list from the backend's issuer catalog.
