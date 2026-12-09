@@ -6,8 +6,8 @@ import { PrismaService } from '../common/prisma.service';
 import { decideUpdate, FieldState, Incoming, refreshConfidence, SOURCE_RELIABILITY, SourceType } from '../domain/loyalty-provenance';
 import { ParsedObservation } from '../domain/loyalty-email';
 import { parseConditions } from '../domain/loyalty-conditions';
-import { catalogByCode, codesOf } from '../domain/program-catalog';
-import { cardExternalKey, matchWalletCard, normalizeLast4, programSubAccountStrategy, reconcileAccountBalance, sanitizePoints, WalletCardCandidate } from '../domain/balance-reconciliation';
+import { ALIASES, catalogByCode, codesOf } from '../domain/program-catalog';
+import { canonicalProgramCode, cardExternalKey, matchWalletCard, normalizeLast4, programSubAccountStrategy, reconcileAccountBalance, resolveCardEcosystem, sanitizePoints, WalletCardCandidate } from '../domain/balance-reconciliation';
 
 const ACCOUNT_FIELDS = ['balance', 'pendingBalance', 'lifetimePoints', 'statusLevel', 'statusDeadline', 'expiresAt', 'lastActivityAt'] as const;
 type AccountField = (typeof ACCOUNT_FIELDS)[number];
@@ -229,6 +229,12 @@ export class LoyaltyIngestService {
           prov[field] = { sourceType: next.sourceType, reliability: next.reliability, observedAt: next.observedAt.toISOString(), verification: decision.verification };
           touched = true;
           if (outcome === 'ACCEPTED') {
+            if (ctx.force) {
+              await this.prisma.loyaltyObservation.updateMany?.({
+                where: { userId: ctx.userId, accountId: account.id, entity: 'ACCOUNT', field, outcome: { in: ['CONFLICT', 'PENDING'] }, resolvedAt: null },
+                data: { outcome: 'REJECTED', resolvedAt: ctx.now },
+              });
+            }
             const before = (acct as Record<string, unknown>)[field];
             (data as Record<string, unknown>)[field] = o.value;
             (acct as Record<string, unknown>)[field] = o.value;
@@ -271,7 +277,19 @@ export class LoyaltyIngestService {
     }
 
     if (hasSubAccountFlow) {
-      const reportedInput = ctx.reportedTotal !== undefined ? ctx.reportedTotal : parentObsBalance !== undefined ? sanitizePoints(parentObsBalance) : undefined;
+      const cardSum = (ctx.cards ?? []).reduce((sum, c) => sum + Math.max(0, c.balance), 0);
+      const cardMatchesParent = Boolean(
+        parentObsBalance !== undefined &&
+        ctx.cards &&
+        ctx.cards.length > 1 &&
+        ctx.cards.some((c) => c.balance === parentObsBalance) &&
+        cardSum !== parentObsBalance,
+      );
+      const reportedInput = ctx.reportedTotal !== undefined
+        ? ctx.reportedTotal
+        : parentObsBalance !== undefined && !cardMatchesParent
+          ? sanitizePoints(parentObsBalance)
+          : undefined;
       await this.applySubAccounts(ctx, acct, reliability, reportedInput, log, count, result, data, prov);
       touched = true;
     }
@@ -394,6 +412,48 @@ export class LoyaltyIngestService {
   }
 
   /**
+   * Partitions captured card balances by their canonical rewards ecosystem (e.g. CITI_TYP vs AA_AADVANTAGE on a Citi portal)
+   * using explicit card-level reward labels first, then matched wallet card currencies, then fallbackProgramCode.
+   */
+  async partitionCardsByEcosystem(
+    userId: string,
+    fallbackProgramCode: string,
+    cards: Array<SubAccountObservationInput & { inferredProgramCode?: string | null; rewardUnit?: string | null; rewardProgramLabel?: string | null }>,
+    profileId?: string | null,
+  ) {
+    const primary = canonicalProgramCode(fallbackProgramCode, ALIASES) || fallbackProgramCode.toUpperCase();
+    const rawWalletCards = this.prisma.walletCard?.findMany
+      ? await this.prisma.walletCard.findMany({
+          where: { wallet: { userId }, status: { not: 'CLOSED' } },
+          select: { id: true, profileId: true, lastFour: true, nickname: true, cardholder: true, card: { select: { name: true, currency: { select: { code: true } } } } },
+        })
+      : [];
+    const walletCandidates: Array<WalletCardCandidate & { currencyCode: string | null }> = rawWalletCards.map((w) => ({
+      id: w.id,
+      profileId: w.profileId,
+      lastFour: w.lastFour,
+      nickname: w.nickname,
+      cardholder: w.cardholder,
+      cardName: w.card.name,
+      currencyCode: w.card.currency?.code ?? null,
+    }));
+    const groups = new Map<string, SubAccountObservationInput[]>();
+    for (const c of cards) {
+      const matched = matchWalletCard(walletCandidates, c.cardName, c.last4, profileId) as (WalletCardCandidate & { currencyCode: string | null }) | null;
+      const targetCode = resolveCardEcosystem({
+        inferredProgramCode: c.inferredProgramCode,
+        walletCurrencyCode: matched?.currencyCode,
+        fallbackProgramCode: primary,
+        aliases: ALIASES,
+      });
+      const list = groups.get(targetCode) ?? [];
+      list.push(c);
+      groups.set(targetCode, list);
+    }
+    return { primaryCode: primary, groups };
+  }
+
+  /**
    * Upserts card/bucket-level SubAccountBalance records, reconciles active children against any portal-reported
    * aggregate total, and updates the parent LoyaltyAccount without overwriting totals with negative or single-card reads.
    */
@@ -411,15 +471,19 @@ export class LoyaltyIngestService {
     const strategy = programSubAccountStrategy(ctx.programCode);
     const catalog = catalogByCode(ctx.programCode.toUpperCase());
     const codes = catalog ? codesOf(catalog) : [ctx.programCode.toUpperCase()];
-    const rawWalletCards = await this.prisma.walletCard.findMany({
-      where: {
-        wallet: { userId: ctx.userId },
-        status: { not: 'CLOSED' },
-        OR: [{ card: { currency: { code: { in: codes } } } }],
-      },
-      select: { id: true, profileId: true, lastFour: true, nickname: true, cardholder: true, card: { select: { name: true } } },
-    });
-    const walletCandidates: WalletCardCandidate[] = rawWalletCards.map((w) => ({
+    const rawWalletCards = this.prisma.walletCard?.findMany
+      ? await this.prisma.walletCard.findMany({
+          where: {
+            wallet: { userId: ctx.userId },
+            status: { not: 'CLOSED' },
+          },
+          select: { id: true, profileId: true, lastFour: true, nickname: true, cardholder: true, card: { select: { name: true, currency: { select: { code: true } } } } },
+        })
+      : [];
+    const codeSet = new Set(codes);
+    const eligibleWalletCards = rawWalletCards.filter((w) => !w.card.currency?.code || codeSet.has(w.card.currency.code));
+    const earningWalletCards = eligibleWalletCards.filter((w) => w.card.currency?.code && codeSet.has(w.card.currency.code));
+    const walletCandidates: WalletCardCandidate[] = eligibleWalletCards.map((w) => ({
       id: w.id,
       profileId: w.profileId,
       lastFour: w.lastFour,
@@ -484,7 +548,7 @@ export class LoyaltyIngestService {
     }
 
     const allSubRows = await this.prisma.subAccountBalance.findMany({ where: { loyaltyAccountId: account.id } });
-    const memberWalletCards = walletCandidates.filter((w) => w.profileId === account.profileId || (w.profileId == null && walletCandidates.length === 1));
+    const memberWalletCards = earningWalletCards.filter((w) => w.profileId === account.profileId || (w.profileId == null && earningWalletCards.length === 1));
     const safeReported = reportedInput !== undefined ? sanitizePoints(reportedInput) : account.reportedBalance;
     const rec = reconcileAccountBalance({
       strategy: strategy === 'NONE' && allSubRows.some((s) => s.subType === 'CARD') ? 'ADDITIVE_CARDS' : strategy,

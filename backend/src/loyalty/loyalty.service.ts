@@ -1,5 +1,6 @@
 import { currencyKind } from '../domain/currency-kind';
-import { normalizeLast4 } from '../domain/balance-reconciliation';
+import { canonicalProgramCode, normalizeLast4 } from '../domain/balance-reconciliation';
+import { ALIASES } from '../domain/program-catalog';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { LoyaltyEventKind, LoyaltyKind, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
@@ -440,9 +441,9 @@ export class LoyaltyService {
     }
     for (const w of cards) {
       if (attachedWalletIds.has(w.id)) continue;
-      const code = w.card.currency?.code;
-      if (!code) continue;
-      const matching = accounts.filter((a) => a.isCurrency && a.programCode === code);
+      const canonical = canonicalProgramCode(w.card.currency?.code, ALIASES);
+      if (!canonical) continue;
+      const matching = accounts.filter((a) => canonicalProgramCode(a.programCode, ALIASES) === canonical);
       // Avoid cross-member leakage: exact member match first, or exact accountLast4 match, or unique unassigned fallback
       const wLast4 = normalizeLast4(w.lastFour);
       const acct =

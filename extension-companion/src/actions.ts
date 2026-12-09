@@ -100,6 +100,7 @@ export interface Saved {
   watch: Watch | null;
   caught: Caught | null;
   cardFor: Record<string, string>;
+  offerAccountFor: Record<string, string>;
 }
 
 export async function loadSaved(): Promise<Saved & Record<string, unknown>> {
@@ -120,6 +121,7 @@ export async function loadSaved(): Promise<Saved & Record<string, unknown>> {
     'caught',
     'notice',
     'cardFor',
+    'offerAccountFor',
     'autoCapture',
   ]);
   return {
@@ -138,6 +140,7 @@ export async function loadSaved(): Promise<Saved & Record<string, unknown>> {
     watch: (s.watch as Watch | undefined) ?? null,
     caught: (s.caught as Caught | undefined) ?? null,
     cardFor: s.cardFor && typeof s.cardFor === 'object' ? (s.cardFor as Record<string, string>) : {},
+    offerAccountFor: s.offerAccountFor && typeof s.offerAccountFor === 'object' ? (s.offerAccountFor as Record<string, string>) : {},
   };
 }
 
@@ -223,6 +226,7 @@ export async function sendLoyaltyCapture(c: {
   cards?: CardBalanceCandidate[];
   reportedTotal?: number;
   captureSessionId?: string;
+  confirmOverride?: boolean;
 }): Promise<PostResult> {
   if (!tokenLooksValid(c.token)) return { ok: false, message: 'Paste your Companion token (starts with pw_pat_) in Settings.' };
   const payload = await buildPayload(c.program, c.text, new Date(), c.member);
@@ -231,6 +235,7 @@ export async function sendLoyaltyCapture(c: {
   if (c.cards?.length) payload.cards = c.cards;
   if (c.reportedTotal !== undefined) payload.reportedTotal = c.reportedTotal;
   if (c.captureSessionId) payload.captureSessionId = c.captureSessionId;
+  if (c.confirmOverride) payload.confirmOverride = true;
   const sent = await postSnapshot(c.server, c.token, payload);
   await logActivity({
     memberId: c.member?.householdMemberId ?? null,

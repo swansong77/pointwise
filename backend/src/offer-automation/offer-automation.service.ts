@@ -489,6 +489,37 @@ export class OfferAutomationService {
     return `offer email read: ${r.found} offer(s), ${r.added} new`;
   }
 
+  /** Resolves an existing offer account by explicit accountId or by issuer name/aliases + optional household member. */
+  private async findExtensionAccount(userId: string, opts: { accountId?: string; issuer?: string; householdMemberId?: string }) {
+    if (opts.accountId) {
+      await this.sync.loadAccount(userId, opts.accountId);
+      return opts.accountId;
+    }
+    if (!opts.issuer?.trim()) return null;
+    const cat = issuerForName(opts.issuer.trim());
+    const names = cat ? [cat.name, ...cat.aliases] : [opts.issuer.trim()];
+    const profileFilter = opts.householdMemberId ? { OR: [{ profileId: opts.householdMemberId }, { profileId: null }] } : {};
+    const found = await this.prisma.offerAccount.findFirst({
+      where: {
+        userId,
+        ...profileFilter,
+        issuer: { OR: [...names.map((n) => ({ name: { equals: n, mode: 'insensitive' as const } })), { aliases: { hasSome: names } }] },
+      },
+      orderBy: [{ lastSyncAt: 'desc' }, { createdAt: 'asc' }],
+      select: { id: true },
+    });
+    return found?.id ?? null;
+  }
+
+  /** Approved offers queued for extension enrollment, supporting either accountId or issuer lookup. */
+  async approvedForExtension(userId: string, opts: { accountId?: string; issuer?: string; cardKey?: string; householdMemberId?: string }) {
+    if (!opts.accountId && !opts.issuer?.trim()) throw new BadRequestException('Provide accountId or issuer.');
+    const resolvedId = await this.findExtensionAccount(userId, opts);
+    if (!resolvedId) return { accountId: null, toAdd: [], requests: [] };
+    const toAdd = await this.queueFor(userId, resolvedId, opts.cardKey);
+    return { accountId: resolvedId, toAdd, requests: toAdd };
+  }
+
   /** Offers approved for the extension to add in the member's own browser, optionally scoped to one wallet card. */
   async queueFor(userId: string, accountId: string, cardKey?: string) {
     const rows = await this.prisma.offerSnapshotItem.findMany({
@@ -512,17 +543,19 @@ export class OfferAutomationService {
 
   /** The extension reports what happened after the member clicked Enroll selected. */
   async enrollResults(userId: string, dto: EnrollResultsDto) {
-    await this.sync.loadAccount(userId, dto.accountId);
+    const resolvedId = await this.findExtensionAccount(userId, { accountId: dto.accountId, issuer: dto.issuer, householdMemberId: dto.householdMemberId });
+    if (!resolvedId) throw new NotFoundException('No offer account found for this issuer.');
+    await this.sync.loadAccount(userId, resolvedId);
     const out: Array<{ externalId: string; result: string }> = [];
     for (const r of dto.results) {
-      const item = await this.prisma.offerSnapshotItem.findFirst({ where: { userId, accountId: dto.accountId, externalId: r.externalId, cardKey: r.cardKey } });
+      const item = await this.prisma.offerSnapshotItem.findFirst({ where: { userId, accountId: resolvedId, externalId: r.externalId, cardKey: r.cardKey } });
       if (!item) {
         out.push({ externalId: r.externalId, result: 'UNKNOWN' });
         continue;
       }
       if (r.outcome === 'FAILURE') {
         await this.prisma.offerSnapshotItem.update({ where: { id: item.id }, data: { decision: 'FAILED', decisionReason: (r.message ?? 'The page did not accept it.').slice(0, 200) } });
-        await this.prisma.enrollmentAttempt.create({ data: { userId, itemId: item.id, accountId: dto.accountId, mode: 'BULK_APPROVAL', actor: 'USER', result: 'FAILURE', detail: { message: r.message ?? null, via: 'extension' } } });
+        await this.prisma.enrollmentAttempt.create({ data: { userId, itemId: item.id, accountId: resolvedId, mode: 'BULK_APPROVAL', actor: 'USER', result: 'FAILURE', detail: { message: r.message ?? null, via: 'extension' } } });
         await this.sync.event(userId, 'ENROLL_ATTEMPT', 'USER', { itemId: item.id, result: 'FAILURE', via: 'extension', message: r.message ?? null });
         out.push({ externalId: r.externalId, result: 'FAILURE' });
         continue;
@@ -530,6 +563,6 @@ export class OfferAutomationService {
       const marked = await this.enrollment.markEnrolled(userId, item.id, 'EXTENSION', { mode: 'BULK_APPROVAL', result: r.outcome });
       out.push({ externalId: r.externalId, result: marked.result });
     }
-    return { results: out };
+    return { accountId: resolvedId, results: out };
   }
 }

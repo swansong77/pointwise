@@ -7,6 +7,7 @@
  * against real program emails or pages, so every rule carries `verified: false`, the output says so, and a
  * rule that does not match produces nothing rather than a guess. Message bodies are never stored.
  */
+import { inferProgramCodeFromLabel } from './balance-reconciliation';
 import { parseOfferDate } from './offer-import';
 
 export const LOYALTY_PARSER_VERSION = 'loyalty-email/1';
@@ -181,28 +182,42 @@ export interface ParsedCardBalance {
   cardName: string;
   last4: string;
   balance: number;
+  rewardUnit?: 'points' | 'miles';
+  inferredProgramCode?: string;
 }
 
 /**
  * Fallback parser for captured text blocks containing card labels + last-4 digits alongside an unsigned
- * points/miles value (without hardcoding card names). Skips currency ($), promotional lines, and negative adjustments.
+ * points/miles value (without hardcoding card names). Skips currency ($), promotional lines, and negative adjustments,
+ * and records any explicit reward program suffix ("ThankYou Points", "AAdvantage Miles", etc.).
  */
 export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
   const clean = text.replace(/\u00a0/g, ' ');
   const out = new Map<string, ParsedCardBalance>();
+  const noiseRe = /^(?:total|combined|all|hi|hello|welcome|mr\.?|ms\.?|mrs\.?|account|balance|available|rewards|points|miles|summary|statement|payment|minimum due)$/i;
   const cardWithPts = new RegExp(
-    `([A-Za-z][A-Za-z0-9®™℠'&\\- ]{2,60}?)\\s*(?:\\(|,|\\s)*(?:\\*{2,}|x{2,}|•{2,}|\\.{3}|ending\\s+in)\\s*(\\d{4,5})\\)?[^$\\n]{0,80}?${UNSIGNED_NUM}\\s*(?:pts|points?|miles?)\\b`,
+    `([A-Za-z][A-Za-z0-9®™℠'&/\\- ]{2,75}?)\\s*(?:\\(|,|\\s)*(?:\\*{2,}|x{2,}|•{2,}|\\.{3}|ending\\s+in)\\s*(\\d{4,5})\\)?[^$\\n]{0,90}?${UNSIGNED_NUM}\\s*((?:(?:aadvantage®?|thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|skymiles®?|mileageplus®?|rapid\\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\\s+one|bilt|wells\\s+fargo)\\s*)?(?:pts|points?|miles?))\\b`,
     'gi',
   );
   let m: RegExpExecArray | null;
   while ((m = cardWithPts.exec(clean))) {
     const snippetBefore = clean.slice(Math.max(0, m.index - 20), m.index + m[0].length);
     if (PROMO_NEAR.test(snippetBefore)) continue;
-    const cardName = m[1].replace(/\s+/g, ' ').trim();
+    const cardName = m[1]
+      .replace(/^(?:card|account|product|rewards?|selected|switch\s+to)\s*[:\-]\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!cardName || cardName.length < 3 || noiseRe.test(cardName)) continue;
     const last4 = m[2];
     const balance = toInt(m[3]);
     if (!Number.isFinite(balance) || balance < 0) continue;
-    out.set(last4, { cardName, last4, balance });
+    const inferred = inferProgramCodeFromLabel(`${m[0]} ${cardName}`);
+    out.set(`${last4}:${cardName.toLowerCase()}`, {
+      cardName,
+      last4,
+      balance,
+      ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : {}),
+    });
   }
   return [...out.values()];
 }

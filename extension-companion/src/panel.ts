@@ -179,6 +179,7 @@ async function renderSiteView() {
         <p class="muted small">${esc(accountNote(savedState.loyaltyHousehold, member, linkedProg))}</p>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
           <button id="cap-loyalty" type="button" class="primary">Capture Balance &amp; Cards</button>
+          <button id="cap-override" type="button" class="secondary" hidden>Apply Live Reading</button>
           ${progAcct?.autoLogin && progAcct.accountId ? `<button id="fill-login" type="button" class="secondary">Fill Sign-In</button>` : ''}
         </div>
       </div>`
@@ -196,6 +197,7 @@ async function renderSiteView() {
       </div>`;
     root.innerHTML = ctx.preferLoyalty ? `${loyaltyCard}${issuerCard}` : `${issuerCard}${loyaltyCard}`;
     root.querySelector('#cap-loyalty')?.addEventListener('click', () => { if (linkedProg) void runLoyaltyCapture(linkedProg.code, progAcct?.accountId); });
+    root.querySelector('#cap-override')?.addEventListener('click', () => { if (linkedProg) void runLoyaltyCapture(linkedProg.code, progAcct?.accountId, true); });
     if (progAcct?.accountId) {
       root.querySelector('#fill-login')?.addEventListener('click', () => {
         void (async () => {
@@ -231,11 +233,13 @@ async function renderSiteView() {
         <p class="muted small">${esc(accountNote(savedState.loyaltyHousehold, member, p))}</p>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
           <button id="cap-loyalty" type="button" class="primary">Capture Balance &amp; Cards</button>
+          <button id="cap-override" type="button" class="secondary" hidden>Apply Live Reading</button>
           ${acct?.autoLogin && acct.accountId ? `<button id="fill-login" type="button" class="secondary">Fill Sign-In</button>` : ''}
         </div>
       </div>
     `;
     root.querySelector('#cap-loyalty')?.addEventListener('click', () => void runLoyaltyCapture(p.code, acct?.accountId));
+    root.querySelector('#cap-override')?.addEventListener('click', () => void runLoyaltyCapture(p.code, acct?.accountId, true));
     if (acct?.accountId) {
       root.querySelector('#fill-login')?.addEventListener('click', () => {
         void (async () => {
@@ -269,7 +273,12 @@ async function runReadBank(issuer: IssuerInfo, kind: 'offers' | 'credits', walle
   const payload = kind === 'credits'
     ? { householdMemberId: member?.id, issuerCode: issuer.code, walletCardId, text, capturedAt: new Date().toISOString(), preview: false, ...(read.path ? { pagePath: read.path } : {}) }
     : { issuer: issuer.name, householdMemberId: member?.id, text, capturedAt: new Date().toISOString(), ...(read.path ? { pagePath: read.path } : {}) };
-  const res = await postJson<{ accepted?: boolean; reason?: string; found?: number; updated?: number }>(server, savedState.token, path, payload);
+  const res = await postJson<{ accepted?: boolean; accountId?: string | null; reason?: string; found?: number; updated?: number }>(server, savedState.token, path, payload);
+  if (res.ok && kind === 'offers' && res.body.accountId) {
+    const key = `${member?.id ?? '-'}:${issuer.code}`;
+    savedState.offerAccountFor[key] = res.body.accountId;
+    void chromeApi().storage.local.set({ offerAccountFor: savedState.offerAccountFor });
+  }
   const msg = res.ok ? (kind === 'offers' ? `${res.body.found ?? 0} offers captured.` : `${res.body.updated ?? 0} credits updated.`) : res.message;
   await logActivity({ memberId: member?.id ?? null, subjectCode: issuer.code, subjectName: issuer.name, kind, outcome: res.ok ? 'SAVED' : 'FAILED', message: msg });
   say(msg, res.ok ? 'ok' : 'error');
@@ -277,19 +286,32 @@ async function runReadBank(issuer: IssuerInfo, kind: 'offers' | 'credits', walle
 
 async function runEnrollOffers(issuer: IssuerInfo) {
   if (!tab?.id || !tab.url || !savedState || !server) return;
-  const approved = await getJson<{ requests?: AddRequest[] }>(server, savedState.token, `offer-automation/extension/approved?issuer=${encodeURIComponent(issuer.name)}`);
+  const key = `${member?.id ?? '-'}:${issuer.code}`;
+  const cachedAccountId = savedState.offerAccountFor[key];
+  const qs = new URLSearchParams({ issuer: issuer.name });
+  if (cachedAccountId) qs.set('accountId', cachedAccountId);
+  if (member?.id) qs.set('householdMemberId', member.id);
+  const approved = await getJson<{ accountId?: string | null; toAdd?: AddRequest[]; requests?: AddRequest[] }>(server, savedState.token, `offer-automation/extension/queue?${qs.toString()}`);
   if (!approved.ok) return say(approved.message, 'error');
-  const reqs = approved.body.requests ?? [];
+  const resolvedAccountId = approved.body.accountId ?? cachedAccountId ?? undefined;
+  if (resolvedAccountId) {
+    savedState.offerAccountFor[key] = resolvedAccountId;
+    void chromeApi().storage.local.set({ offerAccountFor: savedState.offerAccountFor });
+  }
+  const reqs = approved.body.toAdd ?? approved.body.requests ?? [];
   if (!reqs.length) return say('No approved offers waiting to enroll for this bank.', 'info');
   const results = await pressAdd(tab.id, reqs);
-  await postJson(server, savedState.token, 'offer-automation/extension/results', { issuer: issuer.name, results });
+  await postJson(server, savedState.token, 'offer-automation/extension/enroll-results', {
+    ...(resolvedAccountId ? { accountId: resolvedAccountId } : { issuer: issuer.name, ...(member?.id ? { householdMemberId: member.id } : {}) }),
+    results,
+  });
   const enrolled = results.filter((r) => r.outcome === 'SUCCESS').length;
   const msg = `Enrolled ${enrolled} of ${reqs.length} approved offers.`;
   await logActivity({ memberId: member?.id ?? null, subjectCode: issuer.code, subjectName: issuer.name, kind: 'offers', outcome: 'ENROLLED', message: msg });
   say(msg, 'ok');
 }
 
-async function runLoyaltyCapture(code: string, accountId?: string) {
+async function runLoyaltyCapture(code: string, accountId?: string, confirmOverride = false) {
   if (!tab?.id || !tab.url || !savedState || !server) return;
   const p = PROGRAMS.find((x) => x.code === code);
   if (!p) return;
@@ -297,7 +319,7 @@ async function runLoyaltyCapture(code: string, accountId?: string) {
   if (!chk.ok) return say(chk.reason, 'error');
   const ok = await askAccess(loyaltyCaptureOrigins(server, p));
   if (ok !== true) return say('Allow access to capture this loyalty page.', 'info');
-  say('Reading balance & cards…');
+  say(confirmOverride ? 'Applying live reading…' : 'Reading balance & cards…');
   const ext = await readLoyaltyExtraction(tab.id);
   const res = await sendLoyaltyCapture({
     server,
@@ -306,14 +328,17 @@ async function runLoyaltyCapture(code: string, accountId?: string) {
     text: ext.text,
     cards: ext.cards,
     reportedTotal: ext.reportedTotal,
+    confirmOverride,
     member: member ? { ...memberFields(member), ...(accountId ? { accountId } : {}) } : null,
   });
+  const overrideBtn = document.getElementById('cap-override') as HTMLButtonElement | null;
+  if (overrideBtn) overrideBtn.hidden = !res.conflicts;
   if (res.mismatch) {
     say(`${res.message} Switch member in toolbar and recapture.`, 'info');
   } else if (res.review) {
     say(`${res.message} If cards are behind a switcher, switch to each card and click Capture again.`, 'info');
   } else {
-    say(res.message, res.ok ? 'ok' : 'error');
+    say(res.message, res.ok && !res.conflicts ? 'ok' : res.ok ? 'info' : 'error');
     if (res.ok && ext.hasCardSwitcher && res.verification?.status === 'PARTIAL') {
       say(`${res.message} Switch to remaining cards and click Capture again to complete verification.`, 'info');
     }

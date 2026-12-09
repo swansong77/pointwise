@@ -140,10 +140,28 @@ export class OfferExtensionController {
   @Post('snapshot') async snapshot(@Req() req: Request, @Body() dto: IngestSnapshotDto) {
     return this.svc.ingestSnapshot(await this.user(req), dto, 'EXTENSION');
   }
-  @Get('queue') async queue(@Req() req: Request, @Query('accountId', ParseUUIDPipe) accountId: string, @Query('cardKey') cardKey?: string) {
-    return { toAdd: await this.svc.queueFor(await this.user(req), accountId, cardKey || undefined) };
+  @Get('queue') async queue(
+    @Req() req: Request,
+    @Query('accountId', new ParseUUIDPipe({ optional: true })) accountId?: string,
+    @Query('issuer') issuer?: string,
+    @Query('cardKey') cardKey?: string,
+    @Query('householdMemberId', new ParseUUIDPipe({ optional: true })) householdMemberId?: string,
+  ) {
+    return this.svc.approvedForExtension(await this.user(req), { accountId, issuer, cardKey: cardKey || undefined, householdMemberId });
   }
-  @Post('enroll-results') async results(@Req() req: Request, @Body() dto: EnrollResultsDto) {
+  @Get('approved') async approved(
+    @Req() req: Request,
+    @Query('accountId', new ParseUUIDPipe({ optional: true })) accountId?: string,
+    @Query('issuer') issuer?: string,
+    @Query('cardKey') cardKey?: string,
+    @Query('householdMemberId', new ParseUUIDPipe({ optional: true })) householdMemberId?: string,
+  ) {
+    return this.svc.approvedForExtension(await this.user(req), { accountId, issuer, cardKey: cardKey || undefined, householdMemberId });
+  }
+  @Post('enroll-results') async enrollResults(@Req() req: Request, @Body() dto: EnrollResultsDto) {
+    return this.svc.enrollResults(await this.user(req), dto);
+  }
+  @Post('results') async results(@Req() req: Request, @Body() dto: EnrollResultsDto) {
     return this.svc.enrollResults(await this.user(req), dto);
   }
 }

@@ -10,6 +10,60 @@ export type SubAccountStrategy = 'NONE' | 'ADDITIVE_CARDS' | 'SHARED_POOL_ASSOCI
 const ADDITIVE_PROGRAMS = new Set(['CHASE_UR', 'C1_MILES', 'CITI_TYP', 'WF_REWARDS']);
 const SHARED_POOL_PROGRAMS = new Set(['AMEX_MR', 'BILT_POINTS', 'BOA_POINTS', 'USB_REWARDS']);
 
+const REWARD_LABEL_PATTERNS: Array<{ re: RegExp; programCode: string; unit: 'points' | 'miles' }> = [
+  { re: /\baadvantage®?\s*(?:miles?)?\b/i, programCode: 'AA_AADVANTAGE', unit: 'miles' },
+  { re: /\bthank\s*you®?\s*(?:points?|pts|rewards)?\b/i, programCode: 'CITI_TYP', unit: 'points' },
+  { re: /\bultimate\s+rewards®?\s*(?:points?|pts)?\b/i, programCode: 'CHASE_UR', unit: 'points' },
+  { re: /\bmembership\s+rewards®?\s*(?:points?|pts)?\b/i, programCode: 'AMEX_MR', unit: 'points' },
+  { re: /\bskymiles®?\b/i, programCode: 'DL_SKYMILES', unit: 'miles' },
+  { re: /\bmileageplus®?\b/i, programCode: 'UA_MILEAGEPLUS', unit: 'miles' },
+  { re: /\brapid\s+rewards®?\b/i, programCode: 'WN_RAPIDREWARDS', unit: 'points' },
+  { re: /\bmileage\s+plan®?|atmos®?\s+rewards/i, programCode: 'AS_MILEAGEPLAN', unit: 'miles' },
+  { re: /\btrueblue®?\b/i, programCode: 'B6_TRUEBLUE', unit: 'points' },
+  { re: /\baeroplan®?\b/i, programCode: 'AC_AEROPLAN', unit: 'points' },
+  { re: /\bmarriott\s+bonvoy®?|\bbonvoy®?\s*(?:points?)?\b/i, programCode: 'MAR_BONVOY', unit: 'points' },
+  { re: /\bhilton\s+honors®?\b/i, programCode: 'HH_HONORS', unit: 'points' },
+  { re: /\bworld\s+of\s+hyatt®?\b/i, programCode: 'WOH_HYATT', unit: 'points' },
+  { re: /\bihg®?\s+one\s+rewards|\bihg\s+rewards/i, programCode: 'IHG_ONE', unit: 'points' },
+  { re: /\bcapital\s+one\s+miles\b/i, programCode: 'C1_MILES', unit: 'miles' },
+  { re: /\bwells\s+fargo\s+rewards\b/i, programCode: 'WF_REWARDS', unit: 'points' },
+  { re: /\bbilt\s+points\b/i, programCode: 'BILT_POINTS', unit: 'points' },
+];
+
+export function canonicalProgramCode(code: string | null | undefined, aliases: Record<string, string>): string {
+  const c = (code ?? '').trim().toUpperCase();
+  if (!c) return '';
+  return aliases[c] ?? c;
+}
+
+export function inferProgramCodeFromLabel(text: string | null | undefined): { programCode?: string; unit?: 'points' | 'miles' } {
+  if (!text) return {};
+  for (const p of REWARD_LABEL_PATTERNS) {
+    if (p.re.test(text)) return { programCode: p.programCode, unit: p.unit };
+  }
+  if (/\bmiles?\b/i.test(text)) return { unit: 'miles' };
+  if (/\b(?:pts|points?)\b/i.test(text)) return { unit: 'points' };
+  return {};
+}
+
+/**
+ * Resolves which loyalty ecosystem a captured card balance belongs to.
+ * Explicit on-page reward labels (e.g. "ThankYou Points" vs "AAdvantage Miles") take precedence so
+ * co-brand, upgraded, or unmapped cards route accurately without issuer-specific special cases.
+ */
+export function resolveCardEcosystem(params: {
+  inferredProgramCode?: string | null;
+  walletCurrencyCode?: string | null;
+  fallbackProgramCode: string;
+  aliases: Record<string, string>;
+}): string {
+  const inferred = canonicalProgramCode(params.inferredProgramCode, params.aliases);
+  if (inferred) return inferred;
+  const walletCode = canonicalProgramCode(params.walletCurrencyCode, params.aliases);
+  if (walletCode) return walletCode;
+  return canonicalProgramCode(params.fallbackProgramCode, params.aliases) || params.fallbackProgramCode.toUpperCase();
+}
+
 export function programSubAccountStrategy(programCode: string | null | undefined): SubAccountStrategy {
   const c = (programCode ?? '').toUpperCase();
   if (ADDITIVE_PROGRAMS.has(c)) return 'ADDITIVE_CARDS';

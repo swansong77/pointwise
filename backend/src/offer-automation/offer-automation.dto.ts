@@ -95,7 +95,9 @@ export class EnrollResultDto {
 }
 
 export class EnrollResultsDto {
-  @ApiProperty({ description: 'the account the extension worked on' }) @IsUUID() accountId: string;
+  @ApiPropertyOptional({ description: 'the account the extension worked on (or provide issuer)' }) @IsOptional() @IsUUID() accountId?: string;
+  @ApiPropertyOptional({ description: 'issuer name fallback when accountId is omitted' }) @IsOptional() @IsString() @MaxLength(80) issuer?: string;
+  @ApiPropertyOptional() @IsOptional() @IsUUID() householdMemberId?: string;
   @ApiProperty({ type: [EnrollResultDto] }) @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => EnrollResultDto) results: EnrollResultDto[];
 }
 

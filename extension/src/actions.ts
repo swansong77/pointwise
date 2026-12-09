@@ -101,6 +101,7 @@ export interface CaptureInput {
   cards?: CardBalanceCandidate[];
   reportedTotal?: number;
   captureSessionId?: string;
+  confirmOverride?: boolean;
 }
 
 /** Sends one reading (with the member's reviewed values, when given) and keeps what was read for Settings → Debug. */
@@ -112,6 +113,7 @@ export async function sendCapture(c: CaptureInput): Promise<PostResult> {
   if (c.cards?.length) payload.cards = c.cards;
   if (c.reportedTotal !== undefined) payload.reportedTotal = c.reportedTotal;
   if (c.captureSessionId) payload.captureSessionId = c.captureSessionId;
+  if (c.confirmOverride) payload.confirmOverride = true;
   const sent = await postSnapshot(c.server, c.token, payload);
   // only the fields read, never the page text
   void chromeApi().storage.local.set({ lastRead: { program: c.program.name, at: new Date().toISOString(), parsed: sent.parsed ?? [], message: sent.message } });

@@ -11,6 +11,9 @@ export interface CardBalanceCandidate {
   balance: number;
   pendingBalance?: number;
   isSelectedCard?: boolean;
+  rewardUnit?: 'points' | 'miles';
+  rewardProgramLabel?: string;
+  inferredProgramCode?: string;
 }
 
 export interface RawPageExtraction {
@@ -26,17 +29,56 @@ export interface ParsedRewardsExtraction {
   reportedTotal?: number;
   hasCardSwitcher: boolean;
   selectedCardLast4?: string;
+  ecosystems?: string[];
 }
 
-const PROMO_RE = /\b(?:earn(?:ed|s)?|bonus|up to|get|offer|spend|welcome|refer(?:ral)?|limited time|transfer partners?|apr|annual fee)\b/i;
+const PROMO_RE = /\b(?:earn(?:ed|s)?|bonus|up to|get|offer|spend|welcome|refer(?:ral)?|limited time|transfer partners?|apr|annual fee|sign in|log in|forgot)\b/i;
+const NOISE_CARD_NAME_RE = /^(?:total|combined|all|hi|hello|welcome|mr\.?|ms\.?|mrs\.?|account|balance|available|rewards|points|miles|summary|statement|payment|minimum due)$/i;
 const SUMMARY_LABEL_RE =
   /(?:total\s+(?:available\s+)?(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|combined\s+(?:balance|points?|miles?)|available\s+(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|all\s+points?\s+available)\s*(?:balance)?\s*(?:is|:|-\s+)?\s*(?<![-$\u2212.\d,])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,]*\.\d)(?![\d,])\s*(?:pts|points?|miles?)?\b/i;
 const SUMMARY_NUM_BEFORE_RE =
   /(?<![-$\u2212.\d,])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,]*\.\d)(?![\d,])\s*(?:total\s+)?(?:available\s+)?(?:ultimate\s+rewards®?|thankyou®?|membership\s+rewards®?)\s*(?:points?|pts|miles?)/i;
 
+const REWARD_PROGRAM_PATTERNS: Array<{ re: RegExp; programCode: string; label: string; unit: 'points' | 'miles' }> = [
+  { re: /\baadvantage®?\s*(?:miles?)?\b/i, programCode: 'AA_AADVANTAGE', label: 'AAdvantage Miles', unit: 'miles' },
+  { re: /\bthank\s*you®?\s*(?:points?|pts|rewards)?\b/i, programCode: 'CITI_TYP', label: 'ThankYou Points', unit: 'points' },
+  { re: /\bultimate\s+rewards®?\s*(?:points?|pts)?\b/i, programCode: 'CHASE_UR', label: 'Ultimate Rewards', unit: 'points' },
+  { re: /\bmembership\s+rewards®?\s*(?:points?|pts)?\b/i, programCode: 'AMEX_MR', label: 'Membership Rewards', unit: 'points' },
+  { re: /\bskymiles®?\b/i, programCode: 'DL_SKYMILES', label: 'Delta SkyMiles', unit: 'miles' },
+  { re: /\bmileageplus®?\b/i, programCode: 'UA_MILEAGEPLUS', label: 'United MileagePlus', unit: 'miles' },
+  { re: /\brapid\s+rewards®?\b/i, programCode: 'WN_RAPIDREWARDS', label: 'Rapid Rewards', unit: 'points' },
+  { re: /\bmileage\s+plan®?|atmos®?\s+rewards/i, programCode: 'AS_MILEAGEPLAN', label: 'Alaska Mileage Plan', unit: 'miles' },
+  { re: /\btrueblue®?\b/i, programCode: 'B6_TRUEBLUE', label: 'TrueBlue', unit: 'points' },
+  { re: /\baeroplan®?\b/i, programCode: 'AC_AEROPLAN', label: 'Aeroplan', unit: 'points' },
+  { re: /\bmarriott\s+bonvoy®?|\bbonvoy®?\s*(?:points?)?\b/i, programCode: 'MAR_BONVOY', label: 'Marriott Bonvoy', unit: 'points' },
+  { re: /\bhilton\s+honors®?\b/i, programCode: 'HH_HONORS', label: 'Hilton Honors', unit: 'points' },
+  { re: /\bworld\s+of\s+hyatt®?\b/i, programCode: 'WOH_HYATT', label: 'World of Hyatt', unit: 'points' },
+  { re: /\bihg®?\s+one\s+rewards|\bihg\s+rewards/i, programCode: 'IHG_ONE', label: 'IHG One Rewards', unit: 'points' },
+  { re: /\bcapital\s+one\s+miles\b/i, programCode: 'C1_MILES', label: 'Capital One Miles', unit: 'miles' },
+  { re: /\bwells\s+fargo\s+rewards\b/i, programCode: 'WF_REWARDS', label: 'Wells Fargo Rewards', unit: 'points' },
+  { re: /\bbilt\s+points\b/i, programCode: 'BILT_POINTS', label: 'Bilt Points', unit: 'points' },
+];
+
+export function inferProgramFromRewardText(text: string): { programCode?: string; label?: string; unit?: 'points' | 'miles' } {
+  for (const p of REWARD_PROGRAM_PATTERNS) {
+    if (p.re.test(text)) return { programCode: p.programCode, label: p.label, unit: p.unit };
+  }
+  if (/\bmiles?\b/i.test(text)) return { unit: 'miles' };
+  if (/\b(?:pts|points?)\b/i.test(text)) return { unit: 'points' };
+  return {};
+}
+
+function cleanExtractedCardName(rawName: string): string {
+  return rawName
+    .replace(/^(?:card|account|product|rewards?|selected|switch\s+to)\s*[:\-]\s*/i, '')
+    .replace(/\s*[-–|•]\s*(?:thank\s*you|aadvantage|ultimate\s+rewards|membership\s+rewards).*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * Extracts card-level point candidates from structured tile/switcher snippets + flat text without hardcoding card names.
- * Rejects dollar amounts ($123.45) and signed negative strings (-220,014).
+ * Classifies per-card reward program/unit, rejects dollar amounts ($123.45), non-card greetings/totals, and signed negative strings (-220,014).
  */
 export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExtraction {
   const clean = (s: string) => s.replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
@@ -49,41 +91,53 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
   const selectedMatch = raw.selectedSwitcherLabel ? /(?:\.\.\.|••|••••|\*{2,}|x{2,}|ending\s+in\s*|#\s*)(\d{4,5})\b/i.exec(raw.selectedSwitcherLabel) : null;
   const selectedCardLast4 = selectedMatch?.[1];
 
-  const extractFromBlock = (block: string, allowLooseUnit = false) => {
-    // Match card title + last-4 + unsigned point balance anywhere inside a tile/line/option block
-    const unitPart = allowLooseUnit ? '(?:pts|points?|miles?)' : '(?:pts|points?|miles?)';
-    const re = new RegExp(
-      `([A-Za-z][A-Za-z0-9®™℠'&\\- ]{2,65}?)\\s*(?:\\(|,|\\s)*(?:\\.{3}|••|••••|\\*{2,}|x{2,}|ending\\s+in\\s*|#\\s*)(\\d{4,5})\\)?[^$\\n]{0,90}?(?<![-$\\u2212])(\\d{1,3}(?:,\\d{3})+|\\d{1,9})(?!\\.\\d{2}\\b)\\s*${unitPart}\\b`,
-      'gi',
-    );
+  const extractFromBlock = (block: string) => {
+    // Match card title + last-4 + unsigned point/mile balance with optional reward program suffix (e.g. "ThankYou Points", "AAdvantage Miles")
+    const re =
+      /([A-Za-z][A-Za-z0-9®™℠'&/\- ]{2,75}?)\s*(?:\(|,|\s)*(?:\.{3}|••|••••|\*{2,}|x{2,}|ending\s+in\s*|#\s*)(\d{4,5})\)?[^$\n]{0,90}?(?<![-$\u2212])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b)\s*((?:(?:aadvantage®?|thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|skymiles®?|mileageplus®?|rapid\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\s+one|bilt|wells\s+fargo)\s*)?(?:pts|points?|miles?))\b/gi;
     let m: RegExpExecArray | null;
     while ((m = re.exec(block))) {
       const fragment = block.slice(Math.max(0, m.index - 24), m.index + m[0].length);
       if (PROMO_RE.test(fragment)) continue;
-      const cardName = m[1].replace(/\s+/g, ' ').trim();
+      const cardName = cleanExtractedCardName(m[1]);
+      if (!cardName || cardName.length < 3 || NOISE_CARD_NAME_RE.test(cardName)) continue;
       const last4 = m[2];
       const balance = Number(m[3].replace(/,/g, ''));
       if (!Number.isFinite(balance) || balance < 0) continue;
-      if (/^(total|combined|all)\b/i.test(cardName)) continue;
+      const rewardContext = `${m[0]} ${cardName}`;
+      const inferred = inferProgramFromRewardText(rewardContext);
       const key = `${last4}:${cardName.toLowerCase()}`;
       if (!cardsByKey.has(key)) {
         cardsByKey.set(key, {
           cardName,
           last4,
           balance: Math.round(balance),
+          ...(inferred.programCode ? { rewardUnit: inferred.unit, rewardProgramLabel: inferred.label, inferredProgramCode: inferred.programCode } : {}),
           ...(selectedCardLast4 === last4 ? { isSelectedCard: true } : {}),
         });
       }
     }
   };
 
-  for (const s of snippets) extractFromBlock(s, true);
-  extractFromBlock(mergedText, false);
+  for (const s of snippets) extractFromBlock(s);
+  extractFromBlock(mergedText);
+
+  const cards = [...cardsByKey.values()];
+  const ecosystems = [...new Set(cards.map((c) => c.inferredProgramCode).filter((x): x is string => Boolean(x)))];
+  const cardLineRe = /(?:\.{3}|••|••••|\*{2,}|x{2,}|ending\s+in\s*|#\s*)\d{4,5}\b/i;
 
   let reportedTotal: number | undefined;
   for (const re of [SUMMARY_LABEL_RE, SUMMARY_NUM_BEFORE_RE]) {
     const m = re.exec(mergedText);
     if (m && !PROMO_RE.test(mergedText.slice(Math.max(0, m.index - 30), m.index))) {
+      const lineStart = mergedText.lastIndexOf('\n', m.index) + 1;
+      const lineEnd = mergedText.indexOf('\n', m.index);
+      const line = mergedText.slice(lineStart, lineEnd === -1 ? mergedText.length : lineEnd);
+      if (cardLineRe.test(line)) continue;
+      // On mixed-ecosystem pages (e.g. Citi showing both ThankYou Points and AAdvantage Miles),
+      // only accept an aggregate total if the label itself names a specific rewards program.
+      const isSpecificLabel = Boolean(inferProgramFromRewardText(m[0]).programCode);
+      if (ecosystems.length > 1 && !isSpecificLabel) continue;
       const n = Number(m[1].replace(/,/g, ''));
       if (Number.isFinite(n) && n >= 0) {
         reportedTotal = Math.round(n);
@@ -94,8 +148,9 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
 
   return {
     text: mergedText,
-    cards: [...cardsByKey.values()],
+    cards,
     ...(reportedTotal !== undefined ? { reportedTotal } : {}),
+    ...(ecosystems.length ? { ecosystems } : {}),
     hasCardSwitcher: (raw.switcherLabels?.length ?? 0) > 1,
     ...(selectedCardLast4 ? { selectedCardLast4 } : {}),
   };

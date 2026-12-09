@@ -14,7 +14,8 @@ import { MailboxCoreModule } from '../mailbox/mailbox.module';
 import { MailboxService } from '../mailbox/mailbox.service';
 import { NotificationsModule, NotificationsService } from '../notifications/notifications.service';
 import { parseCardBalancesFromText, parseLoyaltyEmail, parseLoyaltyText, programByCode, ParsedObservation, ProgramRule } from '../domain/loyalty-email';
-import { catalogByCode, catalogForName, genericRule, readFields, ruleFor } from '../domain/program-catalog';
+import { ALIASES, catalogByCode, catalogForName, genericRule, readFields, ruleFor } from '../domain/program-catalog';
+import { canonicalProgramCode } from '../domain/balance-reconciliation';
 import { memberMismatch, memberRole } from '../domain/loyalty-member';
 import { parseLoyaltyStatement } from '../domain/loyalty-statement';
 import { extractPdfLines } from '../spend/pdf-extract';
@@ -33,6 +34,9 @@ export class CardCaptureDto {
   @ApiProperty() @IsInt() @Min(0) @Max(2_000_000_000) balance: number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) pendingBalance?: number;
   @ApiPropertyOptional({ enum: ['ACTIVE', 'STALE', 'UNAVAILABLE', 'ARCHIVED'] }) @IsOptional() @IsIn(['ACTIVE', 'STALE', 'UNAVAILABLE', 'ARCHIVED']) status?: 'ACTIVE' | 'STALE' | 'UNAVAILABLE' | 'ARCHIVED';
+  @ApiPropertyOptional({ enum: ['points', 'miles'] }) @IsOptional() @IsIn(['points', 'miles']) rewardUnit?: 'points' | 'miles';
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(80) rewardProgramLabel?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(40) inferredProgramCode?: string;
 }
 
 export class ReviewFieldsDto {
@@ -60,6 +64,7 @@ export class SnapshotDto {
   @ApiPropertyOptional({ description: 'read the page and say what was found, without saving anything' }) @IsOptional() @IsBoolean() preview?: boolean;
   @ApiPropertyOptional({ description: 'portal-displayed aggregate program balance when separate from per-card balances' }) @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) reportedTotal?: number;
   @ApiPropertyOptional({ description: 'groups sequential switcher captures into one reconciliation pass' }) @IsOptional() @IsString() @MaxLength(80) captureSessionId?: string;
+  @ApiPropertyOptional({ description: 'apply live reading when overriding a higher-reliability conflict (member confirmed)' }) @IsOptional() @IsBoolean() confirmOverride?: boolean;
   @ApiPropertyOptional({ description: 'structured per-card point balances extracted from the page', type: () => [CardCaptureDto] })
   @IsOptional()
   @IsArray()
@@ -183,7 +188,11 @@ export class LoyaltyIngestController {
     const when = dto.capturedAt ? new Date(dto.capturedAt) : new Date();
     const parsed = parseLoyaltyText(rule, '', dto.text, when);
     const textCards = parseCardBalancesFromText(dto.text);
-    const cardsInput = dto.cards?.length ? dto.cards : textCards.length > 1 ? textCards : undefined;
+    const cardsInput = dto.cards?.length
+      ? dto.cards
+      : textCards.length > 1 || (textCards.length === 1 && Boolean(textCards[0].inferredProgramCode))
+        ? textCards
+        : undefined;
     const digits = dto.memberDigits ?? parsed.memberDigits ?? null;
     const read = readFields(rule, parsed.observations, digits);
     const manual = reviewObservations(dto.fields, when);
@@ -202,11 +211,46 @@ export class LoyaltyIngestController {
       const mismatch = dto.confirmMember ? null : memberMismatch({ selected: ctx.member, members: ctx.members, accounts: ctx.accounts, programName: rule.name, pageDigits: digits, detectedName: dto.detectedMemberName });
       if (mismatch) return { accepted: false, mismatch: { memberId: mismatch.memberId, memberName: mismatch.memberName, memberRole: memberRole(ctx.members.find((m) => m.id === mismatch.memberId)!) }, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${ctx.member.nickname}.`, ...base };
     }
-    // the member is part of the evidence: the same page text for two members is two captures
-    const evidenceHash = evidenceHashOf('ext', rule.programCode, member?.id ?? '', target?.id ?? '', dto.captureSessionId ?? '', dto.pageHash ?? evidenceHashOf(dto.text));
+    // the member is part of the evidence: the same page text for two members (or an explicit override retry) is distinct
+    const evidenceHash = evidenceHashOf('ext', rule.programCode, member?.id ?? '', target?.id ?? '', dto.captureSessionId ?? '', dto.confirmOverride ? `override:${Date.now()}` : '', dto.pageHash ?? evidenceHashOf(dto.text));
     // a field the member typed replaces what was read for it
     const typed = new Set(manual.map((o) => o.field));
-    const observed = parsed.observations.filter((o) => !(o.entity === 'ACCOUNT' && typed.has(o.field)) && !(o.entity === 'STATUS' && typed.has('statusLevel')));
+
+    const partitioned = cardsInput?.length
+      ? await this.ingest.partitionCardsByEcosystem(
+          userId,
+          rule.programCode,
+          cardsInput.map((c) => ({
+            cardName: c.cardName,
+            last4: c.last4,
+            balance: c.balance,
+            pendingBalance: 'pendingBalance' in c ? c.pendingBalance : undefined,
+            status: 'status' in c ? c.status : undefined,
+            observedAt: when,
+            inferredProgramCode: 'inferredProgramCode' in c ? c.inferredProgramCode : undefined,
+            rewardUnit: 'rewardUnit' in c ? c.rewardUnit : undefined,
+            rewardProgramLabel: 'rewardProgramLabel' in c ? c.rewardProgramLabel : undefined,
+          })),
+          member?.id ?? target?.profileId ?? null,
+        )
+      : null;
+
+    const canonicalPrimary = canonicalProgramCode(rule.programCode, ALIASES) || rule.programCode.toUpperCase();
+    const primaryCards = partitioned ? (partitioned.groups.get(canonicalPrimary) ?? []) : [];
+    const secondaryGroups = partitioned
+      ? [...partitioned.groups.entries()].filter(([code]) => code !== canonicalPrimary)
+      : [];
+    const secondaryBalances = new Set(secondaryGroups.flatMap(([, list]) => list.map((c) => c.balance)));
+    // Avoid letting a secondary co-brand balance extracted from free text overwrite the primary bank program
+    const observed = parsed.observations.filter((o) => {
+      if (o.entity === 'ACCOUNT' && typed.has(o.field)) return false;
+      if (o.entity === 'STATUS' && typed.has('statusLevel')) return false;
+      if (o.entity === 'ACCOUNT' && o.field === 'balance' && secondaryGroups.length > 0 && typeof o.value === 'number' && primaryCards.length === 0 && secondaryBalances.has(o.value)) {
+        return false;
+      }
+      return true;
+    });
+
     const ctx = {
       userId,
       programCode: rule.programCode,
@@ -214,11 +258,44 @@ export class LoyaltyIngestController {
       profileId: member?.id ?? null,
       accountId: target?.id,
       now: new Date(),
-      cards: cardsInput?.map((c) => ({ cardName: c.cardName, last4: c.last4, balance: c.balance, pendingBalance: 'pendingBalance' in c ? c.pendingBalance : undefined, status: 'status' in c ? c.status : undefined, observedAt: when })),
+      force: Boolean(dto.confirmOverride),
+      cards: primaryCards.length ? primaryCards : undefined,
       reportedTotal: dto.reportedTotal,
       captureSessionId: dto.captureSessionId,
     };
     const r = await this.ingest.apply({ ...ctx, sourceType: 'EXTENSION', method: 'extension', evidenceHash }, observed);
+
+    const secondaryResults: Array<{ programCode: string; accountId: string | null; cardsUpdated: number; calculatedBalance: number | null; verificationStatus: string | null; unmatched: string | null; applied: number; confirmed: number; kept: number; conflicts: number }> = [];
+    for (const [secCode, secCards] of secondaryGroups) {
+      const secRes = await this.ingest.apply(
+        {
+          userId,
+          programCode: secCode,
+          profileId: member?.id ?? null,
+          now: new Date(),
+          force: Boolean(dto.confirmOverride),
+          cards: secCards,
+          captureSessionId: dto.captureSessionId,
+          sourceType: 'EXTENSION',
+          method: 'extension',
+          evidenceHash: evidenceHashOf(evidenceHash, 'ecosystem', secCode),
+        },
+        [],
+      );
+      secondaryResults.push({
+        programCode: secCode,
+        accountId: secRes.accountId,
+        cardsUpdated: secRes.verification?.cardsUpdated ?? 0,
+        calculatedBalance: secRes.verification?.calculatedBalance ?? null,
+        verificationStatus: secRes.verification?.status ?? null,
+        unmatched: secRes.unmatched,
+        applied: secRes.applied,
+        confirmed: secRes.confirmed,
+        kept: secRes.kept,
+        conflicts: secRes.conflicts,
+      });
+    }
+
     const accountId = r.accountId ?? target?.id ?? null;
     let reviewed: typeof r | null = null;
     if (manual.length) {
@@ -226,11 +303,54 @@ export class LoyaltyIngestController {
       reviewed = await this.ingest.apply({ userId, programCode: rule.programCode, memberDigits: digits, profileId: member?.id ?? null, accountId: accountId ?? undefined, now: new Date(), sourceType: 'MANUAL', method: 'extension-review', evidenceHash: evidenceHashOf(evidenceHash, 'review', JSON.stringify(dto.fields)), force: true }, manual);
     }
     const last4Kept = dto.fields?.accountLast4 && (accountId ?? reviewed?.accountId) ? await this.auto.setLast4IfEmpty(userId, (accountId ?? reviewed?.accountId)!, dto.fields.accountLast4) : false;
-    let unmatched = r.unmatched && (observed.length || hasCards) ? r.unmatched : (reviewed?.unmatched ?? null);
+    const anySecSucceeded = secondaryResults.some((s) => s.applied + s.confirmed > 0);
+    let unmatched = r.unmatched && (observed.length || primaryCards.length || (!anySecSucceeded && hasCards)) ? r.unmatched : (reviewed?.unmatched ?? null);
+    if (unmatched && anySecSucceeded && !primaryCards.length) unmatched = null;
     if (unmatched && member && unmatched.startsWith('No ')) unmatched = `${member.nickname} has no ${rule.name} account yet. Add it in PointWise (Loyalty → Add account), then try again.`;
     if (unmatched && !member && unmatched.startsWith('More than one')) unmatched = `More than one household member has ${rule.name}, and this page does not show whose it is. Choose the household member in the extension, then capture again.`;
-    const sum = (k: 'applied' | 'confirmed' | 'kept' | 'conflicts') => r[k] + (reviewed?.[k] ?? 0);
-    return { accepted: true, ...r, accountId: accountId ?? reviewed?.accountId ?? null, applied: sum('applied'), confirmed: sum('confirmed'), kept: sum('kept'), conflicts: sum('conflicts'), reviewed: manual.length, last4Kept, unmatched, verification: r.verification ?? reviewed?.verification ?? null, member: member ? { id: member.id, name: member.nickname } : null, ...base };
+    const sum = (k: 'applied' | 'confirmed' | 'kept' | 'conflicts') =>
+      r[k] + (reviewed?.[k] ?? 0) + secondaryResults.reduce((acc, s) => acc + s[k], 0);
+    const ecosystemBreakdown = [
+      ...(r.verification || primaryCards.length
+        ? [{
+            programCode: canonicalPrimary,
+            accountId: r.accountId,
+            cardsUpdated: r.verification?.cardsUpdated ?? 0,
+            calculatedBalance: r.verification?.calculatedBalance ?? null,
+            verificationStatus: r.verification?.status ?? null,
+            unmatched: r.unmatched,
+          }]
+        : []),
+      ...secondaryResults.map((s) => ({
+        programCode: s.programCode,
+        accountId: s.accountId,
+        cardsUpdated: s.cardsUpdated,
+        calculatedBalance: s.calculatedBalance,
+        verificationStatus: s.verificationStatus,
+        unmatched: s.unmatched,
+      })),
+    ];
+    const pendingConflicts = [...r.changes, ...(reviewed?.changes ?? [])]
+      .filter((c) => c.outcome === 'CONFLICT' || c.outcome === 'PENDING')
+      .map((c) => ({ field: c.field, from: c.from, to: c.to, reason: c.reason }));
+
+    return {
+      accepted: true,
+      ...r,
+      accountId: accountId ?? reviewed?.accountId ?? secondaryResults.find((s) => s.accountId)?.accountId ?? null,
+      applied: sum('applied'),
+      confirmed: sum('confirmed'),
+      kept: sum('kept'),
+      conflicts: sum('conflicts'),
+      reviewed: manual.length,
+      last4Kept,
+      unmatched,
+      verification: r.verification ?? reviewed?.verification ?? null,
+      ecosystemBreakdown,
+      pendingConflicts,
+      member: member ? { id: member.id, name: member.nickname } : null,
+      ...base,
+    };
   }
 
   /** The parsing rules for a capture: the catalog program (code or alias), else the account's program, else a generic rule for a custom account. */

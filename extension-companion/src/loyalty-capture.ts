@@ -36,6 +36,7 @@ export interface Payload {
   preview?: boolean;
   reportedTotal?: number;
   captureSessionId?: string;
+  confirmOverride?: boolean;
   cards?: CardBalanceCandidate[];
   fields?: ReviewFields;
 }
@@ -111,6 +112,22 @@ export function pageTextScript(): string {
   return clone.innerText || clone.textContent || '';
 }
 
+export interface EcosystemCaptureSummary {
+  programCode: string;
+  accountId: string | null;
+  cardsUpdated: number;
+  calculatedBalance: number | null;
+  verificationStatus: string | null;
+  unmatched?: string | null;
+}
+
+export interface ConflictDetail {
+  field: string;
+  from: unknown;
+  to: unknown;
+  reason: string;
+}
+
 export interface PostResult {
   ok: boolean;
   message: string;
@@ -118,6 +135,9 @@ export interface PostResult {
   review?: boolean;
   parsed?: ReadField[];
   accountId?: string | null;
+  conflicts?: number;
+  pendingConflicts?: ConflictDetail[];
+  ecosystemBreakdown?: EcosystemCaptureSummary[];
   verification?: {
     status: 'UNVERIFIED' | 'MATCHED' | 'MISMATCH' | 'PARTIAL';
     calculatedBalance: number | null;
@@ -150,6 +170,8 @@ export async function postSnapshot(server: string, token: string, payload: Paylo
       parsed?: ReadField[];
       accountId?: string | null;
       verification?: PostResult['verification'];
+      ecosystemBreakdown?: EcosystemCaptureSummary[];
+      pendingConflicts?: ConflictDetail[];
     };
     const parsed = Array.isArray(body.parsed) ? body.parsed : undefined;
     if (r.status === 401) return { ok: false, message: 'PointWise did not accept the token. Create a Companion token in Settings → Integrations.' };
@@ -159,15 +181,26 @@ export async function postSnapshot(server: string, token: string, payload: Paylo
     if (body.accepted === false && body.review) return { ok: false, review: true, message: body.reason ?? 'Check what the page shows, then save.', parsed: parsed ?? [] };
     if (body.accepted === false) return { ok: false, message: body.reason ?? 'Nothing recognisable on this page.', parsed };
     if (body.unmatched) return { ok: false, message: body.unmatched, parsed };
-    const vNote = body.verification
-      ? ` ${body.verification.cardsUpdated} card(s)${body.verification.status === 'MATCHED' ? ' (Matched)' : body.verification.status === 'MISMATCH' ? ` (Diff ${body.verification.delta})` : ' (Partial)'}.`
+    const eco = body.ecosystemBreakdown?.filter((e) => e.cardsUpdated > 0) ?? [];
+    const vNote = eco.length > 1
+      ? ` ${eco.map((e) => `${e.programCode}: ${e.cardsUpdated} card(s)`).join(', ')}.`
+      : body.verification
+        ? ` ${body.verification.cardsUpdated} card(s)${body.verification.status === 'MATCHED' ? ' (Matched)' : body.verification.status === 'MISMATCH' ? ` (Diff ${body.verification.delta})` : ' (Partial)'}.`
+        : '';
+    const conflictNote = body.conflicts
+      ? body.pendingConflicts?.[0]?.reason
+        ? ` ${body.conflicts} need confirmation: ${body.pendingConflicts[0].reason}`
+        : ` ${body.conflicts} need your decision in PointWise.`
       : '';
     return {
       ok: true,
       accountId: body.accountId ?? null,
       parsed,
+      conflicts: body.conflicts ?? 0,
+      pendingConflicts: body.pendingConflicts,
+      ecosystemBreakdown: body.ecosystemBreakdown,
       verification: body.verification ?? null,
-      message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept.${vNote}${body.conflicts ? ` ${body.conflicts} need your decision in PointWise.` : ''}`,
+      message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept.${vNote}${conflictNote}`,
     };
   } catch {
     return { ok: false, message: 'Could not reach your PointWise server. Check the address.' };

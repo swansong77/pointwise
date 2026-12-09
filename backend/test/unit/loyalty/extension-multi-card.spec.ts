@@ -44,6 +44,52 @@ maybe('OPP-CHASE-UR-001: extension multi-card extraction & dual site detection',
     ]);
   });
 
+  it('extracts mixed Citi ThankYou + AAdvantage cards, infers distinct ecosystems, and rejects non-card noise', () => {
+    const ext = domMod.parseRewardsExtraction({
+      text: [
+        'Hi, Alex',
+        'Total available points: 150,658',
+        'Earn 75,000 bonus miles with AAdvantage',
+      ].join('\n'),
+      tileSnippets: [
+        'Citi Strata Premier Card ••6607 — 25,136 ThankYou Points',
+        'Citi / AAdvantage Platinum Select ••7004 — 123,575 AAdvantage Miles',
+        'Citi Diamond Preferred ••8976 — 1,947 ThankYou Points',
+        'Total ••0000 99,999 points',
+      ],
+    });
+
+    // Blind generic total must be suppressed when card tiles span both CITI_TYP and AA_AADVANTAGE
+    expect(ext.reportedTotal).toBeUndefined();
+    expect(ext.ecosystems).toEqual(['CITI_TYP', 'AA_AADVANTAGE']);
+    expect(ext.cards).toEqual([
+      {
+        cardName: 'Citi Strata Premier Card',
+        last4: '6607',
+        balance: 25136,
+        rewardUnit: 'points',
+        rewardProgramLabel: 'ThankYou Points',
+        inferredProgramCode: 'CITI_TYP',
+      },
+      {
+        cardName: 'Citi / AAdvantage Platinum Select',
+        last4: '7004',
+        balance: 123575,
+        rewardUnit: 'miles',
+        rewardProgramLabel: 'AAdvantage Miles',
+        inferredProgramCode: 'AA_AADVANTAGE',
+      },
+      {
+        cardName: 'Citi Diamond Preferred',
+        last4: '8976',
+        balance: 1947,
+        rewardUnit: 'points',
+        rewardProgramLabel: 'ThankYou Points',
+        inferredProgramCode: 'CITI_TYP',
+      },
+    ]);
+  });
+
   it('detectSiteContext surfaces loyalty program alongside issuer on Chase, Citi, Amex, Capital One, WF, and Bilt', () => {
     const cases: Array<[string, string, boolean]> = [
       ['https://ultimaterewardspoints.chase.com/home', 'CHASE_UR', true],

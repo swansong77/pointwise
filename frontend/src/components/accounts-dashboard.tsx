@@ -454,6 +454,11 @@ function AccountRow(props: {
               <Link href={`/loyalty/accounts/${r.id}/edit`} className="line-clamp-2 font-medium text-slate-900 hover:underline" title={r.programName}>
                 {r.programName}
               </Link>
+              {r.subAccounts.some((s) => s.kind === 'CARD') && (
+                <p className="text-[11px] text-slate-600">
+                  {r.subAccounts.filter((s) => s.kind === 'CARD').length} contributor{r.subAccounts.filter((s) => s.kind === 'CARD').length === 1 ? '' : 's'}
+                </p>
+              )}
               <p className="font-mono text-xs text-slate-600 xl:hidden">{accountText(r)}</p>
               {r.watching && <span className="mt-0.5 inline-block rounded bg-sky-100 px-1.5 text-[10px] font-semibold uppercase text-sky-800">Balance Watch</span>}
               {/* on a phone the Status column folds in here */}
