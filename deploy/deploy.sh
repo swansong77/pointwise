@@ -1,67 +1,109 @@
 #!/usr/bin/env bash
-# Update a running PointWise to the latest code. Safe to run by hand, from cron, or from CI over SSH.
+# Update or deploy any PointWise branch (default: main). Safe to run by hand, from cron, or from CI over SSH.
 #
-#   bash deploy/deploy.sh                 git pull, back up, build, restart, check, roll back if it does not come up
-#   bash deploy/deploy.sh --registry      pull prebuilt images instead of building here (set PW_BACKEND_IMAGE and PW_FRONTEND_IMAGE)
+#   ./deploy.sh                                        deploy default branch (main -> prod)
+#   ./deploy.sh pointwise-v2                           deploy pointwise-v2 (-> preview-pointwise-v2)
+#   ./deploy.sh feature/chase-ur-enhancement           deploy feature branch (-> preview-chase-ur-enhancement)
+#   DEPLOY_BRANCH=develop ./deploy.sh                  deploy via DEPLOY_BRANCH env var (-> staging)
+#   bash deploy/deploy.sh --registry                   pull prebuilt images instead of building here
 #
 # Options
-#   --no-pull       do not git pull (deploy the code that is already here)
-#   --registry      pull images from a registry instead of building on this server
-#   --skip-backup   do not take a backup first (not recommended)
-#   --if-changed    do nothing unless the git branch has new commits (for a timer that checks every few minutes)
+#   [BRANCH]             git branch to deploy (priority: CLI arg > DEPLOY_BRANCH > main)
+#   --branch NAME        explicit branch override
+#   --env NAME           explicit environment name (prod, staging, preview-<slug>)
+#   --no-pull            do not fetch/checkout/pull git code (deploy checked-out code)
+#   --registry           pull images from a registry instead of building on this server
+#   --skip-backup        do not take a backup first (not recommended)
+#   --skip-migrate-check skip pre-deploy Prisma migration & drift validation
+#   --if-changed         do nothing unless the target branch has new commits
+#   --dry-run            print resolved branch/env/DB/ports and run preflight checks without mutating
 #
 # What it does, in order
-#   1. takes a lock, so two deploys never run at once
-#   2. makes an encrypted backup (when BACKUP_PASSPHRASE is set) and copies it to ./backups
-#   3. remembers the images that are running now, so it can go back to them
-#   4. gets the new code (git pull) and builds or pulls the images
-#   5. restarts the stack; the API applies database migrations on start
-#   6. waits for every service to be healthy and checks the web address
-#   7. if anything fails, restarts the previous images and says how to restore the backup
+#   1. resolves branch -> environment -> Compose project & isolated database names; takes lock
+#   2. validates secrets/environment guardrails (deploy/check-env.sh) & Prisma migrations (deploy/check-migrations.sh)
+#   3. makes an encrypted backup (when BACKUP_PASSPHRASE is set) and copies it to ./backups
+#   4. remembers currently running images across backend, frontend, loyaltysync, benefitsync for rollback
+#   5. checks out & fast-forwards the target branch (unless --no-pull), builds or pulls images
+#   6. restarts stack & runs pre/post healthchecks including worker processes and web URL
+#   7. if anything fails, restores previous images/commit info and points to the pre-deploy backup
 set -euo pipefail
+PW_ENV_FILE_SET=0
+[ -n "${PW_ENV_FILE:-}" ] && PW_ENV_FILE_SET=1
 # shellcheck source=deploy/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-PULL=1 REGISTRY=0 BACKUP=1 IF_CHANGED=0
+CLI_BRANCH="" EXPLICIT_ENV="" PULL=1 REGISTRY=0 BACKUP=1 IF_CHANGED=0 SKIP_MIGRATE_CHECK=0 DRY_RUN=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    --branch) CLI_BRANCH="${2:?--branch needs a branch name}"; shift 2 ;;
+    --env) EXPLICIT_ENV="${2:?--env needs an environment name}"; shift 2 ;;
     --no-pull) PULL=0; shift ;;
     --registry) REGISTRY=1; PULL=0; shift ;;
     --skip-backup) BACKUP=0; shift ;;
+    --skip-migrate-check) SKIP_MIGRATE_CHECK=1; shift ;;
     --if-changed) IF_CHANGED=1; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
-    *) die "Unknown option: $1 (try --help)" ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -*) die "Unknown option: $1 (try --help)" ;;
+    *)
+      [ -z "$CLI_BRANCH" ] || die "Unexpected argument: $1 (branch already set to $CLI_BRANCH)"
+      CLI_BRANCH="$1"; shift ;;
   esac
 done
 
+BRANCH="$(resolve_deploy_branch "$CLI_BRANCH")"
+configure_env_isolation "$BRANCH" "$EXPLICIT_ENV" "$PW_ENV_FILE_SET"
+
+if [ "$DRY_RUN" = "1" ]; then
+  say "Dry-run configuration (no changes made)"
+  echo "  Branch:           $PW_BRANCH"
+  echo "  Environment:      $PW_ENV_NAME"
+  echo "  Env file:         $PW_ENV_FILE"
+  echo "  Compose project:  $COMPOSE_PROJECT_NAME"
+  echo "  Databases:        $PW_DB_NAME / $LS_DB_NAME / $BS_DB_NAME"
+  [ -f "$PW_ENV_FILE" ] && bash "$PW_ROOT/deploy/check-env.sh" --branch "$PW_BRANCH" --env "$PW_ENV_NAME"
+  if [ "$SKIP_MIGRATE_CHECK" != "1" ] && [ -x "$PW_ROOT/deploy/check-migrations.sh" ]; then
+    bash "$PW_ROOT/deploy/check-migrations.sh" --branch "$PW_BRANCH" --env "$PW_ENV_NAME" --offline || true
+  fi
+  exit 0
+fi
+
 exec > >(tee -a "$PW_ROOT/deploy.log") 2>&1
-echo "──── deploy $(date -u '+%Y-%m-%d %H:%M:%S UTC') ────"
+echo "──── deploy branch=$PW_BRANCH env=$PW_ENV_NAME $(date -u '+%Y-%m-%d %H:%M:%S UTC') ────"
 
 check_docker
-[ -f "$PW_ENV_FILE" ] || die "No settings file at $PW_ENV_FILE. Run deploy/install.sh first."
-# servers installed before LoyaltySync and BenefitSync existed get their keys now (existing values are kept)
+[ -f "$PW_ENV_FILE" ] || die "No settings file at $PW_ENV_FILE. Create or install settings for env '$PW_ENV_NAME' first."
 ensure_sync_keys
-# servers installed before the TZ setting get the default written down (an existing value is only checked)
 ensure_timezone
+bash "$PW_ROOT/deploy/check-env.sh" --branch "$PW_BRANCH" --env "$PW_ENV_NAME"
 pw_compose config -q || die "The settings are not valid."
 
-LOCK="$PW_ROOT/.deploy.lock"
-mkdir "$LOCK" 2>/dev/null || die "Another deploy is running (or one crashed: remove $LOCK if you are sure)."
+LOCK="$PW_ROOT/.deploy.${PW_ENV_NAME}.lock"
+mkdir "$LOCK" 2>/dev/null || die "Another deploy for $PW_ENV_NAME is running (or remove $LOCK if stale)."
 trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 
 if [ "$IF_CHANGED" = "1" ]; then
   [ -d "$PW_ROOT/.git" ] || die "--if-changed needs a git checkout."
-  git -C "$PW_ROOT" rev-parse '@{u}' >/dev/null 2>&1 || die "This branch has no upstream to compare with (git branch --set-upstream-to=origin/main)."
-  git -C "$PW_ROOT" fetch --quiet || die "git fetch failed (network, or no access to the repository)."
-  if [ "$(git -C "$PW_ROOT" rev-parse HEAD)" = "$(git -C "$PW_ROOT" rev-parse '@{u}')" ]; then echo "No new commits; nothing to deploy."; exit 0; fi
-  say "New commits found"
+  git -C "$PW_ROOT" fetch --quiet origin || die "git fetch failed (network, or no access to origin)."
+  if git -C "$PW_ROOT" show-ref --verify --quiet "refs/remotes/origin/$PW_BRANCH"; then
+    TARGET_SHA="$(git -C "$PW_ROOT" rev-parse "refs/remotes/origin/$PW_BRANCH")"
+  elif git -C "$PW_ROOT" show-ref --verify --quiet "refs/heads/$PW_BRANCH"; then
+    TARGET_SHA="$(git -C "$PW_ROOT" rev-parse "refs/heads/$PW_BRANCH")"
+  else
+    die "Branch '$PW_BRANCH' not found locally or on origin."
+  fi
+  if [ "$(git -C "$PW_ROOT" rev-parse HEAD)" = "$TARGET_SHA" ]; then
+    echo "Branch $PW_BRANCH is already at $(git -C "$PW_ROOT" rev-parse --short HEAD); nothing to deploy."
+    exit 0
+  fi
+  say "New commits found on $PW_BRANCH"
 fi
 
 # ── 2. backup ───────────────────────────────────────────────────────────────────
 BACKUP_FILE=""
 PASS="$(env_get BACKUP_PASSPHRASE)"
 if [ "$BACKUP" = "1" ] && [ -n "$PASS" ] && [ -n "$(pw_compose ps -q backend 2>/dev/null || true)" ]; then
-  say "Backing up before the update"
+  say "Backing up before updating $PW_ENV_NAME ($PW_BRANCH)"
   if OUT="$(PW_PASSPHRASE="$PASS" pw_compose exec -T -e PW_PASSPHRASE backend node dist/cli/pointwise-admin.js backup 2>&1)"; then
     FILE="$(printf '%s' "$OUT" | sed -n 's/.*"file": "\(.*\)".*/\1/p')"
     if [ -n "$FILE" ]; then
@@ -79,54 +121,109 @@ fi
 
 # ── 3. remember what is running ─────────────────────────────────────────────────
 ROLLBACK=0
-for svc in backend frontend; do
+for svc in backend frontend loyaltysync benefitsync; do
   id="$(pw_compose ps -q "$svc" 2>/dev/null | head -n 1 || true)"
   if [ -n "$id" ]; then
-    docker tag "$(docker inspect --format '{{.Image}}' "$id")" "pointwise/$svc:rollback" && ROLLBACK=1
+    img="$(docker inspect --format '{{.Image}}' "$id" 2>/dev/null || true)"
+    if [ -n "$img" ]; then
+      docker tag "$img" "pointwise/$svc:rollback-${PW_ENV_NAME}" && ROLLBACK=1
+    fi
   fi
 done
 
-# ── 4. new code ─────────────────────────────────────────────────────────────────
-if [ "$PULL" = "1" ] && [ -d "$PW_ROOT/.git" ]; then
-  say "Getting the latest code"
-  git -C "$PW_ROOT" pull --ff-only || die "git pull could not fast-forward. Fix the local changes (git status) or use --no-pull."
+PREV_COMMIT=""
+PREV_BRANCH=""
+if [ -d "$PW_ROOT/.git" ]; then
+  PREV_COMMIT="$(git -C "$PW_ROOT" rev-parse HEAD 2>/dev/null || true)"
+  PREV_BRANCH="$(git -C "$PW_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  [ -n "$PREV_COMMIT" ] && printf '%s\n' "$PREV_COMMIT" > "$PW_ROOT/.pw-previous-commit.${PW_ENV_NAME}"
+  [ -n "$PREV_BRANCH" ] && printf '%s\n' "$PREV_BRANCH" > "$PW_ROOT/.pw-previous-branch.${PW_ENV_NAME}"
 fi
+
+# ── 4. new code & pre-deploy migration validation ───────────────────────────────
+if [ "$PULL" = "1" ] && [ -d "$PW_ROOT/.git" ]; then
+  say "Selecting and updating branch $PW_BRANCH"
+  [ -z "$(git -C "$PW_ROOT" status --porcelain --untracked-files=no)" ] || die "Working tree has uncommitted changes. Commit, stash, or use --no-pull."
+  git -C "$PW_ROOT" fetch --quiet origin || die "git fetch origin failed."
+  if git -C "$PW_ROOT" show-ref --verify --quiet "refs/heads/$PW_BRANCH"; then
+    git -C "$PW_ROOT" checkout --quiet "$PW_BRANCH"
+    if git -C "$PW_ROOT" show-ref --verify --quiet "refs/remotes/origin/$PW_BRANCH"; then
+      git -C "$PW_ROOT" merge --ff-only "origin/$PW_BRANCH" || die "Cannot fast-forward $PW_BRANCH to origin/$PW_BRANCH."
+    fi
+  elif git -C "$PW_ROOT" show-ref --verify --quiet "refs/remotes/origin/$PW_BRANCH"; then
+    git -C "$PW_ROOT" checkout --quiet -b "$PW_BRANCH" "origin/$PW_BRANCH"
+  else
+    die "Branch '$PW_BRANCH' does not exist locally or on origin."
+  fi
+  ok "Checked out $PW_BRANCH ($(git -C "$PW_ROOT" rev-parse --short HEAD))"
+fi
+
+if [ "$SKIP_MIGRATE_CHECK" != "1" ] && [ -f "$PW_ROOT/deploy/check-migrations.sh" ]; then
+  say "Validating schemas and migration state before deploy"
+  bash "$PW_ROOT/deploy/check-migrations.sh" --branch "$PW_BRANCH" --env "$PW_ENV_NAME" || die "Pre-deploy migration safety check failed. Nothing was restarted."
+fi
+
 if [ "$REGISTRY" = "1" ]; then
   [ -n "${PW_BACKEND_IMAGE:-$(env_get PW_BACKEND_IMAGE)}" ] || die "--registry needs PW_BACKEND_IMAGE and PW_FRONTEND_IMAGE."
   say "Pulling images"
   pw_compose pull
 else
-  say "Building images (this can take several minutes)"
+  say "Building images for $PW_BRANCH ($PW_ENV_NAME)"
   pw_compose build
 fi
 
 rollback() {
   warn "The update did not come up healthy."
   if [ "$ROLLBACK" = "1" ]; then
-    warn "Going back to the previous version."
-    PW_BACKEND_IMAGE=pointwise/backend:rollback PW_FRONTEND_IMAGE=pointwise/frontend:rollback pw_compose up -d --remove-orphans || true
-    wait_healthy backend 180 && wait_healthy frontend 120 && ok "The previous version is running again." || warn "The previous version did not start either. See: docker compose -f docker-compose.prod.yml logs"
+    warn "Rolling back all application containers for $PW_ENV_NAME."
+    PW_BACKEND_IMAGE="pointwise/backend:rollback-${PW_ENV_NAME}" \
+    PW_FRONTEND_IMAGE="pointwise/frontend:rollback-${PW_ENV_NAME}" \
+    PW_LOYALTYSYNC_IMAGE="pointwise/loyaltysync:rollback-${PW_ENV_NAME}" \
+    PW_BENEFITSYNC_IMAGE="pointwise/benefitsync:rollback-${PW_ENV_NAME}" \
+    pw_compose up -d --remove-orphans || true
+    wait_healthy backend 180 && wait_healthy frontend 120 && ok "Previous containers are running again." || warn "Previous containers did not come back cleanly. Inspect logs."
   fi
-  [ -n "$BACKUP_FILE" ] && warn "Database migrations may already have run. If the old version complains about the database, restore $BACKUP_FILE (docs/guides/03-automated-deployment.md, Rolling back)."
+  [ -n "$BACKUP_FILE" ] && warn "If schema migrations already ran, restore $BACKUP_FILE using: bash deploy/restore.sh $BACKUP_FILE"
   exit 1
 }
 
-# ── 5/6. restart and check ──────────────────────────────────────────────────────
-# push notification keys for installs made before the installer created them
+# ── 5/6. restart, database ensure, and validation ───────────────────────────────
 ensure_vapid
-say "Restarting"
+say "Starting $PW_ENV_NAME stack ($COMPOSE_PROJECT_NAME)"
+pw_compose up -d postgres redis || rollback
+wait_healthy postgres 120 || rollback
+wait_healthy redis 120 || rollback
+
+# Ensure isolated logical databases exist on postgres before backend/sync services boot
+if [ -n "$(pw_compose ps -q postgres 2>/dev/null || true)" ]; then
+  for db in "$PW_DB_NAME" "$LS_DB_NAME" "$BS_DB_NAME"; do
+    pw_compose exec -T postgres sh -c "psql -U pointwise -d postgres -tAc \"SELECT 1 FROM pg_database WHERE datname='$db'\" | grep -q 1 || psql -U pointwise -d postgres -c 'CREATE DATABASE \"$db\" OWNER pointwise'" >/dev/null 2>&1 || true
+  done
+fi
+
 pw_compose up -d --remove-orphans || rollback
-for svc in postgres redis; do wait_healthy "$svc" 120 || rollback; done
 wait_healthy backend 300 || rollback
 wait_healthy frontend 180 || rollback
 wait_healthy caddy 60 || rollback
-wait_healthy loyaltysync 180 || warn "LoyaltySync is not healthy (PointWise keeps working). See: docker compose -f docker-compose.prod.yml logs loyaltysync"
-wait_healthy benefitsync 180 || warn "BenefitSync is not healthy (PointWise keeps working). See: docker compose -f docker-compose.prod.yml logs benefitsync"
+wait_healthy loyaltysync 180 || warn "LoyaltySync is not healthy. See: docker compose -p $COMPOSE_PROJECT_NAME logs loyaltysync"
+wait_healthy benefitsync 180 || warn "BenefitSync is not healthy. See: docker compose -p $COMPOSE_PROJECT_NAME logs benefitsync"
+
+# Verify worker daemons are up
+for wsvc in worker scheduler notification-service loyaltysync-worker benefitsync-worker; do
+  wid="$(pw_compose ps -q "$wsvc" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$wid" ]; then
+    wstate="$(docker inspect --format '{{.State.Status}}' "$wid" 2>/dev/null || echo missing)"
+    [ "$wstate" = "running" ] || warn "Worker $wsvc state is '$wstate'"
+  fi
+done
 
 URL="$(env_get PW_PUBLIC_URL)"
 if command -v curl >/dev/null 2>&1 && [ -n "$URL" ]; then
-  if curl -fsSk --max-time 20 -o /dev/null "$URL/login"; then ok "$URL/login answers"; else warn "$URL/login did not answer from here (DNS, firewall or certificate still being issued?). The containers are healthy."; fi
+  if curl -fsSk --max-time 20 -o /dev/null "$URL/login"; then ok "$URL/login answers"; else warn "$URL/login did not answer from here. Containers are healthy."; fi
 fi
 
+if [ -d "$PW_ROOT/.git" ]; then
+  printf '%s\n' "$(git -C "$PW_ROOT" rev-parse HEAD 2>/dev/null || true)" > "$PW_ROOT/.pointwise-commit"
+fi
 docker image prune -f >/dev/null 2>&1 || true
-ok "Deployed. $(pw_compose ps --format '{{.Service}} {{.Status}}' | tr '\n' ';')"
+ok "Deployed branch=$PW_BRANCH env=$PW_ENV_NAME project=$COMPOSE_PROJECT_NAME. $(pw_compose ps --format '{{.Service}} {{.Status}}' | tr '\n' ';')"

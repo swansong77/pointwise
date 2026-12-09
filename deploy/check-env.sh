@@ -2,12 +2,22 @@
 # Checks a production settings file before an update: every key PointWise needs has a real value, nothing still says
 # CHANGE_ME, the secrets are long enough, and hybrid access has its certificate. It only reads. Values are never printed.
 #
-#   bash deploy/check-env.sh                  the server's .env (PW_ENV_FILE for another file)
+#   bash deploy/check-env.sh [--branch NAME] [--env NAME]
 #
 # Exits 1 when something must be fixed first. scripts/promote-to-prod.sh runs it on the server before shipping code.
 set -euo pipefail
 # shellcheck source=deploy/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+BRANCH="${PW_BRANCH:-main}" ENV_NAME="${PW_ENV_NAME:-}"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --branch) BRANCH="${2:?--branch needs a value}"; shift 2 ;;
+    --env) ENV_NAME="${2:?--env needs a value}"; shift 2 ;;
+    *) die "Unknown option: $1" ;;
+  esac
+done
+[ -n "$ENV_NAME" ] || ENV_NAME="$(resolve_env_name "$BRANCH" "")"
 
 [ -f "$PW_ENV_FILE" ] || die "No settings file at $PW_ENV_FILE (install first: bash deploy/install.sh, or bash deploy/migrate.sh from the old machine)."
 BAD=0
@@ -43,6 +53,18 @@ case "$(env_get BILLING_PROVIDER | tr '[:upper:]' '[:lower:]')" in
     ;;
   *) problem "BILLING_PROVIDER must be mock, stripe, or lemonsqueezy" ;;
 esac
+# Non-production environments must never reuse live billing keys or collide with production URL/DB
+if [ "$ENV_NAME" != "prod" ]; then
+  case "$(env_get STRIPE_SECRET_KEY)" in
+    sk_live_*|rk_live_*) problem "Non-production env '$ENV_NAME' (branch '$BRANCH') cannot use live Stripe key (sk_live_/rk_live_)" ;;
+  esac
+  if [ -n "${PW_PROD_PUBLIC_URL:-}" ] && [ "$(env_get PW_PUBLIC_URL)" = "$PW_PROD_PUBLIC_URL" ]; then
+    problem "Non-production env '$ENV_NAME' PW_PUBLIC_URL matches production URL ($PW_PROD_PUBLIC_URL)"
+  fi
+  if [ "${PW_DB_NAME:-}" = "pointwise" ] && [ "${PW_ALLOW_SHARED_PROD_DB:-false}" != "true" ]; then
+    problem "Non-production env '$ENV_NAME' cannot target production database 'pointwise' (set isolated PW_DB_NAME)"
+  fi
+fi
 if [ "$(env_get PW_ACCESS)" = "hybrid" ]; then
   [ "$(env_get PW_PUBLIC_URL)" = "https://$(env_get PW_TAILSCALE_HOST)" ] || problem "hybrid access: PW_PUBLIC_URL is not https://\$PW_TAILSCALE_HOST (run bash deploy/hybrid.sh --refresh)"
   [ "$(env_get PW_CADDYFILE)" = "Caddyfile.hybrid" ] || problem "hybrid access: PW_CADDYFILE is not Caddyfile.hybrid"

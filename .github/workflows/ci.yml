@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, develop, pointwise-v2]
+    branches: [main, develop, pointwise-v2, "feature/**"]
   pull_request:
-    branches: [main, develop, pointwise-v2]
+    branches: [main, develop, pointwise-v2, "feature/**"]
 
 jobs:
   check:

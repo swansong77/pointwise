@@ -6,7 +6,7 @@
 # Only the reverse proxy (Caddy, ports 80 and 443) is reachable from outside. Postgres, Redis, the API and the web app stay on the
 # private Docker network. The browser talks to one address; the web app forwards /api/v1 to the API itself.
 # Settings come from .env (see deploy/production.env.example). The documentation is docs/guides/02-self-host-install.md.
-name: pointwise-prod
+name: ${COMPOSE_PROJECT_NAME:-pointwise-prod}
 
 x-logging: &logging
   driver: json-file
@@ -17,8 +17,8 @@ x-backend-env: &backend-env
   TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   PORT: "4000"
-  DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/pointwise?schema=public
-  REDIS_URL: redis://redis:6379
+  DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${PW_DB_NAME:-pointwise}?schema=public
+  REDIS_URL: redis://redis:6379/${PW_REDIS_DB:-0}
   JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET in .env}
   JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET in .env}
   INTERNAL_API_SECRET: ${INTERNAL_API_SECRET:?set INTERNAL_API_SECRET in .env}
@@ -113,8 +113,8 @@ x-loyaltysync-env: &loyaltysync-env
   TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   LS_PORT: "4100"
-  LS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/loyaltysync?schema=public
-  LS_REDIS_URL: redis://redis:6379/2
+  LS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${LS_DB_NAME:-loyaltysync}?schema=public
+  LS_REDIS_URL: redis://redis:6379/${LS_REDIS_DB:-2}
   LS_MASTER_KEY: ${LS_MASTER_KEY:?set LS_MASTER_KEY in .env (run bash deploy/deploy.sh to generate it)}
   LS_ADMIN_KEY: ${LS_ADMIN_KEY:-}
   LS_VAULT: ${LS_VAULT:-local}
@@ -137,8 +137,8 @@ x-benefitsync-env: &benefitsync-env
   TZ: ${TZ:-America/New_York}
   NODE_ENV: production
   BS_PORT: "4200"
-  BS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/benefitsync?schema=public
-  BS_REDIS_URL: redis://redis:6379/3
+  BS_DATABASE_URL: postgresql://pointwise:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/${BS_DB_NAME:-benefitsync}?schema=public
+  BS_REDIS_URL: redis://redis:6379/${BS_REDIS_DB:-3}
   BS_MASTER_KEY: ${BS_MASTER_KEY:?set BS_MASTER_KEY in .env (run bash deploy/deploy.sh to generate it)}
   BS_ADMIN_KEY: ${BS_ADMIN_KEY:-}
   BS_VAULT: ${BS_VAULT:-local}
@@ -163,11 +163,11 @@ services:
     environment:
       POSTGRES_USER: pointwise
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-      POSTGRES_DB: pointwise
+      POSTGRES_DB: ${PW_DB_NAME:-pointwise}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pointwise -d pointwise"]
+      test: ["CMD-SHELL", "pg_isready -U pointwise -d ${PW_DB_NAME:-pointwise}"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -255,7 +255,7 @@ services:
       <<: *loyaltysync-env
       ROLE: api
     # on this machine only, for `bash sync.sh` (the operator API); the internet reaches only the pages via Caddy
-    ports: ["127.0.0.1:4100:4100"]
+    ports: ["127.0.0.1:${PW_LS_HOST_PORT:-4100}:4100"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -278,7 +278,7 @@ services:
     environment:
       <<: *benefitsync-env
       ROLE: api
-    ports: ["127.0.0.1:4200:4200"]
+    ports: ["127.0.0.1:${PW_BS_HOST_PORT:-4200}:4200"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }

@@ -15,7 +15,77 @@ die()  { printf '\033[1;31mfail\033[0m %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required but was not found. $2"; }
 
 # docker compose against the production file and settings, from any folder
-pw_compose() { docker compose --project-directory "$PW_ROOT" --env-file "$PW_ENV_FILE" -f "$PW_COMPOSE_FILE" "$@"; }
+pw_compose() {
+  docker compose \
+    --project-directory "$PW_ROOT" \
+    ${COMPOSE_PROJECT_NAME:+-p "$COMPOSE_PROJECT_NAME"} \
+    --env-file "$PW_ENV_FILE" \
+    -f "$PW_COMPOSE_FILE" "$@"
+}
+
+# ── branch-aware environment resolution ────────────────────────────────────────
+
+# Branch resolution priority: 1) CLI argument, 2) DEPLOY_BRANCH env var, 3) main.
+resolve_deploy_branch() {
+  local cli="${1:-}"
+  if [ -n "$cli" ]; then
+    printf '%s' "$cli"
+  elif [ -n "${DEPLOY_BRANCH:-}" ]; then
+    printf '%s' "$DEPLOY_BRANCH"
+  else
+    printf 'main'
+  fi
+}
+
+sanitize_slug() {
+  local s
+  s="$(printf '%s' "${1:-}" | sed -E 's#^origin/##; s#^refs/heads/##; s#^feature/##' | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-40 | sed -E 's/-+$//')"
+  [ -n "$s" ] || s="branch"
+  printf '%s' "$s"
+}
+
+resolve_env_name() {
+  local branch="${1:-main}" explicit="${2:-}"
+  if [ -n "$explicit" ]; then
+    printf '%s' "$(printf '%s' "$explicit" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//')"
+    return 0
+  fi
+  case "$branch" in
+    main|origin/main) printf 'prod' ;;
+    develop|origin/develop) printf 'staging' ;;
+    pointwise-v2|origin/pointwise-v2) printf 'preview-pointwise-v2' ;;
+    *) printf 'preview-%s' "$(sanitize_slug "$branch")" ;;
+  esac
+}
+
+# Derives isolated Compose project, Postgres DB names, and env file path for any environment while keeping
+# prod (`main`) 100% backward-compatible with existing single-server setups.
+configure_env_isolation() {
+  local branch="${1:-main}" explicit_env="${2:-}" env_file_explicit="${3:-0}"
+  PW_BRANCH="$branch"
+  PW_ENV_NAME="$(resolve_env_name "$branch" "$explicit_env")"
+  if [ "$PW_ENV_NAME" = "prod" ]; then
+    COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-pointwise-prod}"
+    PW_DB_NAME="${PW_DB_NAME:-pointwise}"
+    LS_DB_NAME="${LS_DB_NAME:-loyaltysync}"
+    BS_DB_NAME="${BS_DB_NAME:-benefitsync}"
+  else
+    local db_suffix
+    db_suffix="$(printf '%s' "$PW_ENV_NAME" | tr '-' '_' | cut -c1-32)"
+    COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-pointwise-${PW_ENV_NAME}}"
+    PW_DB_NAME="${PW_DB_NAME:-pointwise_${db_suffix}}"
+    LS_DB_NAME="${LS_DB_NAME:-loyaltysync_${db_suffix}}"
+    BS_DB_NAME="${BS_DB_NAME:-benefitsync_${db_suffix}}"
+    if [ "$env_file_explicit" != "1" ]; then
+      if [ -f "$PW_ROOT/.env.$PW_ENV_NAME" ]; then
+        PW_ENV_FILE="$PW_ROOT/.env.$PW_ENV_NAME"
+      elif [ -f "$PW_ROOT/deploy/env/$PW_ENV_NAME.env" ]; then
+        PW_ENV_FILE="$PW_ROOT/deploy/env/$PW_ENV_NAME.env"
+      fi
+    fi
+  fi
+  export PW_BRANCH PW_ENV_NAME COMPOSE_PROJECT_NAME PW_ENV_FILE PW_DB_NAME LS_DB_NAME BS_DB_NAME
+}
 
 # the value of KEY in the settings file ("" when absent); quotes are removed. Always succeeds, so X="$(env_get KEY)" is safe
 # under set -e with pipefail.

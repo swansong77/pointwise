@@ -260,7 +260,10 @@ ls -lh ~/pointwise/backups | tail    # BACKUP_KEEP controls how many stay
 
 | I want to… | Run |
 |---|---|
-| deploy now | `bash deploy/deploy.sh` |
+| deploy default `main` now | `bash deploy.sh` (or `bash deploy/deploy.sh`) |
+| deploy `pointwise-v2` or a feature branch | `bash deploy.sh pointwise-v2` or `bash deploy.sh feature/chase-ur` |
+| deploy via environment variable | `DEPLOY_BRANCH=pointwise-v2 bash deploy.sh` |
+| check migration & env readiness without deploying | `bash deploy.sh pointwise-v2 --dry-run` |
 | deploy without pulling new code (after editing `.env`) | `bash deploy/deploy.sh --no-pull` |
 | deploy only if there is something new | `bash deploy/deploy.sh --if-changed` |
 | deploy ready-made images | `PW_BACKEND_IMAGE=… PW_FRONTEND_IMAGE=… bash deploy/deploy.sh --registry` |

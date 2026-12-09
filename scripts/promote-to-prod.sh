@@ -13,6 +13,8 @@
 #   --dir DIR          PointWise's folder there (default /opt/pointwise)
 #   --ref REF          what to ship (default origin/main: pushed and merged code only). This checkout must be at that
 #                      commit, so the checks below test exactly what is shipped
+#   --branch NAME      target branch name on server (default derived from --ref, or main)
+#   --env NAME         environment name (default: prod for main, staging for develop, preview-<slug> for others)
 #   --ssh-opts "..."   extra ssh options
 #   --skip-checks      do not run make check and make build here (the server still builds and health-checks)
 #   --skip-build       run make check but not make build
@@ -30,20 +32,29 @@ ok()   { printf '\033[1;32m ok\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarn\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31mfail\033[0m %s\n' "$*" >&2; exit 1; }
 
-HOST="" DIR=/opt/pointwise REF=origin/main SSH_OPTS="" CHECKS=1 BUILD=1 YES=0
+HOST="" DIR=/opt/pointwise REF=origin/main BRANCH="" ENV_NAME="" SSH_OPTS="" CHECKS=1 BUILD=1 YES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --to) HOST="${2:?--to needs USER@HOST}"; shift 2 ;;
     --dir) DIR="${2:?--dir needs a folder}"; shift 2 ;;
     --ref) REF="${2:?--ref needs a git ref}"; shift 2 ;;
+    --branch) BRANCH="${2:?--branch needs a branch name}"; shift 2 ;;
+    --env) ENV_NAME="${2:?--env needs an environment name}"; shift 2 ;;
     --ssh-opts) SSH_OPTS="${2:-}"; shift 2 ;;
     --skip-checks) CHECKS=0; shift ;;
     --skip-build) BUILD=0; shift ;;
     --yes|-y) YES=1; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) die "Unknown option: $1 (try --help)" ;;
   esac
 done
+if [ -z "$BRANCH" ]; then
+  case "$REF" in
+    origin/*) BRANCH="${REF#origin/}" ;;
+    main|develop|pointwise-v2|feature/*|fix/*|hotfix/*) BRANCH="$REF" ;;
+    *) BRANCH="main" ;;
+  esac
+fi
 [ -n "$HOST" ] || die "Say which server: --to user@192.168.1.20 (try --help)"
 case "$HOST$DIR" in *[\ \;\&\|\$\`\"\'\\]*) die "--to and --dir must not contain spaces or shell characters." ;; esac
 
@@ -99,7 +110,7 @@ fi
 say "3/6 Copying $SHORT to the server"
 STAGE=".release-$SHORT"
 git archive --format=tar "$COMMIT" | rrun "rm -rf '$STAGE' && mkdir -p '$STAGE' && tar -xf - -C '$STAGE'" || die "Copying the code failed; nothing was changed."
-rrun "PW_ENV_FILE='$DIR/.env' PW_DEPLOY_DIR='$DIR' bash '$STAGE/deploy/check-env.sh'" \
+rrun "PW_ENV_FILE='$DIR/.env' PW_DEPLOY_DIR='$DIR' bash '$STAGE/deploy/check-env.sh' --branch '$BRANCH' ${ENV_NAME:+--env '$ENV_NAME'}" \
   || { rrun "rm -rf '$STAGE'" || true; die "The server's settings are not ready for $SHORT (above); nothing was changed."; }
 
 # ── 4. switch the files ─────────────────────────────────────────────────────────
@@ -115,7 +126,7 @@ if [ "$ACCESS" = hybrid ]; then rrun "bash deploy/hybrid.sh --refresh --no-start
 
 # ── 5. deploy ───────────────────────────────────────────────────────────────────
 say "5/6 Deploying on the server (backup, build, restart, health checks; rolls back by itself on failure)"
-if ! rrun "${PW_PROMOTE_DEPLOY_CMD:-bash deploy/deploy.sh --no-pull}"; then
+if ! rrun "${PW_PROMOTE_DEPLOY_CMD:-bash deploy/deploy.sh --no-pull --branch '$BRANCH' ${ENV_NAME:+--env '$ENV_NAME'}}"; then
   die "The deploy did not come up healthy and went back to the previous containers (above). The files are $SHORT; to match the running version: bash scripts/promote-to-prod.sh --to $HOST --dir $DIR --ref ${OLD:-<previous commit>} --skip-checks"
 fi
 rrun "printf '%s\n' '$COMMIT' > .pointwise-commit"

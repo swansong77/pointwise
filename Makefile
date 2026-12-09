@@ -116,3 +116,5 @@ server-prep: ## audit the server, then with ARGS=--apply back up + remove test l
 promote: ## ship merged code (origin/main) to the server: checks, backup, build, health checks, rollback (make promote TO=you@192.168.1.20)
 	@[ -n "$(TO)" ] || { echo "Say which server: make promote TO=you@192.168.1.20 [ARGS=--yes]"; exit 1; }
 	bash scripts/promote-to-prod.sh --to $(TO) $(ARGS)
+deploy: ## deploy a branch on this host using deploy.sh (default main; override with BRANCH=pointwise-v2)
+	bash deploy.sh $(BRANCH)

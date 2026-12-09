@@ -1,0 +1,161 @@
+# Branch-aware Continuous Deployment & Preview Workflow (OPP-DEPLOY-001).
+# Routes branches deterministically:
+#   main        -> production
+#   develop     -> staging
+#   pointwise-v2 -> preview-pointwise-v2
+#   feature/*   -> preview-<slug>
+#
+# Deployment only runs when repository variable DEPLOY_ENABLED == 'true' (and corresponding
+# GitHub Environment secrets DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY / DEPLOY_PATH exist).
+name: Branch Deploy
+
+on:
+  push:
+    branches: [main, develop, pointwise-v2, "feature/**"]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "Branch to deploy (defaults to triggered ref)"
+        required: false
+        type: string
+      environment:
+        description: "Optional explicit environment override (prod, staging, preview-...)"
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-${{ github.event.inputs.branch || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      branch: ${{ steps.resolve.outputs.branch }}
+      env_name: ${{ steps.resolve.outputs.env_name }}
+      gh_environment: ${{ steps.resolve.outputs.gh_environment }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      owner: ${{ steps.resolve.outputs.owner }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: resolve
+        run: |
+          BRANCH="${{ github.event.inputs.branch || github.ref_name }}"
+          EXPLICIT="${{ github.event.inputs.environment || '' }}"
+          ENV_NAME="$(bash -c '. deploy/lib.sh; resolve_env_name "$1" "$2"' _ "$BRANCH" "$EXPLICIT")"
+          GH_ENV="$ENV_NAME"
+          if [ "$ENV_NAME" = "prod" ]; then GH_ENV="production"; fi
+          TAG="${ENV_NAME}-${GITHUB_SHA::12}"
+          OWNER="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "env_name=$ENV_NAME" >> "$GITHUB_OUTPUT"
+          echo "gh_environment=$GH_ENV" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: plan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.branch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Install dependencies & generate Prisma clients
+        run: |
+          for d in backend frontend sync-platform loyaltysync benefitsync sync-runner; do
+            (cd "$d" && npm ci)
+          done
+          for d in backend loyaltysync benefitsync; do
+            (cd "$d" && npx prisma generate)
+          done
+          (cd sync-platform && npm run prepare-dev)
+      - name: Run static checks, unit tests, and migration validation
+        run: |
+          make check
+          bash deploy/check-migrations.sh --branch "${{ needs.plan.outputs.branch }}" --env "${{ needs.plan.outputs.env_name }}" --offline
+
+  images:
+    needs: [plan, verify]
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.branch }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          target: runtime
+          push: true
+          tags: ghcr.io/${{ needs.plan.outputs.owner }}/pointwise-backend:${{ needs.plan.outputs.tag }}
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,mode=max,scope=backend
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          build-args: API_INTERNAL_URL=http://backend:4000
+          push: true
+          tags: ghcr.io/${{ needs.plan.outputs.owner }}/pointwise-frontend:${{ needs.plan.outputs.tag }}
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./loyaltysync
+          target: runtime
+          push: true
+          tags: ghcr.io/${{ needs.plan.outputs.owner }}/pointwise-loyaltysync:${{ needs.plan.outputs.tag }}
+          cache-from: type=gha,scope=loyaltysync
+          cache-to: type=gha,mode=max,scope=loyaltysync
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./benefitsync
+          target: runtime
+          push: true
+          tags: ghcr.io/${{ needs.plan.outputs.owner }}/pointwise-benefitsync:${{ needs.plan.outputs.tag }}
+          cache-from: type=gha,scope=benefitsync
+          cache-to: type=gha,mode=max,scope=benefitsync
+
+  deploy:
+    needs: [plan, images]
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    environment: ${{ needs.plan.outputs.gh_environment }}
+    steps:
+      - name: Prepare SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+      - name: Deploy branch environment over SSH
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER_: ${{ secrets.DEPLOY_USER }}
+          DIR: ${{ secrets.DEPLOY_PATH }}
+          BRANCH: ${{ needs.plan.outputs.branch }}
+          ENV_NAME: ${{ needs.plan.outputs.env_name }}
+          OWNER: ${{ needs.plan.outputs.owner }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          ACTOR: ${{ github.repository_owner }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$USER_@$HOST" \
+            "cd '$DIR' && git fetch --quiet origin && git checkout -B '$BRANCH' 'origin/$BRANCH' \
+             && { [ -z '$PULL_TOKEN' ] || echo '$PULL_TOKEN' | docker login ghcr.io -u '$ACTOR' --password-stdin; } \
+             && PW_BACKEND_IMAGE='ghcr.io/$OWNER/pointwise-backend:$TAG' \
+                PW_FRONTEND_IMAGE='ghcr.io/$OWNER/pointwise-frontend:$TAG' \
+                PW_LOYALTYSYNC_IMAGE='ghcr.io/$OWNER/pointwise-loyaltysync:$TAG' \
+                PW_BENEFITSYNC_IMAGE='ghcr.io/$OWNER/pointwise-benefitsync:$TAG' \
+                bash deploy/deploy.sh --registry --no-pull --branch '$BRANCH' --env '$ENV_NAME'"
