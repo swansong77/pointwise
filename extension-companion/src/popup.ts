@@ -5,7 +5,7 @@
  *  - Bank / Card site -> Matched cards & quick panel launch
  *  - Loyalty site -> Quick 1-click "Capture this page" (when permitted) or open panel
  */
-import { activeServer, askAccess, chromeApi, currentTab, fetchCompanionAdvice, loadSaved, loyaltyCaptureOrigins, openCompanionPanel, readLoyaltyPage, sendLoyaltyCapture, type Tab } from './actions.js';
+import { activeServer, askAccess, chromeApi, currentTab, fetchCompanionAdvice, loadSaved, loyaltyCaptureOrigins, openCompanionPanel, readLoyaltyExtraction, sendLoyaltyCapture, type Tab } from './actions.js';
 import { esc } from './cards-capture.js';
 import { buildOverlaySpec, formatCents, injectCheckoutOverlayScript } from './checkout-advisor.js';
 import { cardsOf, defaultMember, memberFields, memberLabel } from './household.js';
@@ -82,10 +82,32 @@ async function load() {
 
   if (ctx.kind === 'issuer') {
     const mine = cardsOf(s.cardsHousehold, member, ctx.issuer.code);
+    const linkedProg = ctx.program;
     card.innerHTML = `
       <div class="title">${esc(ctx.issuer.name)} <span class="badge">${esc(CARD_CAT_LABEL[ctx.issuer.category])}</span></div>
       ${mine.length ? `<ul class="list">${mine.slice(0, 4).map((c) => `<li><div class="main"><div class="name">${esc(c.name)}${c.lastFour ? ` …${esc(c.lastFour)}` : ''}</div></div></li>`).join('')}</ul>` : `<p class="muted">Open the Companion panel to capture offers, credits, or statements.</p>`}
+      ${linkedProg ? `<button id="cap-prog" type="button" class="primary" style="margin-top:8px;">Capture ${esc(linkedProg.name)}</button>` : ''}
     `;
+    if (linkedProg) {
+      $('cap-prog').addEventListener('click', () => {
+        void (async () => {
+          if (!tab?.id || !tab.url) return;
+          const chk = checkCapture(tab.url, linkedProg.code, [linkedProg]);
+          if (!chk.ok) return say(chk.reason, 'error');
+          const server = await activeServer(s.servers);
+          if (!server) return say('Server unreachable.', 'error');
+          if (!(await chromeApi().permissions.contains({ origins: loyaltyCaptureOrigins(server, linkedProg) }))) {
+            await openCompanionPanel();
+            window.close();
+            return;
+          }
+          say('Reading balance & cards…');
+          const ext = await readLoyaltyExtraction(tab.id);
+          const res = await sendLoyaltyCapture({ server, token: s.token, program: linkedProg, text: ext.text, cards: ext.cards, reportedTotal: ext.reportedTotal, member: member ? memberFields(member) : null });
+          say(res.message, res.ok ? 'ok' : 'error');
+        })();
+      });
+    }
     return;
   }
 
@@ -107,8 +129,9 @@ async function load() {
           window.close();
           return;
         }
-        say('Reading page…');
-        const res = await sendLoyaltyCapture({ server, token: s.token, program: p, text: await readLoyaltyPage(tab.id), member: member ? memberFields(member) : null });
+        say('Reading balance & cards…');
+        const ext = await readLoyaltyExtraction(tab.id);
+        const res = await sendLoyaltyCapture({ server, token: s.token, program: p, text: ext.text, cards: ext.cards, reportedTotal: ext.reportedTotal, member: member ? memberFields(member) : null });
         say(res.message, res.ok ? 'ok' : 'error');
       })();
     });

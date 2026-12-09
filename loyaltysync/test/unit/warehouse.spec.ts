@@ -44,4 +44,48 @@ describe('LoyaltySync WarehouseService updates', () => {
     });
     expect(tx.certificate.create).not.toHaveBeenCalled();
   });
+
+  it('stores valid SubAccountSnapshot card balances, skips negatives, and emits subAccounts in PointsUpdated', async () => {
+    const now = new Date('2026-12-09T12:00:00Z');
+    const acct = { id: 'a2', tenantId: 't1', memberId: 'm1', provider: 'CHASE_UR', programType: 'BANK', balance: 0, pendingBalance: null, statusLevel: null, expiresAt: null, accountLast4: null };
+
+    const tx = {
+      loyaltyAccount: {
+        upsert: jest.fn().mockResolvedValue(acct),
+        findUnique: jest.fn().mockResolvedValue(acct),
+        update: jest.fn().mockResolvedValue(acct),
+      },
+      subAccountSnapshot: {
+        upsert: jest.fn().mockResolvedValue({}),
+      },
+      balanceSnapshot: {
+        create: jest.fn().mockResolvedValue({}),
+      },
+    };
+    const prisma = { $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)) };
+    const outbox = { enqueue: jest.fn().mockResolvedValue(true) };
+
+    const svc = new WarehouseService(prisma as never, outbox as never);
+    const res = await svc.apply(
+      { tenantId: 't1', memberId: 'm1', linkId: 'l2', tier: 'AGENT', reliability: 70, now },
+      [
+        { provider: 'CHASE_UR', entity: 'SUB_ACCOUNT', field: 'cardBalance', value: { externalKey: 'card:1369', subType: 'CARD', label: 'Sapphire Reserve', last4: '1369', balance: 120540 }, rule: 'r1', ruleConfidence: 95, observedAt: now },
+        { provider: 'CHASE_UR', entity: 'SUB_ACCOUNT', field: 'cardBalance', value: { externalKey: 'card:5923', subType: 'CARD', label: 'Freedom', last4: '5923', balance: 18102 }, rule: 'r1', ruleConfidence: 95, observedAt: now },
+        { provider: 'CHASE_UR', entity: 'SUB_ACCOUNT', field: 'cardBalance', value: { externalKey: 'card:bad', subType: 'CARD', label: 'Bad Card', last4: '9999', balance: -220014 }, rule: 'r1', ruleConfidence: 95, observedAt: now },
+      ],
+    );
+
+    expect(res.changes).toBe(1);
+    expect(tx.subAccountSnapshot.upsert).toHaveBeenCalledTimes(2);
+    expect(tx.loyaltyAccount.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ balance: 138642 }) }));
+    expect(outbox.enqueue).toHaveBeenCalledWith(tx, expect.objectContaining({
+      type: 'PointsUpdated',
+      detail: expect.objectContaining({
+        subAccounts: expect.arrayContaining([
+          expect.objectContaining({ last4: '1369', balance: 120540 }),
+          expect.objectContaining({ last4: '5923', balance: 18102 }),
+        ]),
+      }),
+    }));
+  });
 });

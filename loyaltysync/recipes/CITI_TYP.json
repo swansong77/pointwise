@@ -30,7 +30,7 @@
       "fields": {
         "balance": {
           "selector": "[data-testid*=\"points\" i], [data-testid*=\"balance\" i], [class*=\"points-balance\" i], [class*=\"point-balance\" i], [class*=\"miles-balance\" i], [class*=\"balance\" i]",
-          "parse": "number",
+          "parse": "unsigned-number",
           "optional": false
         },
         "expiresAt": {

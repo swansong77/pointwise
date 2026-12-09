@@ -16,6 +16,7 @@ export type NormalizedField =
   | { entity: 'ACCOUNT'; field: 'accountNumber'; value: string }
   | { entity: 'STATUS'; field: 'status'; value: { level: string; expiresAt: Date | null; progress?: number | null; required?: number | null } }
   | { entity: 'CERTIFICATE'; field: 'certificate'; value: { category: CertCategory; name: string; expiresAt: Date | null; quantity: number; valueCents?: number | null; pointCap?: number | null; externalKey?: string } }
+  | { entity: 'SUB_ACCOUNT'; field: 'cardBalance'; value: { externalKey: string; subType: 'CARD' | 'SUB_POOL'; label: string; last4: string | null; balance: number; pendingBalance?: number | null; status?: string } }
   | { entity: 'CASHBACK'; field: 'cashback'; value: { balanceCents: number; pendingCents?: number; lifetimeCents?: number; expiresAt?: Date | null } };
 
 export type NormalizedObservation = NormalizedField & Omit<Observation, 'entity' | 'field' | 'value'>;

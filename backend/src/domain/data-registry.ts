@@ -121,6 +121,7 @@ export const DATA_RULES: Record<string, ModelRule> = {
   TransferBonusRecord: { cls: 'SYSTEM' },
   LoyaltyBalance: { cls: 'USER', scope: U },
   LoyaltyAccount: { cls: 'USER', scope: U, natural: ['profileId', 'programId', 'customName'] },
+  SubAccountBalance: { cls: 'USER', scope: U, natural: ['loyaltyAccountId', 'externalKey'] },
   LoyaltyEvent: { cls: 'USER', scope: U },
   LoyaltyCertificate: { cls: 'USER', scope: U },
   EliteStatus: { cls: 'USER', scope: U },

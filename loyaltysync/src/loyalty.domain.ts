@@ -43,7 +43,7 @@ export class LoyaltyDomain implements SyncDomain {
     const day = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
     const acct = await this.prisma.loyaltyAccount.findUnique({
       where: { memberId_provider: { memberId: link.memberId, provider: link.provider } },
-      include: { certificates: { orderBy: { name: 'asc' } }, statuses: { orderBy: { observedAt: 'desc' }, take: 1 } },
+      include: { certificates: { orderBy: { name: 'asc' } }, statuses: { orderBy: { observedAt: 'desc' }, take: 1 }, subAccounts: { orderBy: { label: 'asc' } } },
     });
     if (acct) {
       const st = acct.statuses[0];
@@ -52,6 +52,20 @@ export class LoyaltyDomain implements SyncDomain {
         balances: { primary: acct.balance, pending: acct.pendingBalance ?? null, unit: 'POINTS' },
         eliteStatus: acct.statusLevel ? { tier: acct.statusLevel, progress: st && st.progress !== null ? { progress: st.progress, ...(st.required !== null ? { required: st.required } : {}) } : {}, expiresAt: day(st?.validThrough) } : null,
         benefits: acct.certificates.map((c) => ({ kind: c.category, name: c.quantity > 1 ? `${c.name} ×${c.quantity}` : c.name, expiresAt: day(c.expiresAt), valueCents: c.valueCents ?? null })),
+        ...(acct.subAccounts.length
+          ? {
+              subAccounts: acct.subAccounts.map((s) => ({
+                externalKey: s.externalKey,
+                subType: s.subType,
+                label: s.label,
+                last4: s.last4,
+                balance: s.balance,
+                pendingBalance: s.pendingBalance,
+                status: s.status,
+                observedAt: s.observedAt.toISOString(),
+              })),
+            }
+          : {}),
       };
     }
     const cash = await this.prisma.cashbackAccount.findUnique({ where: { memberId_provider: { memberId: link.memberId, provider: link.provider } } });

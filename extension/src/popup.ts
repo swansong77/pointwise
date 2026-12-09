@@ -4,7 +4,7 @@
  * runs here only when access is already allowed; otherwise it opens the panel, which stays open for the prompt.
  */
 import { checkCapture, type ProgramInfo } from './capture.js';
-import { activeServer, captureOrigins, chromeApi, currentTab, loadSaved, readPage, sendCapture, type Tab } from './actions.js';
+import { activeServer, captureOrigins, chromeApi, currentTab, loadSaved, readPageExtraction, sendCapture, type Tab } from './actions.js';
 import { accountNote, defaultMember, memberFields, memberLabel, type HouseholdMember } from './household.js';
 import { PROGRAMS } from './programs.generated.js';
 import { ago, CATEGORY_LABEL, detectForTab, type TabMatch } from './view-model.js';
@@ -59,7 +59,8 @@ async function capture(program: ProgramInfo, servers: string[], token: string, a
   // without access already allowed, the prompt would close this popup: the panel asks instead
   if (!(await chromeApi().permissions.contains({ origins: captureOrigins(server, program) }))) return openPanel();
   say('Reading the page…');
-  const sent = await sendCapture({ server, token, program, text: await readPage(tab.id), member: member ? { ...memberFields(member), ...(accountId ? { accountId } : {}) } : null });
+  const ext = await readPageExtraction(tab.id);
+  const sent = await sendCapture({ server, token, program, text: ext.text, cards: ext.cards, reportedTotal: ext.reportedTotal, member: member ? { ...memberFields(member), ...(accountId ? { accountId } : {}) } : null });
   if (sent.review || sent.mismatch) {
     say(sent.review ? 'Only part of the page could be read: check it in the panel.' : sent.message, 'info');
     return openPanel();

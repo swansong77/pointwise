@@ -416,9 +416,11 @@ async function onVisit(tabId: number, tab: Tab) {
     return;
   }
 
-  // 1) Local-only check for bank issuer
+  // 1) Local-only check for bank issuer and/or rewards program (dual support on bank rewards portals)
+  const program = u.protocol === 'https:' ? PROGRAMS.find((p) => hostMatches(u.hostname, p.domains)) : undefined;
   const issuer = u.protocol === 'https:' ? ISSUERS.find((i) => hostMatches(u.hostname, i.domains)) : undefined;
-  if (issuer) {
+  const onRewardsPortal = Boolean(program && (/ultimatereward|thankyou|membershiprewards|rewards|points|redemption/i.test(u.hostname) || /ultimatereward|thankyou|membershiprewards|rewards|points|redemption/i.test(u.pathname)));
+  if (issuer && !onRewardsPortal) {
     const granted = await chrome.permissions.contains({ origins: [`${u.origin}/*`] }).catch(() => false);
     const saved = await chrome.storage.local.get(['memberId', 'autoCapture', 'autoRead']);
     const memberId = (saved.memberId as string | undefined) ?? null;
@@ -432,7 +434,6 @@ async function onVisit(tabId: number, tab: Tab) {
   }
 
   // 2) Local-only check for loyalty program
-  const program = u.protocol === 'https:' ? PROGRAMS.find((p) => hostMatches(u.hostname, p.domains)) : undefined;
   if (program) {
     await chrome.action.setBadgeBackgroundColor({ tabId, color: '#2563eb' }).catch(() => undefined);
     await chrome.action.setBadgeText({ tabId, text: '•' }).catch(() => undefined);

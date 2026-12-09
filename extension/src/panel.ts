@@ -11,7 +11,8 @@
  * Nothing runs without a click; the page's text is read only on Capture, on the program's own site.
  */
 import { checkCapture, isPlainHttp, normalizeServer, tokenLooksValid, type CaptureFor, type PostResult, type ProgramInfo, type ReadField, type ReviewFields } from './capture.js';
-import { activeServer, askAccess, captureOrigins, chromeApi, currentTab, loadSaved, readPage, sendCapture, serverOrigins, type Tab } from './actions.js';
+import { activeServer, askAccess, captureOrigins, chromeApi, currentTab, loadSaved, readPage, readPageExtraction, sendCapture, serverOrigins, type Tab } from './actions.js';
+import type { CardBalanceCandidate } from './capture.js';
 import { accountNote, defaultMember, fetchHousehold, memberFields, memberLabel, type HouseholdAccount, type HouseholdContext, type HouseholdMember } from './household.js';
 import { PROGRAMS } from './programs.generated.js';
 import { autoFill, fillLoginForm } from './autologin.js';
@@ -234,18 +235,18 @@ async function capture() {
   if (granted !== true) return say(granted === 'error' ? 'Chrome did not show the permission prompt. Click Capture again.' : `Access to ${program.name}'s site was declined, so the page cannot be read.`, 'error');
   acked = [...new Set([...acked, program.code])];
   say('Reading the page…');
-  let text: string;
+  let ext: Awaited<ReturnType<typeof readPageExtraction>>;
   try {
-    text = await readPage(tab.id);
+    ext = await readPageExtraction(tab.id);
   } catch {
     return say('This page could not be read. Reload it and try again.', 'error');
   }
-  await send(program, text, tab.url, member, { accountId });
+  await send(program, ext.text, tab.url, member, { accountId, cards: ext.cards, reportedTotal: ext.reportedTotal });
 }
 
 /** Sends a reading; a partial one opens the review form, another member's page asks whose it is. */
-async function send(program: ProgramInfo, text: string, tabUrl: string, who: HouseholdMember | null, opts: { accountId?: string; confirm?: boolean; fields?: ReviewFields }) {
-  const sent = await sendCapture({ server: server!, token, program, text, member: forMember(who, { ...(opts.accountId ? { accountId: opts.accountId } : {}), ...(opts.confirm ? { confirmMember: true } : {}) }), fields: opts.fields });
+async function send(program: ProgramInfo, text: string, tabUrl: string, who: HouseholdMember | null, opts: { accountId?: string; confirm?: boolean; fields?: ReviewFields; cards?: CardBalanceCandidate[]; reportedTotal?: number }) {
+  const sent = await sendCapture({ server: server!, token, program, text, member: forMember(who, { ...(opts.accountId ? { accountId: opts.accountId } : {}), ...(opts.confirm ? { confirmMember: true } : {}) }), fields: opts.fields, cards: opts.cards, reportedTotal: opts.reportedTotal });
   if (sent.mismatch && who) {
     held = { program, text, tabUrl, who, accountId: opts.accountId, parsed: sent.parsed ?? [], review: false, mismatch: sent.mismatch, message: sent.message };
     say('Nothing was saved yet: choose whose page this is.', 'info');

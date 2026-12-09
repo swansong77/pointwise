@@ -43,6 +43,11 @@ export interface DashAccount {
   nickname: string | null;
   accountLast4: string | null;
   balance: number;
+  calculatedBalance?: number | null;
+  reportedBalance?: number | null;
+  reconciliationDelta?: number | null;
+  verificationStatus?: 'UNVERIFIED' | 'MATCHED' | 'MISMATCH' | 'PARTIAL';
+  verifiedAt?: Date | string | null;
   centsPerPoint: number;
   valueCents: number;
   statusLevel: string | null;
@@ -84,13 +89,23 @@ export interface ChangeEvent {
 export interface SubAccountInput {
   /** the account it belongs under */
   accountId: string;
+  id?: string | null;
   kind: 'CERTIFICATE' | 'STATUS' | 'CARD';
   name: string;
   last4?: string | null;
   valueCents?: number | null;
   balance?: number | null;
+  pendingBalance?: number | null;
   expiresAt?: Date | string | null;
   daysLeft?: number | null;
+  status?: 'ACTIVE' | 'STALE' | 'UNAVAILABLE' | 'ARCHIVED' | null;
+  verificationStatus?: 'UNVERIFIED' | 'MATCHED' | 'MISMATCH' | 'PARTIAL' | null;
+  captureSource?: string | null;
+  capturedAt?: Date | string | null;
+  lastAttemptAt?: Date | string | null;
+  lastError?: string | null;
+  walletCardId?: string | null;
+  cardholder?: string | null;
 }
 
 export interface Member {
@@ -165,6 +180,9 @@ export function buildAccountsDashboard(i: BuildInput) {
     const recent = ch && now - new Date(ch.occurredAt).getTime() <= 30 * DAY ? ch : null;
     const exp = a.doNotExpire ? null : a.prediction.expiresAt;
     const days = a.doNotExpire ? null : a.prediction.daysLeft;
+    const rawSubs = subsBy.get(a.id) ?? [];
+    const safeBalance = Math.max(0, a.balance);
+    const safeValueCents = a.balance < 0 ? 0 : a.valueCents;
     return {
       id: a.id,
       programName: a.programName,
@@ -176,11 +194,17 @@ export function buildAccountsDashboard(i: BuildInput) {
       state,
       stateText: STATE_TEXT[state],
       statusLevel: a.statusLevel,
-      balance: a.balance,
+      balance: safeBalance,
+      invalidNegative: a.balance < 0,
+      calculatedBalance: a.calculatedBalance ?? null,
+      reportedBalance: a.reportedBalance ?? null,
+      reconciliationDelta: a.reconciliationDelta ?? null,
+      verificationStatus: a.verificationStatus ?? 'UNVERIFIED',
+      verifiedAt: a.verifiedAt ?? null,
       unit: a.unit,
-      valueCents: a.valueCents,
+      valueCents: safeValueCents,
       /** an incoming change waiting for OK: from the current balance to what the source saw */
-      unconfirmed: p ? { observationId: p.observationId, from: a.balance, to: p.value, delta: p.value - a.balance, source: p.source, observedAt: p.observedAt } : null,
+      unconfirmed: p ? { observationId: p.observationId, from: safeBalance, to: p.value, delta: p.value - safeBalance, source: p.source, observedAt: p.observedAt } : null,
       /** the last balance change in the past 30 days */
       lastChange: recent ? { points: recent.points, at: recent.occurredAt } : null,
       expiresAt: exp,
@@ -192,14 +216,24 @@ export function buildAccountsDashboard(i: BuildInput) {
       sync: sy ? { targetId: sy.targetId, status: sy.status, channel: sy.channel, action: sy.actionKind ? { kind: sy.actionKind, text: sy.actionText, url: sy.actionUrl } : null, error: sy.lastError } : null,
       canRefresh: !a.archived && !a.dontUpdate,
       sources: sourcesOf(a),
-      subAccounts: (subsBy.get(a.id) ?? []).map((s) => ({
+      subAccounts: rawSubs.map((s) => ({
+        id: s.id ?? null,
         kind: s.kind,
         name: s.name,
         last4: last4(s.last4),
-        balance: s.balance ?? null,
-        valueCents: s.valueCents ?? null,
+        balance: s.balance != null ? Math.max(0, s.balance) : null,
+        pendingBalance: s.pendingBalance ?? null,
+        valueCents: s.valueCents ?? (s.kind === 'CARD' && s.balance != null ? Math.round(Math.max(0, s.balance) * a.centsPerPoint) : null),
         expiresAt: s.expiresAt ?? null,
         expiringSoon: s.daysLeft != null && s.daysLeft >= 0 && s.daysLeft <= 180,
+        status: s.status ?? null,
+        verificationStatus: s.verificationStatus ?? null,
+        captureSource: s.captureSource ?? null,
+        capturedAt: s.capturedAt ?? null,
+        lastAttemptAt: s.lastAttemptAt ?? null,
+        lastError: s.lastError ?? null,
+        walletCardId: s.walletCardId ?? null,
+        cardholder: s.cardholder ?? null,
       })),
     };
   };

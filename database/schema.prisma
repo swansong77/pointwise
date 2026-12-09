@@ -106,6 +106,7 @@ model User {
   loyaltySyncLinks     LoyaltySyncLink[]
   benefitSyncLinks     BenefitSyncLink[]
   syncPrompts          SyncPrompt[]
+  subAccountBalances   SubAccountBalance[]
 }
 
 /// Two-step sign-in with an authenticator app (security M-4). The secret is encrypted with TOKEN_ENC_KEY; enabledAt is null while
@@ -603,6 +604,7 @@ model WalletCard {
   benefits             UserBenefit[]
   creditReportAccounts CreditReportAccount[]
   statementImports     StatementImport[]
+  subAccountBalances   SubAccountBalance[]
 
   @@index([walletId])
   @@index([cardId])
@@ -2389,8 +2391,15 @@ model LoyaltyAccount {
   expiryPolicyMonths      Int?
   /// points the member is saving towards
   goalPoints              Int?
+  reportedBalance         Int?
+  calculatedBalance       Int?
+  reconciliationDelta     Int?
+  verificationStatus      BalanceVerificationStatus @default(UNVERIFIED)
+  verifiedAt              DateTime?
+  sumChildren             Boolean                   @default(false)
   credential              ProgramCredential?
   credentialAudits        CredentialAudit[]
+  subAccountBalances      SubAccountBalance[]
 
   @@index([userId])
   @@index([profileId])
@@ -2694,11 +2703,67 @@ enum SyncStatus {
   FAILED
 }
 
+enum SubAccountType {
+  CARD
+  SUB_POOL
+  SHARED_MEMBER
+  PROMO_BUCKET
+}
+
+enum BalanceVerificationStatus {
+  UNVERIFIED
+  MATCHED
+  MISMATCH
+  PARTIAL
+}
+
+enum SubAccountStatus {
+  ACTIVE
+  STALE
+  UNAVAILABLE
+  ARCHIVED
+}
+
+/// Card- or bucket-level reward balance inside a parent LoyaltyAccount (e.g. each Chase UR / Capital One / Citi card).
+model SubAccountBalance {
+  id                 String                    @id @default(uuid())
+  userId             String
+  loyaltyAccountId   String
+  walletCardId       String?
+  subType            SubAccountType            @default(CARD)
+  externalKey        String                    @db.VarChar(120)
+  cardName           String                    @db.VarChar(120)
+  last4              String?                   @db.VarChar(5)
+  balance            Int                       @default(0)
+  pendingBalance     Int?
+  status             SubAccountStatus          @default(ACTIVE)
+  captureSource      LoyaltyDataSource?
+  capturedAt         DateTime?
+  lastAttemptAt      DateTime?
+  lastError          String?                   @db.VarChar(200)
+  verificationStatus BalanceVerificationStatus @default(UNVERIFIED)
+  confidence         Int                       @default(0)
+  evidenceHash       String?                   @db.VarChar(64)
+  active             Boolean                   @default(true)
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  loyaltyAccount LoyaltyAccount       @relation(fields: [loyaltyAccountId], references: [id], onDelete: Cascade)
+  walletCard     WalletCard?          @relation(fields: [walletCardId], references: [id], onDelete: SetNull)
+  observations   LoyaltyObservation[]
+
+  @@unique([loyaltyAccountId, externalKey])
+  @@index([userId, loyaltyAccountId, active])
+  @@index([walletCardId])
+}
+
 /// Every value any source reports, with where it came from and what was done with it (the audit trail).
 model LoyaltyObservation {
   id           String             @id @default(uuid())
   userId       String
   accountId    String?
+  subAccountId String?
   /// ACCOUNT | CERTIFICATE | STATUS | MEMBERSHIP
   entity       String             @db.VarChar(12)
   entityId     String?
@@ -2720,6 +2785,7 @@ model LoyaltyObservation {
   createdAt    DateTime           @default(now())
   user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   account      LoyaltyAccount?    @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  subAccount   SubAccountBalance? @relation(fields: [subAccountId], references: [id], onDelete: SetNull)
 
   @@unique([userId, dedupeKey])
   @@index([userId, createdAt])

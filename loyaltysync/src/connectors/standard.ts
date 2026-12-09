@@ -42,6 +42,10 @@ export function validateStandard(raw: RawRecord[], now: Date): ValidationResult 
       else if (typeof d.name !== 'string' || !d.name.trim()) reason = 'certificate name missing';
       else if (badDate(d.expiresAt)) reason = 'certificate expiry out of range';
       else if (d.quantity !== undefined && (!isNum(d.quantity) || d.quantity < 1)) reason = 'quantity must be at least 1';
+    } else if (r.kind === 'CARD') {
+      if (typeof d.cardName !== 'string' || !d.cardName.trim()) reason = 'card name missing';
+      else if (!isNum(d.balance) || d.balance < 0 || d.balance > MAX_POINTS || !Number.isInteger(d.balance)) reason = 'card balance must be a whole, non-negative number';
+      else if (d.pending !== undefined && d.pending !== null && (!isNum(d.pending) || d.pending < 0)) reason = 'card pending balance must be non-negative';
     } else if (r.kind === 'CASHBACK') {
       if (!isNum(d.balanceCents) || d.balanceCents < 0) reason = 'cash-back balance must be non-negative';
     } else if (r.kind !== 'EMAIL_TEXT') reason = `unknown record kind ${r.kind}`;
@@ -81,6 +85,28 @@ export function normalizeStandard(provider: string, raw: RawRecord[], rule: stri
           valueCents: isNum(d.valueCents) ? d.valueCents : null,
           pointCap: isNum(d.pointCap) ? d.pointCap : null,
           externalKey: typeof d.externalKey === 'string' ? d.externalKey : undefined,
+        },
+      });
+    } else if (r.kind === 'CARD') {
+      const cardName = String(d.cardName).trim();
+      const rawLast4 = typeof d.last4 === 'string' ? d.last4.match(/(\d{4,5})$/)?.[1] ?? null : null;
+      const externalKey = typeof d.externalKey === 'string' && d.externalKey.trim()
+        ? d.externalKey.trim().slice(0, 120)
+        : rawLast4
+          ? `card:${rawLast4}`
+          : `name:${cardName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'unknown'}`;
+      out.push({
+        ...base(r.observedAt),
+        entity: 'SUB_ACCOUNT',
+        field: 'cardBalance',
+        value: {
+          externalKey,
+          subType: 'CARD',
+          label: cardName.slice(0, 120),
+          last4: rawLast4,
+          balance: d.balance as number,
+          pendingBalance: isNum(d.pending) ? d.pending : null,
+          status: typeof d.status === 'string' ? d.status : 'ACTIVE',
         },
       });
     } else if (r.kind === 'CASHBACK') {

@@ -16,6 +16,7 @@ import {
   postJson,
   pressAdd,
   readBankPage,
+  readLoyaltyExtraction,
   readLoyaltyPage,
   sendLoyaltyCapture,
   serverOrigins,
@@ -169,18 +170,46 @@ async function renderSiteView() {
     const mine = cardsOf(savedState.cardsHousehold, member, ctx.issuer.code);
     const chosenKey = `${member?.id ?? '-'}:${ctx.issuer.code}`;
     const chosenCardId = savedState.cardFor[chosenKey] ?? mine[0]?.walletCardId ?? '';
-    root.innerHTML = `
+    const linkedProg = ctx.program;
+    const progAcct = linkedProg ? savedState.loyaltyHousehold?.accounts.find((a) => a.memberId === member?.id && a.programCode === linkedProg.code) : undefined;
+    const loyaltyCard = linkedProg
+      ? `
+      <div class="card">
+        <div class="title">${esc(linkedProg.name)} <span class="badge">Rewards</span></div>
+        <p class="muted small">${esc(accountNote(savedState.loyaltyHousehold, member, linkedProg))}</p>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+          <button id="cap-loyalty" type="button" class="primary">Capture Balance &amp; Cards</button>
+          ${progAcct?.autoLogin && progAcct.accountId ? `<button id="fill-login" type="button" class="secondary">Fill Sign-In</button>` : ''}
+        </div>
+      </div>`
+      : '';
+    const issuerCard = `
       <div class="card">
         <div class="title">${esc(ctx.issuer.name)} <span class="badge">${esc(ctx.issuer.category)}</span></div>
         ${mine.length ? `<label class="small muted">Active card<select id="bank-card">${mine.map((c) => `<option value="${esc(c.walletCardId)}"${c.walletCardId === chosenCardId ? ' selected' : ''}>${esc(c.name)}${c.lastFour ? ` …${esc(c.lastFour)}` : ''}</option>`).join('')}</select></label>` : `<p class="muted">No cards loaded for ${esc(ctx.issuer.name)}.</p>`}
         <p class="small muted" style="margin-top:6px;">${esc(ctx.issuer.termsNote)}</p>
         <div style="display:grid;gap:8px;margin-top:10px;">
-          <button id="read-offers" type="button" class="primary">Read Offers on This Page</button>
+          <button id="read-offers" type="button" class="${ctx.preferLoyalty ? 'secondary' : 'primary'}">Read Offers on This Page</button>
           <button id="enroll-offers" type="button" class="secondary">Enroll Approved Offers</button>
           <button id="read-credits" type="button" class="secondary">Read Benefit Credits</button>
         </div>
-      </div>
-    `;
+      </div>`;
+    root.innerHTML = ctx.preferLoyalty ? `${loyaltyCard}${issuerCard}` : `${issuerCard}${loyaltyCard}`;
+    root.querySelector('#cap-loyalty')?.addEventListener('click', () => { if (linkedProg) void runLoyaltyCapture(linkedProg.code, progAcct?.accountId); });
+    if (progAcct?.accountId) {
+      root.querySelector('#fill-login')?.addEventListener('click', () => {
+        void (async () => {
+          if (!server || !savedState) return;
+          const res = await autoFill(server, savedState.token, progAcct.accountId!, tab, {
+            run: async (tabId, login, password) => {
+              const [out] = await chromeApi().scripting.executeScript({ target: { tabId }, func: fillLoginForm as never, args: [login, password] });
+              return out?.result as { filled: boolean; reason?: string } | undefined;
+            },
+          });
+          say(res.message, res.ok ? 'ok' : 'error');
+        })();
+      });
+    }
     root.querySelector('#bank-card')?.addEventListener('change', (e) => {
       const val = (e.target as HTMLSelectElement).value;
       if (!savedState) return;
@@ -201,12 +230,12 @@ async function renderSiteView() {
         <div class="title">${esc(p.name)}</div>
         <p class="muted small">${esc(accountNote(savedState.loyaltyHousehold, member, p))}</p>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
-          <button id="cap-loyalty" type="button" class="primary">Capture Balance & Status</button>
+          <button id="cap-loyalty" type="button" class="primary">Capture Balance &amp; Cards</button>
           ${acct?.autoLogin && acct.accountId ? `<button id="fill-login" type="button" class="secondary">Fill Sign-In</button>` : ''}
         </div>
       </div>
     `;
-    root.querySelector('#cap-loyalty')?.addEventListener('click', () => void runLoyaltyCapture(p.code));
+    root.querySelector('#cap-loyalty')?.addEventListener('click', () => void runLoyaltyCapture(p.code, acct?.accountId));
     if (acct?.accountId) {
       root.querySelector('#fill-login')?.addEventListener('click', () => {
         void (async () => {
@@ -260,7 +289,7 @@ async function runEnrollOffers(issuer: IssuerInfo) {
   say(msg, 'ok');
 }
 
-async function runLoyaltyCapture(code: string) {
+async function runLoyaltyCapture(code: string, accountId?: string) {
   if (!tab?.id || !tab.url || !savedState || !server) return;
   const p = PROGRAMS.find((x) => x.code === code);
   if (!p) return;
@@ -268,15 +297,27 @@ async function runLoyaltyCapture(code: string) {
   if (!chk.ok) return say(chk.reason, 'error');
   const ok = await askAccess(loyaltyCaptureOrigins(server, p));
   if (ok !== true) return say('Allow access to capture this loyalty page.', 'info');
-  say('Reading balance…');
+  say('Reading balance & cards…');
+  const ext = await readLoyaltyExtraction(tab.id);
   const res = await sendLoyaltyCapture({
     server,
     token: savedState.token,
     program: p,
-    text: await readLoyaltyPage(tab.id),
-    member: member ? memberFields(member) : null,
+    text: ext.text,
+    cards: ext.cards,
+    reportedTotal: ext.reportedTotal,
+    member: member ? { ...memberFields(member), ...(accountId ? { accountId } : {}) } : null,
   });
-  say(res.message, res.ok ? 'ok' : 'error');
+  if (res.mismatch) {
+    say(`${res.message} Switch member in toolbar and recapture.`, 'info');
+  } else if (res.review) {
+    say(`${res.message} If cards are behind a switcher, switch to each card and click Capture again.`, 'info');
+  } else {
+    say(res.message, res.ok ? 'ok' : 'error');
+    if (res.ok && ext.hasCardSwitcher && res.verification?.status === 'PARTIAL') {
+      say(`${res.message} Switch to remaining cards and click Capture again to complete verification.`, 'info');
+    }
+  }
 }
 
 function renderCardsView() {

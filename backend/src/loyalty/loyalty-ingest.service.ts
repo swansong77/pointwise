@@ -1,12 +1,13 @@
 import { DROP_REASONS, implausibleDrop } from '../domain/sanity';
-import { Injectable, Module, NotFoundException } from '@nestjs/common';
-import { LoyaltyDataSource, LoyaltyEventKind, ObservationOutcome, Prisma } from '@prisma/client';
+import { BadRequestException, Injectable, Module, NotFoundException } from '@nestjs/common';
+import { BalanceVerificationStatus, LoyaltyDataSource, LoyaltyEventKind, ObservationOutcome, Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { PrismaService } from '../common/prisma.service';
 import { decideUpdate, FieldState, Incoming, refreshConfidence, SOURCE_RELIABILITY, SourceType } from '../domain/loyalty-provenance';
 import { ParsedObservation } from '../domain/loyalty-email';
 import { parseConditions } from '../domain/loyalty-conditions';
 import { catalogByCode, codesOf } from '../domain/program-catalog';
+import { cardExternalKey, matchWalletCard, normalizeLast4, programSubAccountStrategy, reconcileAccountBalance, sanitizePoints, WalletCardCandidate } from '../domain/balance-reconciliation';
 
 const ACCOUNT_FIELDS = ['balance', 'pendingBalance', 'lifetimePoints', 'statusLevel', 'statusDeadline', 'expiresAt', 'lastActivityAt'] as const;
 type AccountField = (typeof ACCOUNT_FIELDS)[number];
@@ -15,6 +16,18 @@ const LOYALTY_SOURCE_OF: Record<SourceType, 'MANUAL' | 'IMPORT' | 'EMAIL'> = { O
 /** LoyaltySyncRun.method for each source (≤ 16 chars) */
 const methodOf = (t: SourceType): string => (t === 'OFFICIAL_API' ? 'API' : t === 'AI_DETECTED' ? 'EXTENSION' : t);
 const ACTIVITY_KINDS = new Set(['EARN', 'BONUS', 'PURCHASE', 'REDEEM', 'EXPIRE', 'TRANSFER_IN', 'TRANSFER_OUT', 'ADJUST']);
+
+const NON_NEGATIVE_FIELDS = new Set<string>(['balance', 'pendingBalance', 'lifetimePoints']);
+
+export interface SubAccountObservationInput {
+  cardName: string;
+  last4?: string | null;
+  balance: number;
+  pendingBalance?: number | null;
+  status?: 'ACTIVE' | 'STALE' | 'UNAVAILABLE' | 'ARCHIVED';
+  subType?: 'CARD' | 'SUB_POOL' | 'SHARED_MEMBER' | 'PROMO_BUCKET';
+  observedAt?: Date;
+}
 
 export interface IngestContext {
   userId: string;
@@ -36,6 +49,12 @@ export interface IngestContext {
   force?: boolean;
   /** update this exact account instead of resolving one from the program (manual edits, custom programs) */
   accountId?: string;
+  /** structured per-card balances detected alongside or inside this capture */
+  cards?: SubAccountObservationInput[];
+  /** portal-displayed aggregate program balance when captured separately from card tiles */
+  reportedTotal?: number | null;
+  /** groups multiple manual switcher steps into one reconciliation check */
+  captureSessionId?: string | null;
 }
 
 export interface FieldChange {
@@ -59,6 +78,13 @@ export interface IngestResult {
   pending: number;
   duplicates: number;
   changes: FieldChange[];
+  verification?: {
+    status: BalanceVerificationStatus;
+    calculatedBalance: number | null;
+    reportedBalance: number | null;
+    delta: number | null;
+    cardsUpdated: number;
+  };
 }
 
 export const evidenceHashOf = (...parts: Array<string | number | Date | null | undefined>): string =>
@@ -122,8 +148,8 @@ export class LoyaltyIngestService {
     const observations = parsed
       .filter((o) => !(hasStatus && o.entity === 'ACCOUNT' && (o.field === 'statusLevel' || o.field === 'statusDeadline')))
       .map((o) => (o.observedAt > ctx.now ? { ...o, observedAt: ctx.now } : o));
-    const result: IngestResult = { accountId: null, program: ctx.programCode, unmatched: null, observations: observations.length, applied: 0, confirmed: 0, kept: 0, conflicts: 0, pending: 0, duplicates: 0, changes: [] };
-    if (!observations.length) return result;
+    const result: IngestResult = { accountId: null, program: ctx.programCode, unmatched: null, observations: observations.length + (ctx.cards?.length ?? 0), applied: 0, confirmed: 0, kept: 0, conflicts: 0, pending: 0, duplicates: 0, changes: [] };
+    if (!observations.length && !ctx.cards?.length) return result;
     const { account, why } = ctx.accountId
       ? await this.byId(ctx.userId, ctx.accountId)
       : await this.accountFor(ctx.userId, ctx.programCode, ctx.memberDigits, ctx.profileId);
@@ -141,10 +167,10 @@ export class LoyaltyIngestService {
     let touched = false;
     let seq = 0;
 
-    const log = async (o: ParsedObservation, entity: string, entityId: string | null, field: string, outcome: ObservationOutcome, reason: string, stored: unknown, discriminator = '') => {
+    const log = async (o: ParsedObservation, entity: string, entityId: string | null, field: string, outcome: ObservationOutcome, reason: string, stored: unknown, discriminator = '', subAccountId?: string) => {
       const dedupeKey = `${ctx.evidenceHash}:${entity}:${account.id}:${field}${discriminator}`.slice(0, 200);
       try {
-        await this.prisma.loyaltyObservation.create({ data: { userId: ctx.userId, accountId: account.id, entity, entityId, field, value: toJson(o.value), sourceType: ctx.sourceType as LoyaltyDataSource, reliability, observedAt: o.observedAt, method: `${ctx.method}:${o.rule}`.slice(0, 80), evidenceHash: ctx.evidenceHash, dedupeKey, outcome, reason, storedValue: stored === undefined ? undefined : toJson(stored), resolvedAt: outcome === 'ACCEPTED' || outcome === 'CONFIRMED' ? ctx.now : null } });
+        await this.prisma.loyaltyObservation.create({ data: { userId: ctx.userId, accountId: account.id, subAccountId, entity, entityId, field, value: toJson(o.value), sourceType: ctx.sourceType as LoyaltyDataSource, reliability, observedAt: o.observedAt, method: `${ctx.method}:${o.rule}`.slice(0, 80), evidenceHash: ctx.evidenceHash, dedupeKey, outcome, reason, storedValue: stored === undefined ? undefined : toJson(stored), resolvedAt: outcome === 'ACCEPTED' || outcome === 'CONFIRMED' || outcome === 'REJECTED' ? ctx.now : null } });
         return true;
       } catch (e) {
         if ((e as { code?: string }).code === 'P2002') {
@@ -171,9 +197,22 @@ export class LoyaltyIngestService {
       return result;
     }
 
+    const existingSubCount = await this.prisma.subAccountBalance.count({ where: { loyaltyAccountId: account.id, active: true, subType: 'CARD' } });
+    const strategy = programSubAccountStrategy(ctx.programCode);
+    const hasSubAccountFlow = Boolean(ctx.cards?.length || (existingSubCount > 0 && strategy === 'ADDITIVE_CARDS'));
+    const parentObsBalance = observations.find((o) => o.entity === 'ACCOUNT' && o.field === 'balance' && typeof o.value === 'number')?.value as number | undefined;
+
     for (const o of observations) {
       if (o.entity === 'ACCOUNT' && (ACCOUNT_FIELDS as readonly string[]).includes(o.field)) {
         const field = o.field as AccountField;
+        if (NON_NEGATIVE_FIELDS.has(field) && sanitizePoints(o.value) === null) {
+          const fresh = await log(o, 'ACCOUNT', account.id, field, 'REJECTED', 'Negative or invalid point balance rejected.', (acct as Record<string, unknown>)[field], `:neg:${seq++}`);
+          if (fresh) result.changes.push({ field, from: (acct as Record<string, unknown>)[field], to: o.value, outcome: 'REJECTED', reason: 'Negative or invalid point balance rejected.' });
+          continue;
+        }
+        // When sub-account card balances govern an additive program (e.g. CHASE_UR), a standalone parent text reading
+        // records reportedBalance and reconciles below instead of overwriting the summed balance directly.
+        if (field === 'balance' && hasSubAccountFlow) continue;
         const incoming: Incoming = { value: o.value, sourceType: ctx.sourceType, reliability, observedAt: o.observedAt };
         const cur = this.currentState(acct as never, field);
         let decision = ctx.force ? { ...decideUpdate(field, null, incoming, ctx.now), action: 'ACCEPT' as const, reason: 'Member override.', verification: 'UNVERIFIED' as const } : decideUpdate(field, cur, incoming, ctx.now);
@@ -229,6 +268,12 @@ export class LoyaltyIngestService {
         await this.applyStatus(ctx, acct, o, reliability, log, count, result, data, prov);
         touched = true;
       }
+    }
+
+    if (hasSubAccountFlow) {
+      const reportedInput = ctx.reportedTotal !== undefined ? ctx.reportedTotal : parentObsBalance !== undefined ? sanitizePoints(parentObsBalance) : undefined;
+      await this.applySubAccounts(ctx, acct, reliability, reportedInput, log, count, result, data, prov);
+      touched = true;
     }
 
     const changed = result.applied + result.confirmed > 0;
@@ -332,6 +377,9 @@ export class LoyaltyIngestService {
       const a = await this.prisma.loyaltyAccount.findFirst({ where: { id: o.accountId, userId } });
       if (a) {
         const value = DATE_FIELDS.has(o.field) && typeof o.value === 'string' ? new Date(o.value) : o.value;
+        if (NON_NEGATIVE_FIELDS.has(o.field) && sanitizePoints(value) === null) {
+          throw new BadRequestException('Loyalty point balance cannot be negative');
+        }
         const prov = { ...((a.provenance ?? {}) as Prov), [o.field]: { sourceType: o.sourceType as SourceType, reliability: o.reliability, observedAt: o.observedAt.toISOString(), verification: 'CROSS_CONFIRMED' as const } };
         const extra: Prisma.LoyaltyAccountUpdateInput = {};
         if (o.field === 'balance' && typeof value === 'number') {
@@ -343,6 +391,181 @@ export class LoyaltyIngestService {
       }
     }
     return this.prisma.loyaltyObservation.update({ where: { id }, data: { outcome: 'ACCEPTED', resolvedAt: now } });
+  }
+
+  /**
+   * Upserts card/bucket-level SubAccountBalance records, reconciles active children against any portal-reported
+   * aggregate total, and updates the parent LoyaltyAccount without overwriting totals with negative or single-card reads.
+   */
+  private async applySubAccounts(
+    ctx: IngestContext,
+    account: { id: string; userId: string; profileId: string; balance: number; reportedBalance: number | null; programId: string | null; currencyId: string | null },
+    reliability: number,
+    reportedInput: number | null | undefined,
+    log: (o: ParsedObservation, entity: string, entityId: string | null, field: string, outcome: ObservationOutcome, reason: string, stored: unknown, discriminator?: string, subAccountId?: string) => Promise<boolean>,
+    count: (o: ObservationOutcome) => void,
+    result: IngestResult,
+    data: Prisma.LoyaltyAccountUpdateInput,
+    prov: Prov,
+  ) {
+    const strategy = programSubAccountStrategy(ctx.programCode);
+    const catalog = catalogByCode(ctx.programCode.toUpperCase());
+    const codes = catalog ? codesOf(catalog) : [ctx.programCode.toUpperCase()];
+    const rawWalletCards = await this.prisma.walletCard.findMany({
+      where: {
+        wallet: { userId: ctx.userId },
+        status: { not: 'CLOSED' },
+        OR: [{ card: { currency: { code: { in: codes } } } }],
+      },
+      select: { id: true, profileId: true, lastFour: true, nickname: true, cardholder: true, card: { select: { name: true } } },
+    });
+    const walletCandidates: WalletCardCandidate[] = rawWalletCards.map((w) => ({
+      id: w.id,
+      profileId: w.profileId,
+      lastFour: w.lastFour,
+      nickname: w.nickname,
+      cardholder: w.cardholder,
+      cardName: w.card.name,
+    }));
+
+    let cardsUpdated = 0;
+    for (const c of ctx.cards ?? []) {
+      const cleanBalance = sanitizePoints(c.balance);
+      const extKey = cardExternalKey(c.cardName, c.last4);
+      const obs: ParsedObservation = { entity: 'ACCOUNT', field: 'balance', value: c.balance, rule: `subaccount.${extKey}`, ruleConfidence: 90, observedAt: c.observedAt ?? ctx.now };
+      if (cleanBalance === null) {
+        await log(obs, 'CARD', null, 'balance', 'REJECTED', `Rejected negative/invalid balance for ${c.cardName}.`, undefined, `:${extKey}`);
+        continue;
+      }
+      const matchedCard = matchWalletCard(walletCandidates, c.cardName, c.last4, account.profileId);
+      const pending = c.pendingBalance != null ? sanitizePoints(c.pendingBalance) : null;
+      const upserted = await this.prisma.subAccountBalance.upsert({
+        where: { loyaltyAccountId_externalKey: { loyaltyAccountId: account.id, externalKey: extKey } },
+        create: {
+          userId: ctx.userId,
+          loyaltyAccountId: account.id,
+          walletCardId: matchedCard?.id ?? null,
+          subType: c.subType ?? 'CARD',
+          externalKey: extKey,
+          cardName: matchedCard?.nickname ?? c.cardName.slice(0, 120),
+          last4: normalizeLast4(c.last4) ?? normalizeLast4(matchedCard?.lastFour) ?? null,
+          balance: cleanBalance,
+          pendingBalance: pending,
+          status: c.status ?? 'ACTIVE',
+          captureSource: ctx.sourceType as LoyaltyDataSource,
+          capturedAt: c.observedAt ?? ctx.now,
+          lastAttemptAt: ctx.now,
+          lastError: null,
+          verificationStatus: 'UNVERIFIED',
+          confidence: reliability,
+          evidenceHash: ctx.evidenceHash,
+          active: true,
+        },
+        update: {
+          ...(matchedCard ? { walletCardId: matchedCard.id } : {}),
+          cardName: matchedCard?.nickname ?? c.cardName.slice(0, 120),
+          ...(normalizeLast4(c.last4) ? { last4: normalizeLast4(c.last4) } : {}),
+          balance: cleanBalance,
+          ...(pending !== null ? { pendingBalance: pending } : {}),
+          status: c.status ?? 'ACTIVE',
+          captureSource: ctx.sourceType as LoyaltyDataSource,
+          capturedAt: c.observedAt ?? ctx.now,
+          lastAttemptAt: ctx.now,
+          lastError: null,
+          confidence: reliability,
+          evidenceHash: ctx.evidenceHash,
+          active: true,
+        },
+      });
+      if (await log(obs, 'CARD', upserted.id, 'balance', 'ACCEPTED', `Updated ${upserted.cardName}${upserted.last4 ? ` ••${upserted.last4}` : ''} (${cleanBalance.toLocaleString('en-US')}).`, undefined, `:${extKey}`, upserted.id)) {
+        count('ACCEPTED');
+      }
+      cardsUpdated++;
+    }
+
+    const allSubRows = await this.prisma.subAccountBalance.findMany({ where: { loyaltyAccountId: account.id } });
+    const memberWalletCards = walletCandidates.filter((w) => w.profileId === account.profileId || (w.profileId == null && walletCandidates.length === 1));
+    const safeReported = reportedInput !== undefined ? sanitizePoints(reportedInput) : account.reportedBalance;
+    const rec = reconcileAccountBalance({
+      strategy: strategy === 'NONE' && allSubRows.some((s) => s.subType === 'CARD') ? 'ADDITIVE_CARDS' : strategy,
+      currentBalance: account.balance,
+      reportedBalance: safeReported,
+      subAccounts: allSubRows,
+      expectedCardCount: memberWalletCards.length,
+      now: ctx.now,
+    });
+
+    const childStatus: BalanceVerificationStatus = rec.verificationStatus === 'MATCHED' ? 'MATCHED' : rec.verificationStatus === 'MISMATCH' ? 'MISMATCH' : 'UNVERIFIED';
+    if (allSubRows.length && rec.verificationStatus !== 'PARTIAL') {
+      await this.prisma.subAccountBalance.updateMany({
+        where: { loyaltyAccountId: account.id, active: true, subType: 'CARD', capturedAt: { not: null } },
+        data: { verificationStatus: childStatus },
+      });
+    } else if (allSubRows.length && cardsUpdated > 0) {
+      await this.prisma.subAccountBalance.updateMany({
+        where: { loyaltyAccountId: account.id, active: true, subType: 'CARD', capturedAt: { not: null } },
+        data: { verificationStatus: 'UNVERIFIED' },
+      });
+    }
+
+    data.calculatedBalance = rec.calculatedBalance;
+    data.reportedBalance = rec.reportedBalance;
+    data.reconciliationDelta = rec.reconciliationDelta;
+    data.verificationStatus = rec.verificationStatus;
+    data.verifiedAt = ctx.now;
+    data.sumChildren = strategy === 'ADDITIVE_CARDS';
+
+    if (rec.effectiveBalance !== account.balance) {
+      const before = account.balance;
+      data.balance = rec.effectiveBalance;
+      data.balanceSource = ctx.sourceType as LoyaltyDataSource;
+      data.balanceObservedAt = ctx.now;
+      prov.balance = { sourceType: ctx.sourceType, reliability, observedAt: ctx.now.toISOString(), verification: rec.verificationStatus === 'MATCHED' ? 'CROSS_CONFIRMED' : 'UNVERIFIED' };
+      result.changes.push({ field: 'balance', from: before, to: rec.effectiveBalance, outcome: 'ACCEPTED', reason: `Reconciled (${rec.verificationStatus})` });
+      await this.prisma.loyaltyEvent.create({
+        data: {
+          userId: ctx.userId,
+          accountId: account.id,
+          kind: 'ADJUST',
+          points: rec.effectiveBalance - before,
+          balanceAfter: rec.effectiveBalance,
+          occurredAt: ctx.now,
+          note: `Multi-card reconciliation (${rec.verificationStatus}${rec.reconciliationDelta ? `, diff ${rec.reconciliationDelta}` : ''})`,
+        },
+      });
+    }
+    result.verification = {
+      status: rec.verificationStatus,
+      calculatedBalance: rec.calculatedBalance,
+      reportedBalance: rec.reportedBalance,
+      delta: rec.reconciliationDelta,
+      cardsUpdated,
+    };
+  }
+
+  /** Lets the member pick Calculated Card Sum vs Reported Portal Balance when MISMATCH is detected. */
+  async reconcileAccountChoice(userId: string, accountId: string, mode: 'CALCULATED' | 'REPORTED', now = new Date()) {
+    const account = await this.prisma.loyaltyAccount.findFirst({ where: { id: accountId, userId } });
+    if (!account) throw new NotFoundException('Account not found');
+    const chosen = mode === 'CALCULATED' ? account.calculatedBalance : account.reportedBalance;
+    if (chosen == null || chosen < 0) throw new BadRequestException(`No valid ${mode.toLowerCase()} balance available to apply`);
+    const delta = chosen - account.balance;
+    if (delta !== 0) {
+      await this.prisma.loyaltyEvent.create({
+        data: { userId, accountId: account.id, kind: 'ADJUST', points: delta, balanceAfter: chosen, occurredAt: now, note: `Reconciled using ${mode.toLowerCase()} total` },
+      });
+    }
+    return this.prisma.loyaltyAccount.update({
+      where: { id: account.id },
+      data: {
+        balance: chosen,
+        verificationStatus: 'MATCHED',
+        verifiedAt: now,
+        reconciliationDelta: 0,
+        refreshedAt: now,
+      },
+      select: { id: true, balance: true, calculatedBalance: true, reportedBalance: true, reconciliationDelta: true, verificationStatus: true, verifiedAt: true },
+    });
   }
 }
 

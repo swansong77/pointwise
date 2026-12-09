@@ -8,7 +8,7 @@ import { QuickBalance } from '@/components/quick-balance';
 import { sourcesText } from '@/lib/loyalty-catalog';
 import { BrandLogo } from '@/components/brand-logo';
 import { Button, EmptyState, ErrorText, Field, Input, Spinner } from '@/components/ui';
-import { accountText, type AccountsDashboardData, CARD_TOOLS, type ChangeLog, dollars, type DashRow, eventLine, expiryText, filterGroups, OUTCOME_LABEL, type RetryResult, signed, SOURCE_LABEL, statusView, STRIPE, TONE_CLASS } from '@/lib/accounts-dashboard';
+import { accountText, type AccountsDashboardData, CARD_TOOLS, cardSubView, type ChangeLog, dollars, type DashRow, eventLine, expiryText, filterGroups, OUTCOME_LABEL, type RetryResult, signed, SOURCE_LABEL, statusView, STRIPE, TONE_CLASS, verificationView } from '@/lib/accounts-dashboard';
 import { barHeights, type HistoryResponse } from '@/lib/loyalty';
 import { useApiMutation, useAuthedQuery } from '@/lib/queries';
 
@@ -66,6 +66,7 @@ export function AccountsDashboard() {
     refetchInterval: (data) => (data?.groups.some((g) => g.persons.some((p) => p.rows.some((r) => r.state === 'UPDATING'))) && Date.now() < pollUntil.current ? POLL_MS : false),
   });
   const confirm = useApiMutation<{ ids?: string[] }>((b) => ({ path: '/loyalty/changes/confirm', method: 'POST', body: b }), KEYS);
+  const reconcile = useApiMutation<{ id: string; mode: 'CALCULATED' | 'REPORTED' }>(({ id, mode }) => ({ path: `/loyalty/accounts/${id}/reconcile`, method: 'POST', body: { mode } }), KEYS);
   const updateAll = useApiMutation<void>(() => ({ path: '/sync-status/refresh-stale', method: 'POST' }), KEYS);
   const retry = useApiMutation<string, RetryResult>((id) => ({ path: `/sync-status/loyalty/${id}/retry`, method: 'POST' }), KEYS);
   const groups = d.data ? filterGroups(d.data.groups, q) : [];
@@ -206,7 +207,7 @@ export function AccountsDashboard() {
           <Input id="accounts-filter" type="search" placeholder="Filter by program, person or digits" value={q} onChange={(e) => setQ(e.target.value)} data-testid="accounts-filter" />
         </div>
       </div>
-      <ErrorText error={confirm.error ?? updateAll.error} />
+      <ErrorText error={confirm.error ?? reconcile.error ?? updateAll.error} />
 
       {d.data && d.data.expiringWithinYear.accounts > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900" data-testid="expiring-strip">
@@ -280,6 +281,8 @@ export function AccountsDashboard() {
                         onHistory={() => setHistory(r)}
                         onToggle={() => toggle(r.id)}
                         onOk={() => r.unconfirmed && confirm.mutate({ ids: [r.unconfirmed.observationId] })}
+                        onReconcile={(mode) => reconcile.mutate({ id: r.id, mode })}
+                        reconciling={reconcile.isPending}
                         confirming={confirm.isPending}
                       />
                     ))}
@@ -387,8 +390,10 @@ function AccountRow(props: {
   typing: boolean;
   onDoneTyping: () => void;
   confirming: boolean;
+  reconciling: boolean;
   onToggle: () => void;
   onOk: () => void;
+  onReconcile: (mode: 'CALCULATED' | 'REPORTED') => void;
   onHistory: () => void;
   onRefresh: () => void;
   onDismissNote: () => void;
@@ -396,6 +401,8 @@ function AccountRow(props: {
 }) {
   const { r, open, updating, note } = props;
   const sv = statusView(r, new Date(), updating);
+  const vv = verificationView(r);
+  const hasCardSubs = r.subAccounts.some((s) => s.kind === 'CARD');
   const running = updating || r.state === 'UPDATING';
   const fixHref = sv.fix?.url ?? `/loyalty/accounts/${r.id}/edit`;
   const status = (
@@ -405,7 +412,18 @@ function AccountRow(props: {
         {running && <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />}
         {sv.label}
       </span>
+      {vv && (
+        <span className={clsx('ml-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset sm:ml-0 sm:mt-1', TONE_CLASS[vv.tone])} data-testid="verification-badge" title={vv.detail ?? undefined}>
+          {vv.label === 'Matched' ? '✓ Matched' : vv.label === 'Difference Detected' ? '⚠ Difference Detected' : vv.label}
+        </span>
+      )}
+      {r.invalidNegative && (
+        <span className={clsx('ml-1 inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset sm:ml-0 sm:mt-1', TONE_CLASS.bad)} data-testid="invalid-balance-badge">
+          Invalid negative balance
+        </span>
+      )}
       {sv.detail && <span className="ml-1 text-slate-600 sm:ml-0 sm:mt-0.5 sm:block">{sv.detail}</span>}
+      {vv?.detail && <span className="ml-1 text-slate-600 sm:ml-0 sm:mt-0.5 sm:block">{vv.detail}</span>}
       {r.sources && (
         <span className="ml-1 text-slate-600 sm:ml-0 sm:block" data-testid="row-sources">
           {sourcesText(r.sources)}
@@ -536,21 +554,87 @@ function AccountRow(props: {
         </tr>
       )}
       {open &&
-        r.subAccounts.map((s, n) => (
-          <tr key={`${r.id}-sub-${n}`} className="bg-slate-50/60 text-xs" data-testid="sub-account">
-            <td className="p-0" />
-            <td className="py-1.5 pl-12 pr-3 text-slate-800">{s.name}</td>
-            <td className="hidden px-3 py-1.5 font-mono text-slate-600 xl:table-cell">{s.last4 ? `••${s.last4}` : ''}</td>
-            <td className="hidden px-3 py-1.5 text-slate-600 sm:table-cell">{s.kind === 'CARD' ? 'Earning card' : s.kind === 'STATUS' ? 'Elite status' : 'Certificate'}</td>
-            <td className="px-3 py-1.5 text-right tabular-nums text-slate-800">{s.balance != null ? num(s.balance) : ''}</td>
-            <td className="hidden px-3 py-1.5 text-right tabular-nums text-slate-800 md:table-cell">{s.valueCents != null ? dollars(s.valueCents) : ''}</td>
-            <td className={clsx('hidden px-3 py-1.5 text-right tabular-nums md:table-cell', s.expiringSoon ? 'font-semibold text-amber-800' : 'text-slate-600')}>
-              {s.expiresAt ? new Date(s.expiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : ''}
-              {s.expiringSoon ? ' · <6m' : ''}
-            </td>
-            <td />
-          </tr>
-        ))}
+        r.subAccounts.map((s, n) => {
+          const cs = s.kind === 'CARD' ? cardSubView(s) : null;
+          return (
+            <tr key={`${r.id}-sub-${n}`} className="bg-slate-50/60 text-xs" data-testid="sub-account">
+              <td className="p-0" />
+              <td className="py-1.5 pl-12 pr-3 text-slate-800">
+                <span>{s.name}</span>
+                {s.cardholder === 'AUTHORIZED_USER' && <span className="ml-1.5 rounded bg-slate-200 px-1 py-0.5 text-[10px] font-medium text-slate-700">AU</span>}
+              </td>
+              <td className="hidden px-3 py-1.5 font-mono text-slate-600 xl:table-cell">{s.last4 ? `••${s.last4}` : ''}</td>
+              <td className="hidden px-3 py-1.5 text-slate-600 sm:table-cell">
+                {s.kind === 'CARD' && cs ? (
+                  <div className="space-y-0.5">
+                    <span className={clsx('inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ring-inset', TONE_CLASS[cs.tone])}>
+                      {cs.label}
+                    </span>
+                    <span className="block text-[11px] text-slate-600">
+                      {[s.captureSource ? SOURCE_LABEL[s.captureSource] ?? s.captureSource : null, cs.updated].filter(Boolean).join(' · ') || 'Earning card'}
+                    </span>
+                    {s.lastError && <span className="block text-[11px] text-red-700">{s.lastError}</span>}
+                  </div>
+                ) : s.kind === 'STATUS' ? (
+                  'Elite status'
+                ) : (
+                  'Certificate'
+                )}
+              </td>
+              <td className="px-3 py-1.5 text-right tabular-nums text-slate-800">
+                {s.balance != null ? num(s.balance) : s.kind === 'CARD' ? '—' : ''}
+              </td>
+              <td className="hidden px-3 py-1.5 text-right tabular-nums text-slate-800 md:table-cell">{s.valueCents != null ? dollars(s.valueCents) : ''}</td>
+              <td className={clsx('hidden px-3 py-1.5 text-right tabular-nums md:table-cell', s.expiringSoon ? 'font-semibold text-amber-800' : 'text-slate-600')}>
+                {s.expiresAt ? new Date(s.expiresAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : ''}
+                {s.expiringSoon ? ' · <6m' : ''}
+              </td>
+              <td className="px-2 py-1.5 text-right">
+                {s.kind === 'CARD' && r.canRefresh && (
+                  <button type="button" onClick={props.onRefresh} className="text-[11px] font-medium text-brand-700 hover:underline" title={`Refresh ${s.name}`}>
+                    ↻
+                  </button>
+                )}
+              </td>
+            </tr>
+          );
+        })}
+      {open && hasCardSubs && (r.calculatedBalance != null || r.reportedBalance != null || (r.verificationStatus && r.verificationStatus !== 'UNVERIFIED')) && (
+        <tr className="bg-slate-50 text-xs text-slate-700" data-testid="reconciliation-summary">
+          <td className="p-0" />
+          <td colSpan={props.cols - 1} className="py-2 pl-12 pr-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-3 py-1.5">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>
+                  Verification:{' '}
+                  <strong className={r.verificationStatus === 'MATCHED' ? 'text-emerald-800' : r.verificationStatus === 'MISMATCH' ? 'text-amber-800' : 'text-sky-800'}>
+                    {r.verificationStatus === 'MATCHED' ? '✅ Matched' : r.verificationStatus === 'MISMATCH' ? '⚠ Difference Detected' : 'Partial coverage'}
+                  </strong>
+                </span>
+                {r.calculatedBalance != null && <span className="tabular-nums">Card sum: <strong>{num(r.calculatedBalance)}</strong> {r.unit}</span>}
+                {r.reportedBalance != null && <span className="tabular-nums">Reported total: <strong>{num(r.reportedBalance)}</strong> {r.unit}</span>}
+                {r.reconciliationDelta != null && r.reconciliationDelta !== 0 && (
+                  <span className="tabular-nums text-amber-800">Diff: <strong>{signed(r.reconciliationDelta)}</strong></span>
+                )}
+              </div>
+              {r.verificationStatus === 'MISMATCH' && (
+                <div className="flex items-center gap-2">
+                  {r.calculatedBalance != null && (
+                    <button type="button" disabled={props.reconciling} onClick={() => props.onReconcile('CALCULATED')} className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-medium hover:bg-slate-100" data-testid="reconcile-calculated">
+                      Accept card sum
+                    </button>
+                  )}
+                  {r.reportedBalance != null && (
+                    <button type="button" disabled={props.reconciling} onClick={() => props.onReconcile('REPORTED')} className="rounded border border-slate-300 bg-slate-50 px-2 py-0.5 font-medium hover:bg-slate-100" data-testid="reconcile-reported">
+                      Accept reported total
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </td>
+        </tr>
+      )}
     </>
   );
 }

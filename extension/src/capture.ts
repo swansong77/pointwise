@@ -12,8 +12,10 @@
  */
 
 import { detectMemberName } from './household.js';
+import { pageRewardsExtractionScript, parseRewardsExtraction, type CardBalanceCandidate, type ParsedRewardsExtraction } from './common/loyalty-dom.js';
 import { hostMatches, sha256Hex } from './common/net.js';
 export { hostMatches, isPlainHttp, isPrivateHost, normalizeServer, sha256Hex, tokenLooksValid } from './common/net.js';
+export { pageRewardsExtractionScript, parseRewardsExtraction, type CardBalanceCandidate, type ParsedRewardsExtraction };
 
 export const MAX_TEXT = 30_000;
 export const MIN_TEXT = 10;
@@ -51,6 +53,9 @@ export interface Payload {
   accountId?: string;
   /** only say what the page shows; save nothing */
   preview?: boolean;
+  reportedTotal?: number;
+  captureSessionId?: string;
+  cards?: CardBalanceCandidate[];
   /** the values the member confirmed or typed in the review form */
   fields?: ReviewFields;
 }
@@ -146,13 +151,20 @@ export interface PostResult {
   parsed?: ReadField[];
   /** the account that was updated */
   accountId?: string | null;
+  verification?: {
+    status: 'UNVERIFIED' | 'MATCHED' | 'MISMATCH' | 'PARTIAL';
+    calculatedBalance: number | null;
+    reportedBalance: number | null;
+    delta: number | null;
+    cardsUpdated: number;
+  } | null;
 }
 
 /** Sends a capture to the member's PointWise server and turns the answer into one sentence. */
 export async function postSnapshot(server: string, token: string, payload: Payload, fetchFn: typeof fetch = fetch): Promise<PostResult> {
   try {
     const r = await fetchFn(`${server}/api/v1/loyalty/ingest/snapshot`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
-    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string | string[]; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null; mismatch?: PostResult['mismatch']; member?: { name: string } | null; review?: boolean; preview?: boolean; parsed?: ReadField[]; accountId?: string | null };
+    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string | string[]; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null; mismatch?: PostResult['mismatch']; member?: { name: string } | null; review?: boolean; preview?: boolean; parsed?: ReadField[]; accountId?: string | null; verification?: PostResult['verification'] };
     const parsed = Array.isArray(body.parsed) ? body.parsed : undefined;
     if (r.status === 401) return { ok: false, message: 'PointWise did not accept the token. Create a new one in PointWise → Loyalty → Imports.' };
     if (!r.ok) return { ok: false, message: (Array.isArray(body.message) ? body.message[0] : body.message) ?? `PointWise answered ${r.status}.` };
@@ -161,7 +173,10 @@ export async function postSnapshot(server: string, token: string, payload: Paylo
     if (body.accepted === false && body.review) return { ok: false, review: true, message: body.reason ?? 'Check what the page shows, then save.', parsed: parsed ?? [] };
     if (body.accepted === false) return { ok: false, message: body.reason ?? 'Nothing recognisable on this page.', parsed };
     if (body.unmatched) return { ok: false, message: body.unmatched, parsed };
-    return { ok: true, accountId: body.accountId ?? null, parsed, message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept as they were${body.conflicts ? `, ${body.conflicts} need your decision in PointWise` : ''}.` };
+    const vNote = body.verification
+      ? ` ${body.verification.cardsUpdated} card(s)${body.verification.status === 'MATCHED' ? ' (Matched)' : body.verification.status === 'MISMATCH' ? ` (Diff ${body.verification.delta})` : ' (Partial)'}.`
+      : '';
+    return { ok: true, accountId: body.accountId ?? null, parsed, verification: body.verification ?? null, message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept.${vNote}${body.conflicts ? ` ${body.conflicts} need your decision in PointWise.` : ''}` };
   } catch {
     return { ok: false, message: 'Could not reach your PointWise server. Check the address.' };
   }

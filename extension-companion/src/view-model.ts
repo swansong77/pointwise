@@ -17,10 +17,12 @@ export { CARD_CAT_LABEL };
 
 export type TabContext =
   | { kind: 'none' }
-  | { kind: 'issuer'; issuer: IssuerInfo; host: string }
+  | { kind: 'issuer'; issuer: IssuerInfo; host: string; program?: ProgramInfo; preferLoyalty?: boolean }
   | { kind: 'program'; program: ProgramInfo; host: string; linked?: SiteLink }
   | { kind: 'merchant'; merchant: MerchantHost; host: string }
   | { kind: 'unknown'; host: string };
+
+const REWARDS_PORTAL_RE = /ultimatereward|thankyou|membershiprewards|rewards|points|redemption/i;
 
 export function detectSiteContext(
   tabUrl: string | undefined,
@@ -39,11 +41,13 @@ export function detectSiteContext(
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return { kind: 'none' };
   const host = u.hostname.toLowerCase();
 
-  // Check shopping merchant, bank issuer, and loyalty program
-  const issuer = u.protocol === 'https:' ? issuerForHost(host, issuers) : null;
-  if (issuer) return { kind: 'issuer', issuer, host };
-
   const program = u.protocol === 'https:' ? programForHost(host, programs) : null;
+  const issuer = u.protocol === 'https:' ? issuerForHost(host, issuers) : null;
+  if (issuer) {
+    const preferLoyalty = Boolean(program && (REWARDS_PORTAL_RE.test(host) || REWARDS_PORTAL_RE.test(u.pathname)));
+    return { kind: 'issuer', issuer, host, ...(program ? { program } : {}), ...(preferLoyalty ? { preferLoyalty: true } : {}) };
+  }
+
   if (program) return { kind: 'program', program, host };
 
   const merchant = findMerchantForHost(host, merchants);

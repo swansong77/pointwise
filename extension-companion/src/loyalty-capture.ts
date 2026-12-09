@@ -2,8 +2,10 @@
  * Loyalty page capture & snapshot helpers for PointWise Companion.
  */
 import { detectMemberName } from './household.js';
+import { pageRewardsExtractionScript, parseRewardsExtraction, type CardBalanceCandidate, type ParsedRewardsExtraction } from './common/loyalty-dom.js';
 import { hostMatches, sha256Hex } from './common/net.js';
 export { hostMatches, isPlainHttp, isPrivateHost, normalizeServer, sha256Hex, tokenLooksValid } from './common/net.js';
+export { pageRewardsExtractionScript, parseRewardsExtraction, type CardBalanceCandidate, type ParsedRewardsExtraction };
 
 export const MAX_TEXT = 30_000;
 export const MIN_TEXT = 10;
@@ -32,6 +34,9 @@ export interface Payload {
   confirmMember?: boolean;
   accountId?: string;
   preview?: boolean;
+  reportedTotal?: number;
+  captureSessionId?: string;
+  cards?: CardBalanceCandidate[];
   fields?: ReviewFields;
 }
 
@@ -113,6 +118,13 @@ export interface PostResult {
   review?: boolean;
   parsed?: ReadField[];
   accountId?: string | null;
+  verification?: {
+    status: 'UNVERIFIED' | 'MATCHED' | 'MISMATCH' | 'PARTIAL';
+    calculatedBalance: number | null;
+    reportedBalance: number | null;
+    delta: number | null;
+    cardsUpdated: number;
+  } | null;
 }
 
 export async function postSnapshot(server: string, token: string, payload: Payload, fetchFn: typeof fetch = fetch): Promise<PostResult> {
@@ -137,6 +149,7 @@ export async function postSnapshot(server: string, token: string, payload: Paylo
       preview?: boolean;
       parsed?: ReadField[];
       accountId?: string | null;
+      verification?: PostResult['verification'];
     };
     const parsed = Array.isArray(body.parsed) ? body.parsed : undefined;
     if (r.status === 401) return { ok: false, message: 'PointWise did not accept the token. Create a Companion token in Settings → Integrations.' };
@@ -146,11 +159,15 @@ export async function postSnapshot(server: string, token: string, payload: Paylo
     if (body.accepted === false && body.review) return { ok: false, review: true, message: body.reason ?? 'Check what the page shows, then save.', parsed: parsed ?? [] };
     if (body.accepted === false) return { ok: false, message: body.reason ?? 'Nothing recognisable on this page.', parsed };
     if (body.unmatched) return { ok: false, message: body.unmatched, parsed };
+    const vNote = body.verification
+      ? ` ${body.verification.cardsUpdated} card(s)${body.verification.status === 'MATCHED' ? ' (Matched)' : body.verification.status === 'MISMATCH' ? ` (Diff ${body.verification.delta})` : ' (Partial)'}.`
+      : '';
     return {
       ok: true,
       accountId: body.accountId ?? null,
       parsed,
-      message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept${body.conflicts ? `, ${body.conflicts} need your decision in PointWise` : ''}.`,
+      verification: body.verification ?? null,
+      message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept.${vNote}${body.conflicts ? ` ${body.conflicts} need your decision in PointWise.` : ''}`,
     };
   } catch {
     return { ok: false, message: 'Could not reach your PointWise server. Check the address.' };

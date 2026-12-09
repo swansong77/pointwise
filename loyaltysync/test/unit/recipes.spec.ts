@@ -58,4 +58,11 @@ describe('starter recipes', () => {
     expect([pub.login.url, ...pub.pages.map((p) => p.url)].every((u) => u.startsWith('http://localhost:4199/'))).toBe(true);
     expect(onPublicAddress(r, 'http://loyaltysync-mock:4199', '')).toBe(r);
   });
+
+  it('unsigned-number ignores negative numbers and dollar balances in bank recipes', () => {
+    const chase = parseRecipe(JSON.parse(readFileSync(join(DIR, 'CHASE_UR.json'), 'utf8')));
+    expect(recordsFromPage(chase.pages[0], { values: { balance: '-220,014' } }, new Date()).records).toEqual([]);
+    expect(recordsFromPage(chase.pages[0], { values: { balance: '$1,234.56' } }, new Date()).records).toEqual([]);
+    expect(recordsFromPage(chase.pages[0], { values: { balance: '221,014 pts' } }, new Date()).records[0].data.balance).toBe(221014);
+  });
 });

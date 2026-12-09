@@ -252,7 +252,20 @@ export class LoyaltySyncService {
       programCode = a.program?.code ?? a.currency?.code ?? programCode;
     }
     const r = await this.ingest.apply(
-      { userId, programCode, sourceType: m.sourceType, method: `loyaltysync:${e.link?.tier ?? 'scan'}:${m.provider ?? ''}`.slice(0, 60), evidenceHash: `ls:${e.id}`, memberDigits: m.last4, profileId: anyLink.profileId, accountId: target ?? undefined, reliability: m.reliability ?? undefined, now },
+      {
+        userId,
+        programCode,
+        sourceType: m.sourceType,
+        method: `loyaltysync:${e.link?.tier ?? 'scan'}:${m.provider ?? ''}`.slice(0, 60),
+        evidenceHash: `ls:${e.id}`,
+        memberDigits: m.last4,
+        profileId: anyLink.profileId,
+        accountId: target ?? undefined,
+        reliability: m.reliability ?? undefined,
+        ...(m.subAccounts?.length ? { cards: m.subAccounts } : {}),
+        ...(m.reportedTotal !== undefined ? { reportedTotal: m.reportedTotal } : {}),
+        now,
+      },
       m.observations,
     );
     if (link) await this.prisma.loyaltySyncLink.update({ where: { id: link.id }, data: { lastEventAt: now, ...(link.status === 'PENDING_CONSENT' || link.status === 'NEEDS_ATTENTION' ? { status: 'ACTIVE', notice: null, actionUrl: null } : {}) } });

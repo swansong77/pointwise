@@ -77,17 +77,19 @@ export const PROGRAM_RULES: ProgramRule[] = [
     balanceLabels: ['Membership Rewards® points', 'Membership Rewards points', 'available points', 'points available'] },
   { programCode: 'CHASE_UR', name: 'Chase Ultimate Rewards', unit: 'points', domains: ['chase.com', 'jpmorgan.com'], tiers: T(), verified: false,
     refresh: { url: 'https://ultimaterewardspoints.chase.com/home', auto: false, note: "Chase's terms of use forbid agents, robots, spiders and scripts. Open the page yourself and use Capture this page." },
-    balanceLabels: ['Ultimate Rewards® points', 'Ultimate Rewards points', 'available points', 'points available'] },
+    balanceLabels: ['Ultimate Rewards® points', 'Ultimate Rewards points', 'Total available points', 'available points', 'points available'] },
   { programCode: 'C1_MILES', name: 'Capital One Miles', unit: 'miles', domains: ['capitalone.com'], tiers: T(), verified: false,
     refresh: { url: 'https://myaccounts.capitalone.com/rewards', auto: false, note: "Capital One's online banking terms are reported to forbid robots or automatic devices that monitor or copy the service (not yet checked word for word). Open the page yourself and use Capture this page." },
-    balanceLabels: ['available miles', 'miles available', 'total miles', 'rewards balance'] },
+    balanceLabels: ['available miles', 'miles available', 'total miles', 'rewards balance', 'rewards miles'] },
   { programCode: 'CITI_TYP', name: 'Citi ThankYou Rewards', unit: 'points', domains: ['citi.com', 'citibank.com', 'thankyou.com'], tiers: T(), verified: false,
     // the rewards page address is not known yet: start at Citi's sign-in, which lands on the account dashboard; the
     // extension then uses the page the member captured once (refresh.ts pageUrlFor)
     refresh: { url: 'https://online.citi.com/', auto: true },
     balanceLabels: ['ThankYou® points', 'ThankYou points', 'available points', 'points available'] },
-  { programCode: 'BILT_POINTS', name: 'Bilt Rewards', unit: 'points', domains: ['biltrewards.com', 'bilt.com'], tiers: T('Platinum', 'Gold', 'Silver', 'Blue'), verified: false },
-  { programCode: 'WF_REWARDS', name: 'Wells Fargo Rewards', unit: 'points', domains: ['wellsfargo.com'], tiers: T(), verified: false },
+  { programCode: 'BILT_POINTS', name: 'Bilt Rewards', unit: 'points', domains: ['biltrewards.com', 'bilt.com'], tiers: T('Platinum', 'Gold', 'Silver', 'Blue'), verified: false,
+    balanceLabels: ['Bilt Points', 'available points', 'points available', 'points balance'] },
+  { programCode: 'WF_REWARDS', name: 'Wells Fargo Rewards', unit: 'points', domains: ['wellsfargo.com', 'wellsfargorewards.com'], tiers: T(), verified: false,
+    balanceLabels: ['Wells Fargo Rewards', 'rewards balance', 'available points', 'points available', 'available rewards'] },
   { programCode: 'BOA_POINTS', name: 'Bank of America Rewards', unit: 'points', domains: ['bankofamerica.com', 'ealerts.bankofamerica.com'], tiers: T(), verified: false },
   { programCode: 'USB_REWARDS', name: 'US Bank Rewards', unit: 'points', domains: ['usbank.com'], tiers: T(), verified: false },
   { programCode: 'RAKUTEN', name: 'Rakuten', unit: 'points', domains: ['rakuten.com'], tiers: T(), verified: false },
@@ -116,14 +118,15 @@ export const programByCode = (code: string): ProgramRule | null => PROGRAM_RULES
 // ───────────── patterns ─────────────
 
 const NUM = '(\\d{1,3}(?:,\\d{3})+|\\d{1,9})';
+const UNSIGNED_NUM = `(?<![-$\\u2212.\\d,])${NUM}(?![\\d,]*\\.\\d)(?![\\d,])`;
 const UNIT = '(?:award\\s+)?(?:bonvoy\\s+)?(?:points?|pts|miles?|avios|aeroplan points?|skymiles)';
 const DATE = '((?:\\d{1,2}\\/\\d{1,2}\\/\\d{2,4})|(?:\\d{4}-\\d{2}-\\d{2})|(?:[A-Z][a-z]{2,8}\\.?\\s+\\d{1,2},?\\s+\\d{4}))';
 const toInt = (s: string) => Number(s.replace(/,/g, ''));
 
 const BALANCE_RES: Array<[string, RegExp, number]> = [
-  ['balance.label', new RegExp(`(?:current|total|available|account)?\\s*(?:points?|miles?)?\\s*balance(?:\\s+as of\\s+[^:\\d]{0,20}\\d[\\d/,\\- A-Za-z]{0,14})?\\s*(?:is|:|of)?\\s*${NUM}`, 'i'), 85],
-  ['balance.have', new RegExp(`you (?:now |currently )?have\\s+${NUM}\\s*${UNIT}`, 'i'), 80],
-  ['balance.available', new RegExp(`${NUM}\\s*${UNIT}\\s*(?:are |is )?(?:now )?(?:available|in your account)`, 'i'), 75],
+  ['balance.label', new RegExp(`(?:current|total|available|account)?\\s*(?:points?|miles?)?\\s*balance(?:\\s+as of\\s+[^:\\d]{0,20}\\d[\\d/,\\- A-Za-z]{0,14})?\\s*(?:is|:|of)?\\s*${UNSIGNED_NUM}`, 'i'), 85],
+  ['balance.have', new RegExp(`you (?:now |currently )?have\\s+${UNSIGNED_NUM}\\s*${UNIT}`, 'i'), 80],
+  ['balance.available', new RegExp(`${UNSIGNED_NUM}\\s*${UNIT}\\s*(?:are |is )?(?:now )?(?:available|in your account)`, 'i'), 75],
 ];
 const PENDING_RE = new RegExp(`pending\\s*(?:${UNIT})?\\s*(?:balance)?\\s*(?::|of|is)?\\s*${NUM}`, 'i');
 const LIFETIME_RE = new RegExp(`lifetime\\s*(?:${UNIT})?\\s*(?::|of|is)?\\s*${NUM}`, 'i');
@@ -160,8 +163,9 @@ const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function programLabelBalance(program: ProgramRule, body: string): number | null {
   for (const label of program.balanceLabels ?? []) {
     const l = escapeRe(label).replace(/ /g, '\\s+');
-    const after = new RegExp(`${l}\\s*(?:balance)?\\s*(?::|is|-)?\\s*\\n?\\s*${NUM}(?![\\d,])`, 'gi');
-    const before = new RegExp(`(?<![\\d,])${NUM}\\s*\\n?\\s*${l}`, 'gi');
+    // Note: '-' is only treated as a label separator when followed by whitespace (never '-220,014')
+    const after = new RegExp(`${l}\\s*(?:balance)?\\s*(?:[:]|\\bis\\b|-\\s+)?\\s*\\n?\\s*${UNSIGNED_NUM}(?![\\d,])`, 'gi');
+    const before = new RegExp(`${UNSIGNED_NUM}\\s*\\n?\\s*${l}`, 'gi');
     for (const re of [after, before]) {
       let m: RegExpExecArray | null;
       while ((m = re.exec(body))) {
@@ -171,6 +175,36 @@ export function programLabelBalance(program: ProgramRule, body: string): number 
     }
   }
   return null;
+}
+
+export interface ParsedCardBalance {
+  cardName: string;
+  last4: string;
+  balance: number;
+}
+
+/**
+ * Fallback parser for captured text blocks containing card labels + last-4 digits alongside an unsigned
+ * points/miles value (without hardcoding card names). Skips currency ($), promotional lines, and negative adjustments.
+ */
+export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
+  const clean = text.replace(/\u00a0/g, ' ');
+  const out = new Map<string, ParsedCardBalance>();
+  const cardWithPts = new RegExp(
+    `([A-Za-z][A-Za-z0-9®™℠'&\\- ]{2,60}?)\\s*(?:\\(|,|\\s)*(?:\\*{2,}|x{2,}|•{2,}|\\.{3}|ending\\s+in)\\s*(\\d{4,5})\\)?[^$\\n]{0,80}?${UNSIGNED_NUM}\\s*(?:pts|points?|miles?)\\b`,
+    'gi',
+  );
+  let m: RegExpExecArray | null;
+  while ((m = cardWithPts.exec(clean))) {
+    const snippetBefore = clean.slice(Math.max(0, m.index - 20), m.index + m[0].length);
+    if (PROMO_NEAR.test(snippetBefore)) continue;
+    const cardName = m[1].replace(/\s+/g, ' ').trim();
+    const last4 = m[2];
+    const balance = toInt(m[3]);
+    if (!Number.isFinite(balance) || balance < 0) continue;
+    out.set(last4, { cardName, last4, balance });
+  }
+  return [...out.values()];
 }
 
 const parseDate = (s: string | undefined | null): Date | null => (s ? parseOfferDate(s.replace(/\./g, '')) : null);

@@ -4,7 +4,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiBody, ApiConsumes, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { ObservationOutcome } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { AuthUser, CurrentUser, Public } from '../common/decorators';
 import { PrismaService } from '../common/prisma.service';
 import { TokensService } from '../ai/ai.controller';
@@ -13,7 +13,7 @@ import { BenefitAuditModule, BenefitAuditService } from '../benefit-audit/benefi
 import { MailboxCoreModule } from '../mailbox/mailbox.module';
 import { MailboxService } from '../mailbox/mailbox.service';
 import { NotificationsModule, NotificationsService } from '../notifications/notifications.service';
-import { parseLoyaltyEmail, parseLoyaltyText, programByCode, ParsedObservation, ProgramRule } from '../domain/loyalty-email';
+import { parseCardBalancesFromText, parseLoyaltyEmail, parseLoyaltyText, programByCode, ParsedObservation, ProgramRule } from '../domain/loyalty-email';
 import { catalogByCode, catalogForName, genericRule, readFields, ruleFor } from '../domain/program-catalog';
 import { memberMismatch, memberRole } from '../domain/loyalty-member';
 import { parseLoyaltyStatement } from '../domain/loyalty-statement';
@@ -27,6 +27,14 @@ const day = (d: Date) => d.toISOString().slice(0, 10);
 const week = (d: Date) => `${d.getUTCFullYear()}-W${String(Math.ceil(((d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 1)) / 86_400_000 + 1) / 7)).padStart(2, '0')}`;
 
 /** What the member confirmed or corrected in the extension's review form (a partial or generic reading). */
+export class CardCaptureDto {
+  @ApiProperty() @IsString() @MinLength(1) @MaxLength(120) cardName: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(8) last4?: string;
+  @ApiProperty() @IsInt() @Min(0) @Max(2_000_000_000) balance: number;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) pendingBalance?: number;
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'STALE', 'UNAVAILABLE', 'ARCHIVED'] }) @IsOptional() @IsIn(['ACTIVE', 'STALE', 'UNAVAILABLE', 'ARCHIVED']) status?: 'ACTIVE' | 'STALE' | 'UNAVAILABLE' | 'ARCHIVED';
+}
+
 export class ReviewFieldsDto {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) balance?: number;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(60) statusLevel?: string;
@@ -50,6 +58,15 @@ export class SnapshotDto {
   @ApiPropertyOptional({ description: 'save to the chosen member even though the page looks like another member\'s' }) @IsOptional() @IsBoolean() confirmMember?: boolean;
   @ApiPropertyOptional({ description: 'update this account (GET /loyalty/ingest/context lists them): a custom program, or one of several accounts' }) @IsOptional() @IsUUID() accountId?: string;
   @ApiPropertyOptional({ description: 'read the page and say what was found, without saving anything' }) @IsOptional() @IsBoolean() preview?: boolean;
+  @ApiPropertyOptional({ description: 'portal-displayed aggregate program balance when separate from per-card balances' }) @IsOptional() @IsInt() @Min(0) @Max(2_000_000_000) reportedTotal?: number;
+  @ApiPropertyOptional({ description: 'groups sequential switcher captures into one reconciliation pass' }) @IsOptional() @IsString() @MaxLength(80) captureSessionId?: string;
+  @ApiPropertyOptional({ description: 'structured per-card point balances extracted from the page', type: () => [CardCaptureDto] })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(40)
+  @ValidateNested({ each: true })
+  @Type(() => CardCaptureDto)
+  cards?: CardCaptureDto[];
   @ApiPropertyOptional({ description: 'values the member confirmed or typed in the review form; saved as their own entry', type: () => ReviewFieldsDto })
   @IsOptional()
   @ValidateNested()
@@ -165,14 +182,17 @@ export class LoyaltyIngestController {
     if (!rule) throw new BadRequestException(`Unknown program "${dto.program}"`);
     const when = dto.capturedAt ? new Date(dto.capturedAt) : new Date();
     const parsed = parseLoyaltyText(rule, '', dto.text, when);
+    const textCards = parseCardBalancesFromText(dto.text);
+    const cardsInput = dto.cards?.length ? dto.cards : textCards.length > 1 ? textCards : undefined;
     const digits = dto.memberDigits ?? parsed.memberDigits ?? null;
     const read = readFields(rule, parsed.observations, digits);
     const manual = reviewObservations(dto.fields, when);
-    const base = { programName: rule.name, program: rule.programCode, parsed: read.fields, complete: read.complete, generic: rule.generic === true, rules: parsed.rules, unverifiedParser: true };
+    const hasCards = Boolean(cardsInput?.length);
+    const base = { programName: rule.name, program: rule.programCode, parsed: read.fields, complete: read.complete || hasCards, generic: rule.generic === true, rules: parsed.rules, unverifiedParser: true, cardsDetected: cardsInput?.length ?? 0 };
     if (dto.preview) return { accepted: false, preview: true, ...base };
-    if (!parsed.observations.length && !manual.length && !dto.fields?.accountLast4) return { accepted: false, review: true, reason: 'Nothing recognisable on this page. Open the page that shows your balance and status, then capture again; or enter what it shows and save.', ...base };
+    if (!parsed.observations.length && !manual.length && !dto.fields?.accountLast4 && !hasCards && dto.reportedTotal == null) return { accepted: false, review: true, reason: 'Nothing recognisable on this page. Open the page that shows your balance and status, then capture again; or enter what it shows and save.', ...base };
     // a partial or generic reading waits for the member's review (the extension shows the form, then sends `fields`)
-    if (!read.complete && !dto.fields) return { accepted: false, review: true, reason: `Only part of the page could be read${rule.generic ? ` (no tuned rules for ${rule.name} yet)` : ''}. Check the values and save.`, ...base };
+    if (!read.complete && !dto.fields && !hasCards && dto.reportedTotal == null) return { accepted: false, review: true, reason: `Only part of the page could be read${rule.generic ? ` (no tuned rules for ${rule.name} yet)` : ''}. Check the values and save.`, ...base };
     let member: { id: string; nickname: string } | null = null;
     const profileId = dto.householdMemberId ?? target?.profileId ?? null;
     if (profileId) {
@@ -183,24 +203,34 @@ export class LoyaltyIngestController {
       if (mismatch) return { accepted: false, mismatch: { memberId: mismatch.memberId, memberName: mismatch.memberName, memberRole: memberRole(ctx.members.find((m) => m.id === mismatch.memberId)!) }, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${ctx.member.nickname}.`, ...base };
     }
     // the member is part of the evidence: the same page text for two members is two captures
-    const evidenceHash = evidenceHashOf('ext', rule.programCode, member?.id ?? '', target?.id ?? '', dto.pageHash ?? evidenceHashOf(dto.text));
+    const evidenceHash = evidenceHashOf('ext', rule.programCode, member?.id ?? '', target?.id ?? '', dto.captureSessionId ?? '', dto.pageHash ?? evidenceHashOf(dto.text));
     // a field the member typed replaces what was read for it
     const typed = new Set(manual.map((o) => o.field));
     const observed = parsed.observations.filter((o) => !(o.entity === 'ACCOUNT' && typed.has(o.field)) && !(o.entity === 'STATUS' && typed.has('statusLevel')));
-    const ctx = { userId, programCode: rule.programCode, memberDigits: digits, profileId: member?.id ?? null, accountId: target?.id, now: new Date() };
+    const ctx = {
+      userId,
+      programCode: rule.programCode,
+      memberDigits: digits,
+      profileId: member?.id ?? null,
+      accountId: target?.id,
+      now: new Date(),
+      cards: cardsInput?.map((c) => ({ cardName: c.cardName, last4: c.last4, balance: c.balance, pendingBalance: 'pendingBalance' in c ? c.pendingBalance : undefined, status: 'status' in c ? c.status : undefined, observedAt: when })),
+      reportedTotal: dto.reportedTotal,
+      captureSessionId: dto.captureSessionId,
+    };
     const r = await this.ingest.apply({ ...ctx, sourceType: 'EXTENSION', method: 'extension', evidenceHash }, observed);
     const accountId = r.accountId ?? target?.id ?? null;
     let reviewed: typeof r | null = null;
     if (manual.length) {
       // the member's own values: saved as their entry (force), so they stand until a newer reading
-      reviewed = await this.ingest.apply({ ...ctx, accountId: accountId ?? undefined, sourceType: 'MANUAL', method: 'extension-review', evidenceHash: evidenceHashOf(evidenceHash, 'review', JSON.stringify(dto.fields)), force: true }, manual);
+      reviewed = await this.ingest.apply({ userId, programCode: rule.programCode, memberDigits: digits, profileId: member?.id ?? null, accountId: accountId ?? undefined, now: new Date(), sourceType: 'MANUAL', method: 'extension-review', evidenceHash: evidenceHashOf(evidenceHash, 'review', JSON.stringify(dto.fields)), force: true }, manual);
     }
     const last4Kept = dto.fields?.accountLast4 && (accountId ?? reviewed?.accountId) ? await this.auto.setLast4IfEmpty(userId, (accountId ?? reviewed?.accountId)!, dto.fields.accountLast4) : false;
-    let unmatched = r.unmatched && observed.length ? r.unmatched : (reviewed?.unmatched ?? null);
+    let unmatched = r.unmatched && (observed.length || hasCards) ? r.unmatched : (reviewed?.unmatched ?? null);
     if (unmatched && member && unmatched.startsWith('No ')) unmatched = `${member.nickname} has no ${rule.name} account yet. Add it in PointWise (Loyalty → Add account), then try again.`;
     if (unmatched && !member && unmatched.startsWith('More than one')) unmatched = `More than one household member has ${rule.name}, and this page does not show whose it is. Choose the household member in the extension, then capture again.`;
     const sum = (k: 'applied' | 'confirmed' | 'kept' | 'conflicts') => r[k] + (reviewed?.[k] ?? 0);
-    return { accepted: true, ...r, accountId: accountId ?? reviewed?.accountId ?? null, applied: sum('applied'), confirmed: sum('confirmed'), kept: sum('kept'), conflicts: sum('conflicts'), reviewed: manual.length, last4Kept, unmatched, member: member ? { id: member.id, name: member.nickname } : null, ...base };
+    return { accepted: true, ...r, accountId: accountId ?? reviewed?.accountId ?? null, applied: sum('applied'), confirmed: sum('confirmed'), kept: sum('kept'), conflicts: sum('conflicts'), reviewed: manual.length, last4Kept, unmatched, verification: r.verification ?? reviewed?.verification ?? null, member: member ? { id: member.id, name: member.nickname } : null, ...base };
   }
 
   /** The parsing rules for a capture: the catalog program (code or alias), else the account's program, else a generic rule for a custom account. */

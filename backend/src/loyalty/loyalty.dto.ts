@@ -290,3 +290,7 @@ export class AwardTripDto {
   @ApiPropertyOptional() @IsOptional() @IsUUID() bookerProfileId?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() save?: boolean;
 }
+
+export class ReconcileAccountDto {
+  @ApiProperty({ enum: ['CALCULATED', 'REPORTED'] }) @IsIn(['CALCULATED', 'REPORTED']) mode: 'CALCULATED' | 'REPORTED';
+}

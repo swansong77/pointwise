@@ -16,10 +16,14 @@ import {
 import {
   buildPayload,
   normalizeServer,
+  pageRewardsExtractionScript,
   pageTextScript as loyaltyPageTextScript,
+  parseRewardsExtraction,
   postSnapshot,
   tokenLooksValid,
+  type CardBalanceCandidate,
   type CaptureFor,
+  type ParsedRewardsExtraction,
   type PostResult,
   type ProgramInfo,
   type ReviewFields,
@@ -203,6 +207,12 @@ export async function readLoyaltyPage(tabId: number): Promise<string> {
   return res?.result ?? '';
 }
 
+export async function readLoyaltyExtraction(tabId: number): Promise<ParsedRewardsExtraction> {
+  const [res] = await chromeApi().scripting.executeScript({ target: { tabId }, func: pageRewardsExtractionScript });
+  const raw = res?.result as { text?: string; switcherLabels?: string[]; tileSnippets?: string[]; selectedSwitcherLabel?: string | null } | undefined;
+  return parseRewardsExtraction({ text: raw?.text ?? '', switcherLabels: raw?.switcherLabels, tileSnippets: raw?.tileSnippets, selectedSwitcherLabel: raw?.selectedSwitcherLabel });
+}
+
 export async function sendLoyaltyCapture(c: {
   server: string;
   token: string;
@@ -210,11 +220,17 @@ export async function sendLoyaltyCapture(c: {
   text: string;
   member: CaptureFor | null;
   fields?: ReviewFields;
+  cards?: CardBalanceCandidate[];
+  reportedTotal?: number;
+  captureSessionId?: string;
 }): Promise<PostResult> {
   if (!tokenLooksValid(c.token)) return { ok: false, message: 'Paste your Companion token (starts with pw_pat_) in Settings.' };
   const payload = await buildPayload(c.program, c.text, new Date(), c.member);
   if ('error' in payload) return { ok: false, message: payload.error };
   if (c.fields) payload.fields = c.fields;
+  if (c.cards?.length) payload.cards = c.cards;
+  if (c.reportedTotal !== undefined) payload.reportedTotal = c.reportedTotal;
+  if (c.captureSessionId) payload.captureSessionId = c.captureSessionId;
   const sent = await postSnapshot(c.server, c.token, payload);
   await logActivity({
     memberId: c.member?.householdMemberId ?? null,

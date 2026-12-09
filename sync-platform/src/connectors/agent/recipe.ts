@@ -15,7 +15,7 @@ export const FieldSchema = z.object({
   selector: Css,
   /** read an attribute instead of the text */
   attr: z.string().max(60).optional(),
-  parse: z.enum(['text', 'number', 'money', 'date', 'percent', 'boolean']).default('text'),
+  parse: z.enum(['text', 'number', 'unsigned-number', 'money', 'date', 'percent', 'boolean']).default('text'),
   /** applied to the text first; group 1 is kept */
   regex: z.string().max(400).optional(),
   /** lower-case substring → value (for states such as "Added" → ADDED) */
@@ -142,6 +142,14 @@ export function parseValue(raw: string | null, f: RecipeField): string | number 
     if (hit) return hit[1];
   }
   switch (f.parse) {
+    case 'unsigned-number': {
+      if (/^\s*[-−$£€]/.test(s) || /\$\s*\d/.test(s)) return null;
+      const m = /(?<![-$−])\b\d[\d,.\s]*/.exec(s);
+      if (!m) return null;
+      if (/\.\d{2}\b/.test(m[0]) && !/\.\d{3}\b/.test(m[0])) return null;
+      const n = Number(m[0].replace(/[,\s]/g, '').replace(/\.(?=\d{3}\b)/g, ''));
+      return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+    }
     case 'number': {
       const m = /-?\d[\d,.\s]*/.exec(s);
       if (!m) return null;

@@ -2,7 +2,7 @@
  * What the side panel and the popup both do with the browser: read settings, ask for site access, read the open page
  * and send it to PointWise. Everything here runs on the member's click; nothing runs on a timer.
  */
-import { buildPayload, normalizeServer, pageTextScript, postSnapshot, tokenLooksValid, type CaptureFor, type PostResult, type ProgramInfo, type ReviewFields } from './capture.js';
+import { buildPayload, type CardBalanceCandidate, type CaptureFor, normalizeServer, pageRewardsExtractionScript, pageTextScript, type ParsedRewardsExtraction, parseRewardsExtraction, postSnapshot, tokenLooksValid, type PostResult, type ProgramInfo, type ReviewFields } from './capture.js';
 import type { HouseholdContext } from './household.js';
 import { originsFor } from './refresh.js';
 import { pickServer, serversFrom } from './servers.js';
@@ -85,6 +85,12 @@ export async function readPage(tabId: number): Promise<string> {
   return res?.result ?? '';
 }
 
+export async function readPageExtraction(tabId: number): Promise<ParsedRewardsExtraction> {
+  const [res] = await chromeApi().scripting.executeScript({ target: { tabId }, func: pageRewardsExtractionScript });
+  const raw = res?.result as { text?: string; switcherLabels?: string[]; tileSnippets?: string[]; selectedSwitcherLabel?: string | null } | undefined;
+  return parseRewardsExtraction({ text: raw?.text ?? '', switcherLabels: raw?.switcherLabels, tileSnippets: raw?.tileSnippets, selectedSwitcherLabel: raw?.selectedSwitcherLabel });
+}
+
 export interface CaptureInput {
   server: string;
   token: string;
@@ -92,6 +98,9 @@ export interface CaptureInput {
   text: string;
   member: CaptureFor | null;
   fields?: ReviewFields;
+  cards?: CardBalanceCandidate[];
+  reportedTotal?: number;
+  captureSessionId?: string;
 }
 
 /** Sends one reading (with the member's reviewed values, when given) and keeps what was read for Settings → Debug. */
@@ -100,6 +109,9 @@ export async function sendCapture(c: CaptureInput): Promise<PostResult> {
   const payload = await buildPayload(c.program, c.text, new Date(), c.member);
   if ('error' in payload) return { ok: false, message: payload.error };
   if (c.fields) payload.fields = c.fields;
+  if (c.cards?.length) payload.cards = c.cards;
+  if (c.reportedTotal !== undefined) payload.reportedTotal = c.reportedTotal;
+  if (c.captureSessionId) payload.captureSessionId = c.captureSessionId;
   const sent = await postSnapshot(c.server, c.token, payload);
   // only the fields read, never the page text
   void chromeApi().storage.local.set({ lastRead: { program: c.program.name, at: new Date().toISOString(), parsed: sent.parsed ?? [], message: sent.message } });

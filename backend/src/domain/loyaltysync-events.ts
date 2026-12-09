@@ -4,6 +4,7 @@
  *   X-LoyaltySync-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<body>">
  */
 import { ParsedObservation } from './loyalty-email';
+import { sanitizePoints } from './balance-reconciliation';
 import { SourceType } from './loyalty-provenance';
 import { SyncEvent, verifySyncSignature } from './sync-events';
 
@@ -14,12 +15,24 @@ export type LsTier = 'API' | 'EMAIL' | 'AGENT';
 
 export type LsEvent = SyncEvent;
 
+export interface MappedSubAccount {
+  cardName: string;
+  last4: string | null;
+  balance: number;
+  pendingBalance?: number | null;
+  status?: 'ACTIVE' | 'STALE' | 'UNAVAILABLE' | 'ARCHIVED';
+  subType?: 'CARD' | 'SUB_POOL' | 'SHARED_MEMBER' | 'PROMO_BUCKET';
+  observedAt: Date;
+}
+
 export interface MappedEvent {
   kind: 'OBSERVATIONS' | 'NOTICE' | 'IGNORED';
   provider: string | null;
   sourceType: SourceType;
   reliability: number | null;
   observations: ParsedObservation[];
+  subAccounts?: MappedSubAccount[];
+  reportedTotal?: number | null;
   /** for SyncDisabled / ApprovalRequested */
   notice: { status: string | null; text: string; actionUrl: string | null } | null;
   last4: string | null;
@@ -53,10 +66,45 @@ export function mapLoyaltySyncEvent(e: LsEvent): MappedEvent {
     return { ...base, kind: 'NOTICE', notice: { status: e.type === 'SyncDisabled' ? (d.status ?? 'DISABLED') : 'NEEDS_ATTENTION', text: (d.message ?? d.prompt ?? (e.type === 'SyncDisabled' ? 'Automatic sync was turned off.' : 'LoyaltySync needs you to act.')).slice(0, 300), actionUrl: d.approveUrl ?? null } };
   }
   const out: ParsedObservation[] = [];
+  const subAccounts: MappedSubAccount[] = [];
+  const rawSubs = Array.isArray((e.detail as { subAccounts?: unknown[] })?.subAccounts)
+    ? ((e.detail as { subAccounts: Array<Record<string, unknown>> }).subAccounts ?? [])
+    : [];
+  for (const s of rawSubs) {
+    if (!s || typeof s.label !== 'string') continue;
+    const cleanBal = sanitizePoints(s.balance);
+    if (cleanBal === null) continue;
+    const subObs = asDate(s.observedAt) ?? new Date(e.occurredAt);
+    subAccounts.push({
+      cardName: String(s.label).slice(0, 120),
+      last4: typeof s.last4 === 'string' ? s.last4 : null,
+      balance: cleanBal,
+      pendingBalance: s.pendingBalance != null ? sanitizePoints(s.pendingBalance) : null,
+      status: s.status === 'STALE' || s.status === 'UNAVAILABLE' || s.status === 'ARCHIVED' ? s.status : 'ACTIVE',
+      subType: s.subType === 'SUB_POOL' ? 'SUB_POOL' : 'CARD',
+      observedAt: subObs,
+    });
+  }
+  const detailReported = (e.detail as { reportedTotal?: unknown })?.reportedTotal;
+  const reportedTotal = detailReported !== undefined ? sanitizePoints(detailReported) : undefined;
   for (const o of e.observations) {
     const observedAt = asDate(o.observedAt) ?? new Date(e.occurredAt);
     const at = { rule: `loyaltysync:${o.rule}`.slice(0, 60), ruleConfidence: Math.max(0, Math.min(100, o.ruleConfidence)), observedAt };
-    if (o.entity === 'ACCOUNT' && NUM_FIELDS.has(o.field) && typeof o.value === 'number' && o.value >= 0) out.push({ entity: 'ACCOUNT', field: o.field, value: Math.round(o.value), ...at });
+    if (o.entity === 'SUB_ACCOUNT' && o.field === 'cardBalance' && o.value && typeof o.value === 'object') {
+      const v = o.value as { label?: string; last4?: string | null; balance?: unknown; pendingBalance?: unknown; status?: string };
+      const cleanBal = sanitizePoints(v.balance);
+      if (v.label && cleanBal !== null && !subAccounts.some((x) => x.cardName === v.label && x.last4 === (v.last4 ?? null))) {
+        subAccounts.push({
+          cardName: String(v.label).slice(0, 120),
+          last4: v.last4 ?? null,
+          balance: cleanBal,
+          pendingBalance: v.pendingBalance != null ? sanitizePoints(v.pendingBalance) : null,
+          status: 'ACTIVE',
+          subType: 'CARD',
+          observedAt,
+        });
+      }
+    } else if (o.entity === 'ACCOUNT' && NUM_FIELDS.has(o.field) && typeof o.value === 'number' && o.value >= 0) out.push({ entity: 'ACCOUNT', field: o.field, value: Math.round(o.value), ...at });
     else if (o.entity === 'ACCOUNT' && DATE_FIELDS.has(o.field) && asDate(o.value)) out.push({ entity: 'ACCOUNT', field: o.field, value: asDate(o.value), ...at });
     else if (o.entity === 'ACCOUNT' && o.field === 'statusLevel' && typeof o.value === 'string') out.push({ entity: 'ACCOUNT', field: 'statusLevel', value: o.value.slice(0, 60), ...at });
     else if (o.entity === 'STATUS' && o.value && typeof o.value === 'object') {
@@ -73,7 +121,15 @@ export function mapLoyaltySyncEvent(e: LsEvent): MappedEvent {
     const at = out.find((o) => o.field === 'expiresAt')!;
     out.push({ entity: 'ACCOUNT', field: 'expiringPoints', value: e.detail.points, rule: at.rule, ruleConfidence: at.ruleConfidence, observedAt: at.observedAt });
   }
-  return out.length ? { ...base, kind: 'OBSERVATIONS', observations: out } : base;
+  return out.length || subAccounts.length
+    ? {
+        ...base,
+        kind: 'OBSERVATIONS',
+        observations: out,
+        ...(subAccounts.length ? { subAccounts } : {}),
+        ...(reportedTotal !== undefined ? { reportedTotal } : {}),
+      }
+    : base;
 }
 
 /**

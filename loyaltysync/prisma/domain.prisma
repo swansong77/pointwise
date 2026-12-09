@@ -39,9 +39,29 @@ model LoyaltyAccount {
   balances      BalanceSnapshot[]
   statuses      StatusSnapshot[]
   certificates  Certificate[]
+  subAccounts   SubAccountSnapshot[]
 
   @@unique([memberId, provider])
   @@index([tenantId])
+}
+
+model SubAccountSnapshot {
+  id             String         @id @default(uuid())
+  accountId      String
+  externalKey    String         @db.VarChar(120)
+  subType        String         @default("CARD") @db.VarChar(24)
+  label          String         @db.VarChar(120)
+  last4          String?        @db.VarChar(6)
+  balance        Int            @default(0)
+  pendingBalance Int?
+  status         String         @default("ACTIVE") @db.VarChar(24)
+  observedAt     DateTime
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  account        LoyaltyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, externalKey])
+  @@index([accountId, observedAt])
 }
 
 /// Append-only history: one row per observed balance.

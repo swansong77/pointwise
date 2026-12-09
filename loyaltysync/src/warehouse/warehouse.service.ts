@@ -89,17 +89,71 @@ export class WarehouseService {
     const date = (f: string) => rest.find((o) => o.entity === 'ACCOUNT' && o.field === f)?.value as Date | undefined;
     const data: Prisma.LoyaltyAccountUpdateInput = {};
 
-    const balance = num('balance');
-    const pending = num('pendingBalance');
+    const rawBalance = num('balance');
+    const balance = rawBalance !== undefined && rawBalance >= 0 ? Math.round(rawBalance) : undefined;
+    const rawPending = num('pendingBalance');
+    const pending = rawPending !== undefined && rawPending >= 0 ? Math.round(rawPending) : undefined;
+
+    const subObs = rest.filter((o) => o.entity === 'SUB_ACCOUNT' && o.field === 'cardBalance');
+    const emittedSubs: Array<{ externalKey: string; subType: string; label: string; last4: string | null; balance: number; pendingBalance: number | null; status: string; observedAt: string }> = [];
+    for (const so of subObs) {
+      const v = so.value as { externalKey: string; subType: string; label: string; last4: string | null; balance: number; pendingBalance?: number | null; status?: string };
+      if (!Number.isFinite(v.balance) || v.balance < 0) continue;
+      const cleanBal = Math.round(v.balance);
+      const cleanPend = typeof v.pendingBalance === 'number' && v.pendingBalance >= 0 ? Math.round(v.pendingBalance) : null;
+      await tx.subAccountSnapshot.upsert({
+        where: { accountId_externalKey: { accountId: acct.id, externalKey: v.externalKey } },
+        create: {
+          accountId: acct.id,
+          externalKey: v.externalKey,
+          subType: v.subType,
+          label: v.label,
+          last4: v.last4,
+          balance: cleanBal,
+          pendingBalance: cleanPend,
+          status: v.status ?? 'ACTIVE',
+          observedAt: so.observedAt,
+        },
+        update: {
+          label: v.label,
+          ...(v.last4 ? { last4: v.last4 } : {}),
+          balance: cleanBal,
+          pendingBalance: cleanPend,
+          status: v.status ?? 'ACTIVE',
+          observedAt: so.observedAt,
+        },
+      });
+      emittedSubs.push({
+        externalKey: v.externalKey,
+        subType: v.subType,
+        label: v.label,
+        last4: v.last4,
+        balance: cleanBal,
+        pendingBalance: cleanPend,
+        status: v.status ?? 'ACTIVE',
+        observedAt: so.observedAt.toISOString(),
+      });
+    }
+    const effectiveBalance =
+      balance !== undefined
+        ? balance
+        : emittedSubs.length > 0
+          ? emittedSubs.reduce((sum, s) => sum + s.balance, 0)
+          : undefined;
+
     const balObs = rest.filter((o) => o.entity === 'ACCOUNT' && ['balance', 'pendingBalance', 'expiresAt'].includes(o.field));
-    if (balance !== undefined && (balance !== acct.balance || (pending ?? null) !== (acct.pendingBalance ?? null))) {
-      data.balance = balance;
+    if (effectiveBalance !== undefined && (effectiveBalance !== acct.balance || (pending ?? null) !== (acct.pendingBalance ?? null) || emittedSubs.length > 0)) {
+      data.balance = effectiveBalance;
       data.pendingBalance = pending ?? null;
-      data.estimatedValueCents = estimateValueCents(provider, balance);
-      const observedAt = rest.find((o) => o.field === 'balance')!.observedAt;
-      await tx.balanceSnapshot.create({ data: { accountId: acct.id, balance, pending: pending ?? null, tier: ctx.tier as SyncTier, observedAt } });
+      data.estimatedValueCents = estimateValueCents(provider, effectiveBalance);
+      const observedAt = (rest.find((o) => o.field === 'balance') ?? subObs[0])!.observedAt;
+      await tx.balanceSnapshot.create({ data: { accountId: acct.id, balance: effectiveBalance, pending: pending ?? null, tier: ctx.tier as SyncTier, observedAt } });
       changes++;
-      await emit('PointsUpdated', acct.id, key(acct.id, acct.balance, balance, observedAt), balObs, { previous: acct.balance });
+      await emit('PointsUpdated', acct.id, key(acct.id, acct.balance, effectiveBalance, emittedSubs.length, observedAt), [...balObs, ...subObs], {
+        previous: acct.balance,
+        ...(balance !== undefined ? { reportedTotal: balance } : {}),
+        ...(emittedSubs.length > 0 ? { subAccounts: emittedSubs } : {}),
+      });
     }
     const exp = date('expiresAt');
     if (exp && exp.getTime() !== acct.expiresAt?.getTime()) {

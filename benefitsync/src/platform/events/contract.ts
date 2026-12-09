@@ -64,10 +64,23 @@ export interface SyncBenefit {
   state?: string | null;
 }
 
+export interface SyncSubAccount {
+  externalKey: string;
+  subType: string;
+  label: string;
+  last4: string | null;
+  balance: number;
+  pendingBalance?: number | null;
+  status?: string;
+  observedAt: string;
+}
+
 export interface SyncSummary {
   balances: { primary: number; pending: number | null; unit: 'POINTS' | 'CENTS' } | null;
   eliteStatus: { tier: string; progress: Record<string, number>; expiresAt: string | null } | null;
   benefits: SyncBenefit[];
+  subAccounts?: SyncSubAccount[];
+  reportedTotal?: number | null;
 }
 
 export interface SyncResult extends SyncSummary {

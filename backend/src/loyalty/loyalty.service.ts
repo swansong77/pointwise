@@ -1,4 +1,5 @@
 import { currencyKind } from '../domain/currency-kind';
+import { normalizeLast4 } from '../domain/balance-reconciliation';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { LoyaltyEventKind, LoyaltyKind, Prisma } from '@prisma/client';
 import { PrismaService } from '../common/prisma.service';
@@ -67,6 +68,7 @@ const accountInclude = {
   events: { select: { kind: true, points: true, balanceAfter: true, occurredAt: true }, orderBy: { occurredAt: 'asc' as const } },
   // whether a sign-in is stored (masked only; never the sign-in)
   credential: { select: { loginMasked: true, updatedAt: true } },
+  subAccountBalances: { where: { active: true }, orderBy: [{ cardName: 'asc' as const }, { last4: 'asc' as const }] },
 } satisfies Prisma.LoyaltyAccountInclude;
 type AccountRow = Prisma.LoyaltyAccountGetPayload<{ include: typeof accountInclude }>;
 
@@ -189,9 +191,15 @@ export class LoyaltyService {
       nickname: a.nickname,
       accountLast4: a.accountLast4,
       memberSince: a.memberSince,
-      balance: a.balance,
-      pendingBalance: a.pendingBalance,
-      lifetimePoints: a.lifetimePoints,
+      balance: Math.max(0, a.balance),
+      rawBalance: a.balance,
+      calculatedBalance: a.calculatedBalance,
+      reportedBalance: a.reportedBalance,
+      reconciliationDelta: a.reconciliationDelta,
+      verificationStatus: a.verificationStatus,
+      verifiedAt: a.verifiedAt,
+      pendingBalance: Math.max(0, a.pendingBalance),
+      lifetimePoints: Math.max(0, a.lifetimePoints),
       statusLevel: a.statusLevel,
       statusDeadline: a.statusDeadline,
       expiresAt: a.expiresAt,
@@ -200,7 +208,22 @@ export class LoyaltyService {
       refreshedAt: a.refreshedAt,
       transferable: a.transferable ?? a.program?.transferable ?? !!a.currency,
       notes: a.notes,
-      valueCents: Math.round(a.balance * cpp),
+      valueCents: a.balance < 0 ? 0 : Math.round(a.balance * cpp),
+      subAccountBalances: a.subAccountBalances.map((s) => ({
+        id: s.id,
+        subType: s.subType,
+        cardName: s.cardName,
+        last4: s.last4,
+        balance: Math.max(0, s.balance),
+        pendingBalance: s.pendingBalance,
+        status: s.status,
+        captureSource: s.captureSource,
+        capturedAt: s.capturedAt,
+        lastAttemptAt: s.lastAttemptAt,
+        lastError: s.lastError,
+        verificationStatus: s.verificationStatus,
+        walletCardId: s.walletCardId,
+      })),
       policy: { type: rule.type, months: rule.months, resetConditions: src?.resetConditions ?? [], verified: rule.verified, source: rule.source, origin: rule.origin },
       /** the program's own rule, shown beside an account's override */
       programPolicy: { type: src?.policyType ?? 'UNKNOWN', months: src?.policyMonths ?? null, verified: src?.policyVerified ?? false, source: src?.policySource ?? null },
@@ -370,7 +393,7 @@ export class LoyaltyService {
       this.prisma.loyaltyEvent.findMany({ where: { userId, kind: { not: 'SNAPSHOT' }, occurredAt: { gte: new Date(now.getTime() - 30 * DAY) } }, select: { accountId: true, points: true, occurredAt: true } }),
       this.certificates(userId, undefined, now),
       this.statuses(userId, now),
-      this.prisma.walletCard.findMany({ where: { wallet: { userId }, status: { not: 'CLOSED' } }, select: { profileId: true, nickname: true, lastFour: true, card: { select: { name: true, currency: { select: { code: true } } } } } }),
+      this.prisma.walletCard.findMany({ where: { wallet: { userId }, status: { not: 'CLOSED' } }, select: { id: true, profileId: true, nickname: true, lastFour: true, cardholder: true, card: { select: { name: true, currency: { select: { code: true } } } } } }),
       // how each account is refreshed and how the last try went (SyncStatusService keeps these, key loyalty:<accountId>)
       this.prisma.syncTarget.findMany({ where: { userId, kind: 'LOYALTY_ACCOUNT' }, select: { id: true, key: true, status: true, channel: true, actionKind: true, actionText: true, actionUrl: true, lastError: true } }),
     ]);
@@ -387,9 +410,57 @@ export class LoyaltyService {
       const accountId = byProgram.get(key(s.program, s.member));
       if (accountId) subs.push({ accountId, kind: 'STATUS', name: `${s.level} status`, expiresAt: s.expiresAt, daysLeft: s.view.daysLeft });
     }
+    const walletById = new Map(cards.map((w) => [w.id, w]));
+    const attachedWalletIds = new Set<string>();
+    const attachedKeys = new Set<string>();
+    for (const a of accounts) {
+      for (const s of a.subAccountBalances) {
+        if (s.walletCardId) attachedWalletIds.add(s.walletCardId);
+        const l4 = normalizeLast4(s.last4);
+        if (l4) attachedKeys.add(`${a.id}|${l4}`);
+        const w = s.walletCardId ? walletById.get(s.walletCardId) : undefined;
+        subs.push({
+          id: s.id,
+          accountId: a.id,
+          kind: 'CARD',
+          name: s.cardName,
+          last4: l4,
+          balance: s.balance,
+          pendingBalance: s.pendingBalance,
+          status: s.status,
+          verificationStatus: s.verificationStatus,
+          captureSource: s.captureSource,
+          capturedAt: s.capturedAt,
+          lastAttemptAt: s.lastAttemptAt,
+          lastError: s.lastError,
+          walletCardId: s.walletCardId,
+          cardholder: w?.cardholder ?? null,
+        });
+      }
+    }
     for (const w of cards) {
-      const acct = accounts.find((a) => a.isCurrency && a.programCode === w.card.currency?.code && (!w.profileId || a.profileId === w.profileId));
-      if (acct) subs.push({ accountId: acct.id, kind: 'CARD', name: w.nickname ?? w.card.name, last4: w.lastFour });
+      if (attachedWalletIds.has(w.id)) continue;
+      const code = w.card.currency?.code;
+      if (!code) continue;
+      const matching = accounts.filter((a) => a.isCurrency && a.programCode === code);
+      // Avoid cross-member leakage: exact member match first, or exact accountLast4 match, or unique unassigned fallback
+      const wLast4 = normalizeLast4(w.lastFour);
+      const acct =
+        matching.find((a) => w.profileId && a.profileId === w.profileId && (!wLast4 || !a.accountLast4 || normalizeLast4(a.accountLast4) === wLast4)) ??
+        (w.profileId ? matching.find((a) => a.profileId === w.profileId) : matching.length === 1 ? matching[0] : undefined);
+      if (!acct) continue;
+      if (wLast4 && attachedKeys.has(`${acct.id}|${wLast4}`)) continue;
+      subs.push({
+        accountId: acct.id,
+        kind: 'CARD',
+        name: w.nickname ?? w.card.name,
+        last4: w.lastFour,
+        balance: null,
+        status: 'UNAVAILABLE',
+        verificationStatus: 'UNVERIFIED',
+        walletCardId: w.id,
+        cardholder: w.cardholder,
+      });
     }
     return buildAccountsDashboard({
       accounts,
@@ -414,6 +485,10 @@ export class LoyaltyService {
     const c = await this.prisma.rewardCurrency.findUnique({ where: { code } });
     if (!c) throw new NotFoundException('Program not found');
     return this.prisma.rewardCurrency.update({ where: { code }, data, select: { code: true, policyType: true, policyMonths: true, policyVerified: true, policySource: true } });
+  }
+
+  async reconcileAccount(userId: string, id: string, mode: 'CALCULATED' | 'REPORTED', now = new Date()) {
+    return this.ingest.reconcileAccountChoice(userId, id, mode, now);
   }
 
   /** An account's change log: balance events and what each source reported (accepted, held or rejected). */

@@ -34,14 +34,26 @@ export interface RowSources {
   signInStored: boolean;
 }
 
+export type BalanceVerificationStatus = 'UNVERIFIED' | 'MATCHED' | 'MISMATCH' | 'PARTIAL';
+
 export interface SubAccount {
+  id?: string | null;
   kind: 'CERTIFICATE' | 'STATUS' | 'CARD';
   name: string;
   last4: string | null;
   balance: number | null;
+  pendingBalance?: number | null;
   valueCents: number | null;
   expiresAt: string | null;
   expiringSoon: boolean;
+  status?: 'ACTIVE' | 'STALE' | 'UNAVAILABLE' | 'ARCHIVED' | null;
+  verificationStatus?: BalanceVerificationStatus | null;
+  captureSource?: string | null;
+  capturedAt?: string | null;
+  lastAttemptAt?: string | null;
+  lastError?: string | null;
+  walletCardId?: string | null;
+  cardholder?: string | null;
 }
 
 export interface DashRow {
@@ -56,6 +68,12 @@ export interface DashRow {
   stateText: string;
   statusLevel: string | null;
   balance: number;
+  invalidNegative?: boolean;
+  calculatedBalance?: number | null;
+  reportedBalance?: number | null;
+  reconciliationDelta?: number | null;
+  verificationStatus?: BalanceVerificationStatus;
+  verifiedAt?: string | null;
   unit: string;
   valueCents: number;
   unconfirmed: { observationId: string; from: number; to: number; delta: number; source: string; observedAt: string } | null;
@@ -170,8 +188,40 @@ export function signed(n: number): string {
   return `${n > 0 ? '+' : '−'}${Math.abs(n).toLocaleString('en-US')}`;
 }
 
-/** "$1,234" from cents, without cents. */
-export const dollars = (cents: number) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+/** "$1,234" or "-$15" from cents, without cents. */
+export const dollars = (cents: number) => {
+  const whole = Math.round(cents / 100);
+  return whole < 0 ? `-$${Math.abs(whole).toLocaleString('en-US')}` : `$${whole.toLocaleString('en-US')}`;
+};
+
+export function verificationView(r: Pick<DashRow, 'verificationStatus' | 'calculatedBalance' | 'reportedBalance' | 'reconciliationDelta' | 'subAccounts'>): { tone: Tone; label: string; detail: string | null } | null {
+  const status = r.verificationStatus;
+  if (!status || status === 'UNVERIFIED') return null;
+  const cardSubs = r.subAccounts?.filter((s) => s.kind === 'CARD') ?? [];
+  const captured = cardSubs.filter((s) => s.capturedAt || s.balance !== null).length;
+  if (status === 'MATCHED') {
+    return { tone: 'good', label: 'Matched', detail: r.calculatedBalance != null && cardSubs.length ? `${cardSubs.length} card${cardSubs.length === 1 ? '' : 's'} verified` : null };
+  }
+  if (status === 'MISMATCH') {
+    const diff = r.reconciliationDelta ?? (r.calculatedBalance != null && r.reportedBalance != null ? r.calculatedBalance - r.reportedBalance : null);
+    return { tone: 'warn', label: 'Difference Detected', detail: diff != null ? `diff ${signed(diff)}` : 'Check card vs portal total' };
+  }
+  if (status === 'PARTIAL') {
+    return { tone: 'info', label: 'Partial capture', detail: cardSubs.length ? `${captured} of ${cardSubs.length} cards` : 'Missing card balance' };
+  }
+  return null;
+}
+
+export function cardSubView(s: SubAccount, now = new Date()): { tone: Tone; label: string; updated: string | null } {
+  const when = ago(s.capturedAt, now);
+  if (s.status === 'UNAVAILABLE' || (s.balance == null && !s.capturedAt)) {
+    return { tone: 'muted', label: 'Needs capture', updated: null };
+  }
+  if (s.status === 'STALE') return { tone: 'warn', label: 'Stale', updated: when };
+  if (s.verificationStatus === 'MISMATCH') return { tone: 'warn', label: 'Diff detected', updated: when };
+  if (s.verificationStatus === 'MATCHED') return { tone: 'good', label: 'Matched', updated: when };
+  return { tone: 'info', label: 'Captured', updated: when };
+}
 
 /** The Expire column: a date, or "in N days" when close, or a dash. */
 export function expiryText(r: Pick<DashRow, 'expiresAt' | 'daysLeft'>): string {

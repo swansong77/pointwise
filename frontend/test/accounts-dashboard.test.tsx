@@ -396,3 +396,81 @@ describe('Accounts dashboard: Refresh follows the account’s own sources', () =
     expect(screen.getByTestId('refresh-note').textContent).not.toContain('Checked your mailbox');
   });
 });
+
+describe('Accounts dashboard: multi-card Chase sub-accounts, verification & negative defense', () => {
+  it('formats negative dollar amounts cleanly as -$15 and renders expanded UR card balances + reconciliation controls', async () => {
+    expect(dollars(-1500)).toBe('-$15');
+
+    const chaseRow = row({
+      id: 'chase-1',
+      programName: 'Chase Ultimate Rewards',
+      programCode: 'CHASE_UR',
+      balance: 221014,
+      calculatedBalance: 221014,
+      reportedBalance: 220014,
+      reconciliationDelta: 1000,
+      verificationStatus: 'MISMATCH',
+      valueCents: 331521,
+      subAccounts: [
+        {
+          kind: 'CARD',
+          name: 'Chase Sapphire Reserve',
+          last4: '1369',
+          balance: 120540,
+          valueCents: 180810,
+          expiresAt: null,
+          expiringSoon: false,
+          status: 'ACTIVE',
+          verificationStatus: 'MISMATCH',
+          captureSource: 'EXTENSION',
+          capturedAt: '2026-12-09T11:55:00Z',
+          cardholder: 'PRIMARY',
+        },
+        {
+          kind: 'CARD',
+          name: 'Chase Freedom',
+          last4: '3812',
+          balance: null,
+          valueCents: null,
+          expiresAt: null,
+          expiringSoon: false,
+          status: 'UNAVAILABLE',
+          verificationStatus: 'UNVERIFIED',
+          cardholder: 'AUTHORIZED_USER',
+        },
+      ],
+    });
+
+    stub((u, init) => {
+      if (u.includes('/loyalty/dashboard/accounts')) {
+        return ok(
+          dash({
+            unconfirmed: [],
+            expiringWithinYear: { accounts: 0, points: 0, valueCents: 0, next: [] },
+            groups: [{ category: 'Credit Cards', label: 'Credit Cards', persons: [{ memberId: 'm1', member: 'Alex', rows: [chaseRow], totals: { accounts: 1, valueCents: 331521, change: 0 } }], totals: { accounts: 1, valueCents: 331521, change: 0 } }],
+          }),
+        );
+      }
+      if (u.endsWith('/loyalty/accounts/chase-1/reconcile') && init?.method === 'POST') return ok({ id: 'chase-1', verificationStatus: 'MATCHED' });
+      return null;
+    });
+
+    wrap(<AccountsDashboard />);
+    const badges = await screen.findAllByTestId('verification-badge');
+    expect(badges[0].textContent).toContain('Difference Detected');
+
+    fireEvent.click(screen.getByTestId('expand-row'));
+    const subs = await screen.findAllByTestId('sub-account');
+    expect(subs.length).toBe(2);
+    expect(subs[0].textContent).toContain('120,540');
+    expect(subs[0].textContent).toContain('Extension');
+    expect(subs[1].textContent).toContain('AU');
+    expect(subs[1].textContent).toContain('Needs capture');
+
+    const summary = await screen.findByTestId('reconciliation-summary');
+    expect(summary.textContent).toContain('221,014');
+    expect(summary.textContent).toContain('220,014');
+    fireEvent.click(within(summary).getByTestId('reconcile-calculated'));
+    await waitFor(() => expect(calls.find((c) => c.url.includes('/reconcile'))).toMatchObject({ method: 'POST', body: { mode: 'CALCULATED' } }));
+  });
+});

@@ -15,7 +15,7 @@ import { watchOutcome } from '../domain/sync-schedule';
 import { LoyaltyCatalogService } from './loyalty-catalog.service';
 import { LoyaltyCredentialsService } from './loyalty-credentials.service';
 import { CertificateMintService } from './certificate-mint.service';
-import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, ProgramCreditDto, ProgramCreditQuery, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
+import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, ProgramCreditDto, ProgramCreditQuery, ReconcileAccountDto, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
 import { CreditInfo, LoyaltyService } from './loyalty.service';
 import { LoyaltyIngestModule } from './loyalty-ingest.service';
 
@@ -89,6 +89,9 @@ export class LoyaltyController {
   }
   @Post('accounts/:id/events') addEvent(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AccountEventDto) {
     return this.svc.addEvent(u.sub, id, dto);
+  }
+  @Post('accounts/:id/reconcile') @HttpCode(200) reconcileAccount(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReconcileAccountDto) {
+    return this.svc.reconcileAccount(u.sub, id, dto.mode);
   }
   /** The account's change log: balance events and every source's report. */
   @Get('accounts/:id/changes') changeLog(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
