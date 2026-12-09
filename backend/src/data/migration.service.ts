@@ -23,7 +23,7 @@ export interface EnvRow {
   note: string;
 }
 
-const SECRET_NAMES = new Set(['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'INTERNAL_API_SECRET', 'NEXTAUTH_SECRET', 'INBOUND_EMAIL_SECRET', 'VAPID_PRIVATE_KEY', 'DATABASE_URL', 'REDIS_URL', 'TOKEN_ENC_KEY', 'CREDENTIAL_ENC_KEY', 'BACKUP_PASSPHRASE']);
+const SECRET_NAMES = new Set(['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'INTERNAL_API_SECRET', 'NEXTAUTH_SECRET', 'INBOUND_EMAIL_SECRET', 'VAPID_PRIVATE_KEY', 'DATABASE_URL', 'REDIS_URL', 'TOKEN_ENC_KEY', 'CREDENTIAL_ENC_KEY', 'BACKUP_PASSPHRASE', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'LEMONSQUEEZY_API_KEY', 'LEMONSQUEEZY_WEBHOOK_SECRET']);
 const NOTES: Record<string, string> = {
   JWT_ACCESS_SECRET: 'Same value keeps everyone signed in; a new value signs everyone out.',
   JWT_REFRESH_SECRET: 'Same value keeps refresh sessions working.',
@@ -33,6 +33,12 @@ const NOTES: Record<string, string> = {
   VAPID_PUBLIC_KEY: 'A new pair invalidates every push subscription.',
   VAPID_PRIVATE_KEY: 'A new pair invalidates every push subscription.',
   APP_URL: 'Links in emails and notifications.',
+  APP_PUBLIC_URL: 'Origin for hosted Stripe/LemonSqueezy billing checkout and portal redirects.',
+  BILLING_PROVIDER: 'mock (free/self-hosted), stripe, or lemonsqueezy.',
+  STRIPE_SECRET_KEY: 'Stripe API key if BILLING_PROVIDER=stripe.',
+  STRIPE_WEBHOOK_SECRET: 'Stripe webhook HMAC secret if BILLING_PROVIDER=stripe.',
+  LEMONSQUEEZY_API_KEY: 'LemonSqueezy API key if BILLING_PROVIDER=lemonsqueezy.',
+  LEMONSQUEEZY_WEBHOOK_SECRET: 'LemonSqueezy webhook HMAC secret if BILLING_PROVIDER=lemonsqueezy.',
   NEXTAUTH_URL: 'The address of the web app.',
   CORS_ORIGINS: 'The address(es) the browser app is served from.',
   NEXT_PUBLIC_API_URL: 'Baked into the web app at build time; rebuild the web image.',

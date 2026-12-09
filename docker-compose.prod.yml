@@ -37,8 +37,20 @@ x-backend-env: &backend-env
   MAIL_FROM: ${MAIL_FROM:-PointWise <no-reply@localhost>}
   # true = send no mail at all (password reset and e-mail digests then do not work)
   MAIL_DISABLED: ${MAIL_DISABLED:-false}
-  # on your own server there is nothing to charge: "mock" lets any member switch to Pro at no cost
+  # "mock" by default; set BILLING_PROVIDER=stripe or lemonsqueezy + provider keys for live checkout & webhooks
   BILLING_PROVIDER: ${BILLING_PROVIDER:-mock}
+  APP_PUBLIC_URL: ${APP_PUBLIC_URL:-${PW_PUBLIC_URL}}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+  STRIPE_PRICE_MONTH: ${STRIPE_PRICE_MONTH:-}
+  STRIPE_PRICE_YEAR: ${STRIPE_PRICE_YEAR:-}
+  STRIPE_PRICE_LIFETIME: ${STRIPE_PRICE_LIFETIME:-}
+  LEMONSQUEEZY_API_KEY: ${LEMONSQUEEZY_API_KEY:-}
+  LEMONSQUEEZY_WEBHOOK_SECRET: ${LEMONSQUEEZY_WEBHOOK_SECRET:-}
+  LEMONSQUEEZY_STORE_ID: ${LEMONSQUEEZY_STORE_ID:-}
+  LEMONSQUEEZY_VARIANT_MONTH: ${LEMONSQUEEZY_VARIANT_MONTH:-}
+  LEMONSQUEEZY_VARIANT_YEAR: ${LEMONSQUEEZY_VARIANT_YEAR:-}
+  LEMONSQUEEZY_VARIANT_LIFETIME: ${LEMONSQUEEZY_VARIANT_LIFETIME:-}
   AUTH_RATE_LIMIT_PER_MIN: ${AUTH_RATE_LIMIT_PER_MIN:-30}
   # per-account sign-in waits: free wrong passwords before waiting starts, and the longest wait (seconds)
   LOGIN_FREE_TRIES: ${LOGIN_FREE_TRIES:-5}

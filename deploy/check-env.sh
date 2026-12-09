@@ -31,6 +31,18 @@ case "$(env_get PW_PUBLIC_URL)" in
   http://*|https://*) ;;
   *) problem "PW_PUBLIC_URL must start with http:// or https://" ;;
 esac
+case "$(env_get BILLING_PROVIDER | tr '[:upper:]' '[:lower:]')" in
+  ""|mock) ;;
+  stripe)
+    for k in STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET; do [ -n "$(env_get "$k")" ] || problem "BILLING_PROVIDER=stripe requires $k"; done
+    [ -n "$(env_get STRIPE_PRICE_MONTH)$(env_get STRIPE_PRICE_YEAR)$(env_get STRIPE_PRICE_LIFETIME)" ] || problem "BILLING_PROVIDER=stripe requires at least one STRIPE_PRICE_* variable"
+    ;;
+  lemonsqueezy)
+    for k in LEMONSQUEEZY_API_KEY LEMONSQUEEZY_WEBHOOK_SECRET LEMONSQUEEZY_STORE_ID; do [ -n "$(env_get "$k")" ] || problem "BILLING_PROVIDER=lemonsqueezy requires $k"; done
+    [ -n "$(env_get LEMONSQUEEZY_VARIANT_MONTH)$(env_get LEMONSQUEEZY_VARIANT_YEAR)$(env_get LEMONSQUEEZY_VARIANT_LIFETIME)" ] || problem "BILLING_PROVIDER=lemonsqueezy requires at least one LEMONSQUEEZY_VARIANT_* variable"
+    ;;
+  *) problem "BILLING_PROVIDER must be mock, stripe, or lemonsqueezy" ;;
+esac
 if [ "$(env_get PW_ACCESS)" = "hybrid" ]; then
   [ "$(env_get PW_PUBLIC_URL)" = "https://$(env_get PW_TAILSCALE_HOST)" ] || problem "hybrid access: PW_PUBLIC_URL is not https://\$PW_TAILSCALE_HOST (run bash deploy/hybrid.sh --refresh)"
   [ "$(env_get PW_CADDYFILE)" = "Caddyfile.hybrid" ] || problem "hybrid access: PW_CADDYFILE is not Caddyfile.hybrid"

@@ -110,10 +110,10 @@ export function manifestProblems(read: Record<string, ModelDigest>, manifest: Ba
 }
 
 /** Environment variables that may be carried in a migration bundle so sessions and push subscriptions survive. */
-export const ENV_CARRY = ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'INTERNAL_API_SECRET', 'NEXTAUTH_SECRET', 'INBOUND_EMAIL_SECRET', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY'] as const;
+export const ENV_CARRY = ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'INTERNAL_API_SECRET', 'NEXTAUTH_SECRET', 'INBOUND_EMAIL_SECRET', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'LEMONSQUEEZY_API_KEY', 'LEMONSQUEEZY_WEBHOOK_SECRET'] as const;
 
 /** Variables an operator must review on the new server (never carried, because the value depends on the new host). */
-export const ENV_REVIEW = ['APP_URL', 'NEXTAUTH_URL', 'CORS_ORIGINS', 'NEXT_PUBLIC_API_URL', 'API_INTERNAL_URL', 'INBOUND_EMAIL_DOMAIN', 'INBOUND_AUTHSERV_ID', 'PLAID_WEBHOOK_URL', 'GOOGLE_OAUTH_CLIENT_ID', 'MICROSOFT_OAUTH_CLIENT_ID', 'DATABASE_URL', 'REDIS_URL', 'TOKEN_ENC_KEY', 'BACKUP_PASSPHRASE'] as const;
+export const ENV_REVIEW = ['APP_URL', 'APP_PUBLIC_URL', 'NEXTAUTH_URL', 'CORS_ORIGINS', 'NEXT_PUBLIC_API_URL', 'API_INTERNAL_URL', 'BILLING_PROVIDER', 'INBOUND_EMAIL_DOMAIN', 'INBOUND_AUTHSERV_ID', 'PLAID_WEBHOOK_URL', 'GOOGLE_OAUTH_CLIENT_ID', 'MICROSOFT_OAUTH_CLIENT_ID', 'DATABASE_URL', 'REDIS_URL', 'TOKEN_ENC_KEY', 'CREDENTIAL_ENC_KEY', 'BACKUP_PASSPHRASE'] as const;
 
 /** The carried variables that are set in the given environment. */
 export function carriedEnv(env: NodeJS.ProcessEnv): Record<string, string> {

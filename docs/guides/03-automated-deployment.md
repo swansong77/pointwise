@@ -19,7 +19,7 @@ Every update, whichever way it starts, runs the same script, `deploy/deploy.sh`:
 8. if anything fails              put the old images back, say where the backup is, exit with an error
 ```
 
-Everything is appended to `deploy.log` in the project folder.
+Everything is appended to `deploy.log` in the project folder. Before switching files, `scripts/promote-to-prod.sh` also runs `deploy/check-env.sh` on the server against the new release's `deploy/production.env.example` (verifying `PW_PUBLIC_URL`, required secrets, hybrid TLS certs, and active `BILLING_PROVIDER` keys when set to `stripe` or `lemonsqueezy`).
 
 **What rollback does and does not cover.** It puts the previous program back. It does not undo database migrations that already ran. No migration in this project so far has dropped a table or column, so the previous program normally runs on the newer database. Check the new migrations in the update (`backend/prisma/migrations`) if you want to be sure. If the old program does not run, restore the backup the update took first (see "Rolling back" below).
 

@@ -7,15 +7,16 @@ Everything lives in Postgres, so a move is: prepare the new server, rehearse, fr
 ## 0. What changes with the new address
 | Setting | Why | Where |
 |---|---|---|
-| `APP_URL`, `NEXTAUTH_URL`, `CORS_ORIGINS`, `API_INTERNAL_URL` | links in emails, the web app's address | environment |
+| `APP_URL`, `APP_PUBLIC_URL`, `NEXTAUTH_URL`, `CORS_ORIGINS`, `API_INTERNAL_URL` | links in emails, the web app's address, billing checkout redirects | environment |
 | `NEXT_PUBLIC_API_URL` | baked into the web image at build time | rebuild the frontend image |
 | `DATABASE_URL`, `REDIS_URL` | the new database and Redis | environment |
 | `TOKEN_ENC_KEY` | may be a new key: backups re-encrypt secrets | environment |
 | `JWT_*`, `NEXTAUTH_SECRET`, VAPID keys, `INBOUND_EMAIL_SECRET` | same values keep members signed in and keep push subscriptions | carry in the backup ("Carry environment secrets"), or copy |
 | `INBOUND_EMAIL_DOMAIN` | members forward alerts to an address on it; changing it breaks their forwarding | environment |
 | Google and Microsoft sign-in redirect addresses | mailbox connect | the provider consoles |
-| `PLAID_WEBHOOK_URL` | bank-link updates | the provider console |
-| The extension's server address | members re-enter it | the extension popup |
+| `BILLING_PROVIDER`, `STRIPE_*`, `LEMONSQUEEZY_*` | Pro checkout provider (`mock`, `stripe`, or `lemonsqueezy`) and webhook signing secrets | carry or environment |
+| Stripe / LemonSqueezy / `PLAID_WEBHOOK_URL` | payment & bank-link webhooks | the provider consoles |
+| PointWise Companion (`extension-companion/`) or legacy extensions | members update their server address | Companion panel Settings |
 Admin, Backup & Migration, Migration shows this list for the running server (values of secrets are never shown).
 
 ## 1. Prepare the new server
@@ -37,7 +38,7 @@ Create a backup with the passphrase, tick "Carry environment secrets" if you wan
 `node dist/cli/pointwise-admin.js verify-restored` or Admin, Migration, Run verification: every reference points at a row, one secret of each kind decrypts with the new key, an administrator exists. Sign in, open a few pages.
 
 ## 7. Switch
-Point the address (DNS) at the new server; update the sign-in redirect addresses, the bank-link webhook and the inbound email provider; ask members to re-sync their mailboxes and update the extension address.
+Point the address (DNS) at the new server; update the sign-in redirect addresses, any active Stripe/LemonSqueezy or bank-link webhooks, and the inbound email provider; ask members to re-sync their mailboxes and update their PointWise Companion extension address.
 
 ## 8. Roll back, or finish
 To roll back: point the address back and turn maintenance mode off on the old server (it was not changed). When you are sure, retire the old server and keep the final backup somewhere safe.
