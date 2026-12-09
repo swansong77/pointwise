@@ -1,6 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { createHash, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'crypto';
 import { isoCBOR } from '@simplewebauthn/server/helpers';
+import { encryptSecret } from '../../src/common/crypto';
 import { PrismaService } from '../../src/common/prisma.service';
 import { api, bearer, createApp, register } from './helpers';
 
@@ -174,7 +175,7 @@ describe('passkeys', () => {
 
   it('a passkey sign-in skips the authenticator-app step (the passkey already checked the person)', async () => {
     const u = await register(app);
-    await prisma.twoFactor.create({ data: { userId: u.userId, secretEnc: 'v1.x.y.z', enabledAt: new Date() } });
+    await prisma.twoFactor.create({ data: { userId: u.userId, secretEnc: encryptSecret('JBSWY3DPEHPK3PXP'), enabledAt: new Date() } });
     const { auth } = await addPasskey(u.token);
     const o = await loginOptions();
     const signed = await api(app).post(`${V}/auth/passkey`).send({ challengeId: o.challengeId, response: auth.get(o.options) }).expect(200);
