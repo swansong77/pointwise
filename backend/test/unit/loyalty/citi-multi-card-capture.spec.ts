@@ -208,4 +208,228 @@ describe('OPP-CITI-TYP-002: Citi ThankYou multi-card capture, sequential aggrega
     expect(repairedAccount.calculatedBalance).toBe(27083);
     expect(repairedAccount.verificationStatus).toBe('MATCHED');
   });
+
+  it('OPP-CITI-TYP-003: extracts ThankYou (8976, 6607) + Total Available Miles (7004) without promo false-positives, supports 10+ cards, and preserves C1_MILES', () => {
+    const pageText = [
+      'Merchant Offers',
+      'Total ThankYou Points',
+      'for card ending in 8976',
+      '',
+      '1,947',
+      'Get more from your card',
+      'Total ThankYou Points',
+      'for card ending in 6607',
+      '',
+      '25,136',
+      'Welcome back',
+      'Total Available Miles',
+      'for card ending in 7004',
+      '',
+      '123,575',
+    ].join('\n');
+
+    const dom = domMod.parseRewardsExtraction({ text: pageText });
+    expect(dom.cards).toEqual([
+      { cardName: 'Card ••8976', last4: '8976', balance: 1947, rewardUnit: 'points', rewardProgramLabel: 'ThankYou Points', inferredProgramCode: 'CITI_TYP' },
+      { cardName: 'Card ••6607', last4: '6607', balance: 25136, rewardUnit: 'points', rewardProgramLabel: 'ThankYou Points', inferredProgramCode: 'CITI_TYP' },
+      { cardName: 'Card ••7004', last4: '7004', balance: 123575, rewardUnit: 'miles', rewardProgramLabel: 'AAdvantage Miles', inferredProgramCode: 'AA_AADVANTAGE' },
+    ]);
+    const diag = domMod.analyzeRewardsExtraction(dom, 'CITI_TYP');
+    expect(diag.status).toBe('READY');
+    expect(diag.summaryText).toBe('Detected: 2 ThankYou balances, 1 AAdvantage balance. Ready to capture.');
+    expect(diag.programsDiscovered).toEqual(['CITI_TYP', 'AA_AADVANTAGE']);
+
+    // Backend fallback text parser matches the exact same 3 cards
+    const backendCards = parseCardBalancesFromText(pageText);
+    expect(backendCards).toHaveLength(3);
+    expect(backendCards.find((c) => c.last4 === '7004')).toEqual({
+      cardName: 'Card ••7004',
+      last4: '7004',
+      balance: 123575,
+      rewardUnit: 'miles',
+      inferredProgramCode: 'AA_AADVANTAGE',
+    });
+
+    // Ending-first multiline format also extracts cleanly
+    const endingFirstDom = domMod.parseRewardsExtraction({
+      text: 'Citi Strata Premier ••6607\nTotal ThankYou Points\n25,136\n\nfor card ending in 7004\nTotal Available Miles\n123,575',
+    });
+    expect(endingFirstDom.cards).toHaveLength(2);
+    expect(endingFirstDom.cards[0]).toMatchObject({ cardName: 'Citi Strata Premier', last4: '6607', balance: 25136, inferredProgramCode: 'CITI_TYP' });
+    expect(endingFirstDom.cards[1]).toMatchObject({ cardName: 'Card ••7004', last4: '7004', balance: 123575, inferredProgramCode: 'AA_AADVANTAGE' });
+
+    // Capital One non-regression: "Total Available Miles" without Citi context stays C1_MILES in resolveCardEcosystem
+    const { resolveCardEcosystem } = require('../../../src/domain/balance-reconciliation');
+    expect(resolveCardEcosystem({ rewardUnit: 'miles', fallbackProgramCode: 'C1_MILES', aliases: {} })).toBe('C1_MILES');
+    expect(resolveCardEcosystem({ rewardUnit: 'miles', fallbackProgramCode: 'CITI_TYP', aliases: {} })).toBe('AA_AADVANTAGE');
+
+    // Scale: 10+ cards extracted completely without truncating after card 1
+    const tenBlocks = Array.from({ length: 10 }, (_, idx) => {
+      const last4 = String(1000 + idx);
+      const pts = (idx + 1) * 1000;
+      return `Total ThankYou Points\nfor card ending in ${last4}\n\n${pts.toLocaleString('en-US')}`;
+    }).join('\n\n');
+    const tenDom = domMod.parseRewardsExtraction({ text: tenBlocks });
+    expect(tenDom.cards).toHaveLength(10);
+    expect(tenDom.cards[9]).toMatchObject({ last4: '1009', balance: 10000, inferredProgramCode: 'CITI_TYP' });
+  });
+
+  it('OPP-CITI-TYP-003: separates CITI_TYP and AA_AADVANTAGE in LoyaltyIngestController and reports SELECTOR_MISMATCH diagnostics instead of Nothing recognisable', async () => {
+    const userId = 'u-citi';
+    const memberId = '33333333-3333-4333-8333-333333333333';
+    const typAcct: any = {
+      id: 'acct-typ',
+      userId,
+      profileId: memberId,
+      programCode: 'CITI_TYP',
+      programId: null,
+      currencyId: 'cur-typ',
+      balance: 0,
+      reportedBalance: null,
+      calculatedBalance: null,
+      reconciliationDelta: null,
+      verificationStatus: 'UNVERIFIED',
+      provenance: {},
+      updatedAt: new Date('2026-12-08T12:00:00Z'),
+      createdAt: new Date('2026-12-01T12:00:00Z'),
+      balanceObservedAt: null,
+      lastActivityAt: null,
+      emailUpdates: true,
+      program: null,
+      currency: { code: 'CITI_TYP', name: 'Citi ThankYou Rewards' },
+    };
+    const aaAcct: any = {
+      id: 'acct-aa',
+      userId,
+      profileId: memberId,
+      programCode: 'AA_AADVANTAGE',
+      programId: 'prog-aa',
+      currencyId: null,
+      balance: 0,
+      reportedBalance: null,
+      calculatedBalance: null,
+      reconciliationDelta: null,
+      verificationStatus: 'UNVERIFIED',
+      provenance: {},
+      updatedAt: new Date('2026-12-08T12:00:00Z'),
+      createdAt: new Date('2026-12-01T12:00:00Z'),
+      balanceObservedAt: null,
+      lastActivityAt: null,
+      emailUpdates: true,
+      program: { code: 'AA_AADVANTAGE', name: 'American Airlines AAdvantage', kind: 'AIRLINE' },
+      currency: null,
+    };
+
+    const subs = new Map<string, any>();
+    const prisma: any = {
+      profile: { findMany: jest.fn(async () => [{ nickname: 'Hyun Jang', firstName: 'Hyun', lastName: 'Jang' }]) },
+      walletCard: { findMany: jest.fn(async () => []) },
+      loyaltyAccount: {
+        findMany: jest.fn(async ({ where }: any) => {
+          const codes: string[] = where?.OR?.[0]?.program?.code?.in ?? [];
+          return codes.includes('AA_AADVANTAGE') ? [aaAcct] : [typAcct];
+        }),
+        findFirst: jest.fn(async () => null),
+        update: jest.fn(async ({ where, data }: any) => {
+          const target = where.id === 'acct-aa' ? aaAcct : typAcct;
+          return Object.assign(target, data);
+        }),
+      },
+      subAccountBalance: {
+        count: jest.fn(async ({ where }: any) => [...subs.values()].filter((s) => s.loyaltyAccountId === where.loyaltyAccountId).length),
+        findMany: jest.fn(async ({ where }: any) => [...subs.values()].filter((s) => s.loyaltyAccountId === where.loyaltyAccountId)),
+        upsert: jest.fn(async ({ where, create, update }: any) => {
+          const key = `${where.loyaltyAccountId_externalKey.loyaltyAccountId}:${where.loyaltyAccountId_externalKey.externalKey}`;
+          const next = subs.has(key) ? { ...subs.get(key), ...update } : { id: key, ...create };
+          subs.set(key, next);
+          return next;
+        }),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+      },
+      loyaltySyncRun: { create: jest.fn(async () => ({ id: 'run-citi' })), update: jest.fn(async () => ({})) },
+      loyaltyObservation: { create: jest.fn(async ({ data }: any) => data) },
+      loyaltyEvent: { create: jest.fn(async () => ({})), aggregate: jest.fn(async () => ({ _sum: { points: 0 } })) },
+    };
+
+    const ingest = new LoyaltyIngestService(prisma);
+    const auto: any = {
+      accountInHousehold: jest.fn(async () => null),
+      memberAndAccounts: jest.fn(async () => ({
+        member: { id: memberId, nickname: 'Hyun Jang', isPrimary: true },
+        members: [{ id: memberId, nickname: 'Hyun Jang', isPrimary: true }],
+        accounts: [],
+      })),
+    };
+    const ctrl = new LoyaltyIngestController(ingest, auto, { verify: jest.fn(async () => userId) } as never, {} as never);
+
+    // 1. Live Citi snapshot even with NO dto.cards (server fallback parses both ThankYou & Available Miles!)
+    const okRes: any = await ctrl.snapshot('Bearer pw_pat_ok', {
+      program: 'CITI_TYP',
+      householdMemberId: memberId,
+      text: [
+        'Total ThankYou Points',
+        'for card ending in 8976',
+        '',
+        '1,947',
+        'Total ThankYou Points',
+        'for card ending in 6607',
+        '',
+        '25,136',
+        'Total Available Miles',
+        'for card ending in 7004',
+        '',
+        '123,575',
+      ].join('\n'),
+    });
+
+    expect(okRes.accepted).toBe(true);
+    expect(typAcct.balance).toBe(27083);
+    expect(typAcct.calculatedBalance).toBe(27083);
+    expect(typAcct.verificationStatus).toBe('MATCHED');
+    expect(aaAcct.balance).toBe(123575);
+    expect(aaAcct.verificationStatus).toBe('MATCHED');
+    expect(okRes.diagnostics.stage).toBe('STORED');
+    expect(okRes.diagnostics.cardsDiscovered).toHaveLength(3);
+    expect(okRes.diagnostics.programsDiscovered).toEqual(['CITI_TYP', 'AA_AADVANTAGE']);
+
+    // 2. Rewards page where balances fail extraction must report SELECTOR_MISMATCH diagnostics
+    const mismatchRes: any = await ctrl.snapshot('Bearer pw_pat_ok', {
+      program: 'CITI_TYP',
+      householdMemberId: memberId,
+      text: 'Citi ThankYou Rewards Summary\nView your available ThankYou points and AAdvantage miles',
+    });
+    expect(mismatchRes.accepted).toBe(false);
+    expect(mismatchRes.review).toBe(true);
+    expect(mismatchRes.diagnostics.stage).toBe('SELECTOR_MISMATCH');
+    expect(mismatchRes.reason).toContain('possible selector mismatch');
+    expect(mismatchRes.reason).not.toContain('Nothing recognisable');
+  });
+
+  it('OPP-CITI-TYP-003: pageRewardsExtractionScript live DOM walker preserves newlines between adjacent spans/divs instead of concatenating 89761,947', () => {
+    const mkText = (v: string) => ({ nodeType: 3, nodeValue: v, childNodes: [] });
+    const mkEl = (tag: string, children: any[], extra: Record<string, any> = {}) => ({
+      nodeType: 1,
+      tagName: tag,
+      childNodes: children,
+      getAttribute: () => null,
+      querySelectorAll: () => [],
+      closest: () => null,
+      ...extra,
+    });
+    const fakeBody = mkEl('BODY', [
+      mkEl('SPAN', [mkText('Total ThankYou Points')]),
+      mkEl('DIV', [mkText('for card ending in 8976')]),
+      mkEl('DIV', [mkText('1,947')]),
+    ]);
+    (globalThis as any).document = { body: fakeBody, querySelectorAll: () => [] };
+    try {
+      const raw = domMod.pageRewardsExtractionScript();
+      const parsed = domMod.parseRewardsExtraction(raw);
+      expect(parsed.cards).toEqual([
+        { cardName: 'Card ••8976', last4: '8976', balance: 1947, rewardUnit: 'points', rewardProgramLabel: 'ThankYou Points', inferredProgramCode: 'CITI_TYP' },
+      ]);
+    } finally {
+      delete (globalThis as any).document;
+    }
+  });
 });

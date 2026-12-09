@@ -10,7 +10,7 @@ import { esc } from './cards-capture.js';
 import { buildOverlaySpec, formatCents, injectCheckoutOverlayScript } from './checkout-advisor.js';
 import { cardsOf, defaultMember, memberFields, memberLabel } from './household.js';
 import { ISSUERS } from './issuers.generated.js';
-import { checkCapture } from './loyalty-capture.js';
+import { analyzeRewardsExtraction, checkCapture } from './loyalty-capture.js';
 import { MERCHANTS } from './merchants.generated.js';
 import { PROGRAMS } from './programs.generated.js';
 import { CARD_CAT_LABEL, detectSiteContext, PROGRAM_CATEGORY_LABEL } from './view-model.js';
@@ -103,8 +103,9 @@ async function load() {
           }
           say('Reading balance & cards…');
           const ext = await readLoyaltyExtraction(tab.id);
+          const diag = analyzeRewardsExtraction(ext, linkedProg.code);
           const res = await sendLoyaltyCapture({ server, token: s.token, program: linkedProg, text: ext.text, cards: ext.cards, reportedTotal: ext.reportedTotal, member: member ? memberFields(member) : null });
-          say(res.message, res.ok ? 'ok' : 'error');
+          say(res.ok ? res.message : res.diagnostics?.summary ?? (diag.status === 'SELECTOR_MISMATCH' ? diag.summaryText : res.message), res.ok ? 'ok' : 'error');
         })();
       });
     }
@@ -131,8 +132,9 @@ async function load() {
         }
         say('Reading balance & cards…');
         const ext = await readLoyaltyExtraction(tab.id);
+        const diag = analyzeRewardsExtraction(ext, p.code);
         const res = await sendLoyaltyCapture({ server, token: s.token, program: p, text: ext.text, cards: ext.cards, reportedTotal: ext.reportedTotal, member: member ? memberFields(member) : null });
-        say(res.message, res.ok ? 'ok' : 'error');
+        say(res.ok ? res.message : res.diagnostics?.summary ?? (diag.status === 'SELECTOR_MISMATCH' ? diag.summaryText : res.message), res.ok ? 'ok' : 'error');
       })();
     });
     return;

@@ -39,7 +39,7 @@ import {
   type HouseholdMember,
 } from './household.js';
 import { ISSUERS } from './issuers.generated.js';
-import { checkCapture } from './loyalty-capture.js';
+import { analyzeRewardsExtraction, checkCapture } from './loyalty-capture.js';
 import { MERCHANTS } from './merchants.generated.js';
 import { PROGRAMS } from './programs.generated.js';
 import { ago, detectSiteContext } from './view-model.js';
@@ -182,6 +182,10 @@ async function renderSiteView() {
           <button id="cap-override" type="button" class="secondary" hidden>Apply Live Reading</button>
           ${progAcct?.autoLogin && progAcct.accountId ? `<button id="fill-login" type="button" class="secondary">Fill Sign-In</button>` : ''}
         </div>
+        <details id="cap-debug-box" class="small muted" style="margin-top:8px;" hidden>
+          <summary>Capture debug details</summary>
+          <pre id="cap-debug-pre" style="white-space:pre-wrap;font-size:11px;margin:4px 0 0;"></pre>
+        </details>
       </div>`
       : '';
     const issuerCard = `
@@ -236,6 +240,10 @@ async function renderSiteView() {
           <button id="cap-override" type="button" class="secondary" hidden>Apply Live Reading</button>
           ${acct?.autoLogin && acct.accountId ? `<button id="fill-login" type="button" class="secondary">Fill Sign-In</button>` : ''}
         </div>
+        <details id="cap-debug-box" class="small muted" style="margin-top:8px;" hidden>
+          <summary>Capture debug details</summary>
+          <pre id="cap-debug-pre" style="white-space:pre-wrap;font-size:11px;margin:4px 0 0;"></pre>
+        </details>
       </div>
     `;
     root.querySelector('#cap-loyalty')?.addEventListener('click', () => void runLoyaltyCapture(p.code, acct?.accountId));
@@ -321,6 +329,10 @@ async function runLoyaltyCapture(code: string, accountId?: string, confirmOverri
   if (ok !== true) return say('Allow access to capture this loyalty page.', 'info');
   say(confirmOverride ? 'Applying live reading…' : 'Reading balance & cards…');
   const ext = await readLoyaltyExtraction(tab.id);
+  const clientDiag = analyzeRewardsExtraction(ext, code);
+  if (!confirmOverride && clientDiag.status !== 'NOT_REWARDS_PAGE') {
+    say(`${clientDiag.summaryText} Sending…`);
+  }
   const res = await sendLoyaltyCapture({
     server,
     token: savedState.token,
@@ -331,6 +343,22 @@ async function runLoyaltyCapture(code: string, accountId?: string, confirmOverri
     confirmOverride,
     member: member ? { ...memberFields(member), ...(accountId ? { accountId } : {}) } : null,
   });
+  const dbgBox = document.getElementById('cap-debug-box') as HTMLDetailsElement | null;
+  const dbgPre = document.getElementById('cap-debug-pre') as HTMLPreElement | null;
+  if (dbgBox && dbgPre) {
+    const serverDiag = res.diagnostics;
+    const cardsList = serverDiag?.cardsDiscovered?.length ? serverDiag.cardsDiscovered : ext.cards.map((c) => ({ ...c, programCode: c.inferredProgramCode ?? code }));
+    const lines = [
+      `Cards discovered: ${cardsList.length}${cardsList.length ? ` (${cardsList.map((c) => `${c.cardName}${c.last4 ? ` ••${c.last4}` : ''}: ${c.balance.toLocaleString('en-US')}`).join('; ')})` : ''}`,
+      `Reward programs discovered: ${(serverDiag?.programsDiscovered?.length ? serverDiag.programsDiscovered : clientDiag.programsDiscovered).join(', ') || 'none'}`,
+      `Balances extracted: ${serverDiag?.balancesExtracted ?? clientDiag.cardsDiscovered}`,
+      `Balances stored: ${serverDiag?.balancesStored ?? 0}`,
+      `Validation results: ${serverDiag?.validationResults ?? clientDiag.status}`,
+    ];
+    dbgPre.textContent = lines.join('\n');
+    dbgBox.hidden = false;
+    if (!res.ok || clientDiag.status === 'SELECTOR_MISMATCH') dbgBox.open = true;
+  }
   const overrideBtn = document.getElementById('cap-override') as HTMLButtonElement | null;
   if (overrideBtn) overrideBtn.hidden = !res.conflicts;
   if (res.mismatch) {

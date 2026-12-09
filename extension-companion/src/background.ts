@@ -13,7 +13,18 @@ import { pageGate } from './common/page-gate.js';
 import { serversFrom } from './common/servers.js';
 import { autoKey, cleanAutoSettings, visitDecision, type DueTarget } from './common/visit.js';
 import { ISSUERS } from './issuers.generated.js';
-import { buildPayload, pageTextScript as loyaltyTextScript, postSnapshot, sha256Hex, type CaptureFor, type ProgramInfo } from './loyalty-capture.js';
+import {
+  buildPayload,
+  pageRewardsExtractionScript,
+  pageTextScript as loyaltyTextScript,
+  parseRewardsExtraction,
+  postSnapshot,
+  sha256Hex,
+  type CaptureFor,
+  type ParsedRewardsExtraction,
+  type ProgramInfo,
+  type RawPageExtraction,
+} from './loyalty-capture.js';
 import { MERCHANTS } from './merchants.generated.js';
 import { PROGRAMS } from './programs.generated.js';
 import { classifyPage, nextStep, pageUrlFor, POLL_MS, refreshable, type RefreshStatus } from './refresh.js';
@@ -163,13 +174,23 @@ const status = async (p: ProgramInfo, state: RefreshStatus['state'], message: st
   if (targetId && mapped && runFor?.householdMemberId) await progress(targetId, runFor.householdMemberId, mapped, message);
 };
 
-async function readLoyaltyText(tab: Tab, p: ProgramInfo): Promise<string | null> {
+async function readLoyaltyText(tab: Tab, p: ProgramInfo): Promise<{ text: string; ext?: ParsedRewardsExtraction } | null> {
   if (!tab.id || !tab.url) return null;
   try {
     const u = new URL(tab.url);
     if (u.protocol !== 'https:' || !hostMatches(u.hostname, p.domains)) return null;
+    const frames = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: pageRewardsExtractionScript });
+    const raw: RawPageExtraction = {
+      text: frames.map((f) => f.result?.text).filter(Boolean).join('\n'),
+      switcherLabels: frames.flatMap((f) => f.result?.switcherLabels ?? []),
+      tileSnippets: frames.flatMap((f) => f.result?.tileSnippets ?? []),
+      switcherAccountIds: Object.assign({}, ...frames.map((f) => f.result?.switcherAccountIds ?? {})),
+      selectedSwitcherLabel: frames.map((f) => f.result?.selectedSwitcherLabel).find(Boolean) ?? null,
+    };
+    const ext = parseRewardsExtraction(raw);
+    if (ext.text) return { text: ext.text, ext };
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: loyaltyTextScript });
-    return res?.result ?? null;
+    return res?.result ? { text: res.result } : null;
   } catch {
     return null;
   }
@@ -193,8 +214,8 @@ async function refreshLoyaltyOne(p: ProgramInfo, server: string, token: string, 
         return;
       }
       if (tab.status === 'loading') continue;
-      const text = await readLoyaltyText(tab, p);
-      const state = classifyPage(tab.url ?? '', text, p);
+      const read = await readLoyaltyText(tab, p);
+      const state = classifyPage(tab.url ?? '', read?.text ?? null, p);
       const step = nextStep(state, Date.now() - started, askedAt, p);
       if (step.do === 'wait') {
         if (step.ask) {
@@ -212,11 +233,13 @@ async function refreshLoyaltyOne(p: ProgramInfo, server: string, token: string, 
         return;
       }
       await status(p, 'reading', 'Reading balance…');
-      const payload = await buildPayload(p, text ?? '', new Date(), runFor);
+      const payload = await buildPayload(p, read?.text ?? '', new Date(), runFor);
       if ('error' in payload) {
         await status(p, 'failed', payload.error);
         return;
       }
+      if (read?.ext?.cards.length) payload.cards = read.ext.cards;
+      if (read?.ext?.reportedTotal !== undefined) payload.reportedTotal = read.ext.reportedTotal;
       const sent = await postSnapshot(server, token, payload);
       await status(p, sent.ok ? 'read' : sent.mismatch ? 'mismatch' : 'failed', sent.message);
       if (sent.ok) await chrome.tabs.remove(tabId).catch(() => undefined);

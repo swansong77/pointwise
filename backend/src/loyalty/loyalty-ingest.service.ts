@@ -447,6 +447,7 @@ export class LoyaltyIngestService {
       const targetCode = resolveCardEcosystem({
         inferredProgramCode: c.inferredProgramCode,
         walletCurrencyCode: matched?.currencyCode,
+        rewardUnit: c.rewardUnit,
         fallbackProgramCode: primary,
         aliases: ALIASES,
       });

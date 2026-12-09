@@ -10,7 +10,7 @@
  *
  * Nothing runs without a click; the page's text is read only on Capture, on the program's own site.
  */
-import { checkCapture, isPlainHttp, normalizeServer, tokenLooksValid, type CaptureFor, type PostResult, type ProgramInfo, type ReadField, type ReviewFields } from './capture.js';
+import { analyzeRewardsExtraction, checkCapture, isPlainHttp, normalizeServer, tokenLooksValid, type CaptureFor, type PostResult, type ProgramInfo, type ReadField, type ReviewFields } from './capture.js';
 import { activeServer, askAccess, captureOrigins, chromeApi, currentTab, loadSaved, readPage, readPageExtraction, sendCapture, serverOrigins, type Tab } from './actions.js';
 import type { CardBalanceCandidate } from './capture.js';
 import { accountNote, defaultMember, fetchHousehold, memberFields, memberLabel, type HouseholdAccount, type HouseholdContext, type HouseholdMember } from './household.js';
@@ -241,6 +241,8 @@ async function capture() {
   } catch {
     return say('This page could not be read. Reload it and try again.', 'error');
   }
+  const diag = analyzeRewardsExtraction(ext, program.code);
+  if (diag.status === 'SELECTOR_MISMATCH') say(diag.summaryText, 'info');
   await send(program, ext.text, tab.url, member, { accountId, cards: ext.cards, reportedTotal: ext.reportedTotal });
 }
 

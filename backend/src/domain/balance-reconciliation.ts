@@ -54,6 +54,7 @@ export function inferProgramCodeFromLabel(text: string | null | undefined): { pr
 export function resolveCardEcosystem(params: {
   inferredProgramCode?: string | null;
   walletCurrencyCode?: string | null;
+  rewardUnit?: string | null;
   fallbackProgramCode: string;
   aliases: Record<string, string>;
 }): string {
@@ -61,7 +62,12 @@ export function resolveCardEcosystem(params: {
   if (inferred) return inferred;
   const walletCode = canonicalProgramCode(params.walletCurrencyCode, params.aliases);
   if (walletCode) return walletCode;
-  return canonicalProgramCode(params.fallbackProgramCode, params.aliases) || params.fallbackProgramCode.toUpperCase();
+  const fallback = canonicalProgramCode(params.fallbackProgramCode, params.aliases) || params.fallbackProgramCode.toUpperCase();
+  // Guard: never merge a Citi "Total Available Miles" co-brand card balance into Citi ThankYou Points
+  if (fallback === 'CITI_TYP' && params.rewardUnit?.toLowerCase() === 'miles') {
+    return 'AA_AADVANTAGE';
+  }
+  return fallback;
 }
 
 export function programSubAccountStrategy(programCode: string | null | undefined): SubAccountStrategy {

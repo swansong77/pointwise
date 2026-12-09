@@ -26,6 +26,7 @@ import {
   type ParsedRewardsExtraction,
   type PostResult,
   type ProgramInfo,
+  type RawPageExtraction,
   type ReviewFields,
 } from './loyalty-capture.js';
 import type { CompanionAdvice } from './checkout-advisor.js';
@@ -210,10 +211,43 @@ export async function readLoyaltyPage(tabId: number): Promise<string> {
   return res?.result ?? '';
 }
 
+function mergeFrameExtractions(frames: Array<{ result?: RawPageExtraction }>): RawPageExtraction {
+  const texts: string[] = [];
+  const switcherLabels: string[] = [];
+  const tileSnippets: string[] = [];
+  const switcherAccountIds: Record<string, string> = {};
+  const holderNames: string[] = [];
+  let selectedSwitcherLabel: string | null = null;
+  for (const f of frames) {
+    const r = f.result;
+    if (!r) continue;
+    if (r.text) texts.push(r.text);
+    if (r.switcherLabels?.length) switcherLabels.push(...r.switcherLabels);
+    if (r.tileSnippets?.length) tileSnippets.push(...r.tileSnippets);
+    if (r.switcherAccountIds) Object.assign(switcherAccountIds, r.switcherAccountIds);
+    if (r.holderNames?.length) holderNames.push(...r.holderNames);
+    if (r.selectedSwitcherLabel && !selectedSwitcherLabel) selectedSwitcherLabel = r.selectedSwitcherLabel;
+  }
+  return {
+    text: texts.join('\n'),
+    switcherLabels,
+    ...(Object.keys(switcherAccountIds).length ? { switcherAccountIds } : {}),
+    tileSnippets,
+    selectedSwitcherLabel,
+    ...(holderNames.length ? { holderNames } : {}),
+  };
+}
+
 export async function readLoyaltyExtraction(tabId: number): Promise<ParsedRewardsExtraction> {
-  const [res] = await chromeApi().scripting.executeScript({ target: { tabId }, func: pageRewardsExtractionScript });
-  const raw = res?.result as { text?: string; switcherLabels?: string[]; tileSnippets?: string[]; selectedSwitcherLabel?: string | null } | undefined;
-  return parseRewardsExtraction({ text: raw?.text ?? '', switcherLabels: raw?.switcherLabels, tileSnippets: raw?.tileSnippets, selectedSwitcherLabel: raw?.selectedSwitcherLabel });
+  const runOnce = async () => {
+    const frames = await chromeApi().scripting.executeScript({ target: { tabId, allFrames: true }, func: pageRewardsExtractionScript });
+    return parseRewardsExtraction(mergeFrameExtractions(frames));
+  };
+  const first = await runOnce();
+  if (first.cards.length > 0 || first.reportedTotal !== undefined) return first;
+  // Give React/Angular reward widgets one brief paint/hydration window when nothing was parsed on initial pass
+  await new Promise((r) => setTimeout(r, 350));
+  return runOnce();
 }
 
 export async function sendLoyaltyCapture(c: {

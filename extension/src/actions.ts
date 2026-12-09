@@ -2,7 +2,7 @@
  * What the side panel and the popup both do with the browser: read settings, ask for site access, read the open page
  * and send it to PointWise. Everything here runs on the member's click; nothing runs on a timer.
  */
-import { buildPayload, type CardBalanceCandidate, type CaptureFor, normalizeServer, pageRewardsExtractionScript, pageTextScript, type ParsedRewardsExtraction, parseRewardsExtraction, postSnapshot, tokenLooksValid, type PostResult, type ProgramInfo, type ReviewFields } from './capture.js';
+import { buildPayload, type CardBalanceCandidate, type CaptureFor, normalizeServer, pageRewardsExtractionScript, pageTextScript, type ParsedRewardsExtraction, parseRewardsExtraction, postSnapshot, tokenLooksValid, type PostResult, type ProgramInfo, type RawPageExtraction, type ReviewFields } from './capture.js';
 import type { HouseholdContext } from './household.js';
 import { originsFor } from './refresh.js';
 import { pickServer, serversFrom } from './servers.js';
@@ -19,7 +19,7 @@ export interface ChromeApi {
   storage: { local: { get(k: string[]): Promise<Record<string, unknown>>; set(v: Record<string, unknown>): Promise<void> }; onChanged: { addListener(f: (changes: Record<string, unknown>) => void): void } };
   runtime: { sendMessage(m: unknown): Promise<{ started?: boolean; reason?: string } | undefined>; getURL(p: string): string };
   tabs: { query(q: { active: boolean; currentWindow?: boolean; lastFocusedWindow?: boolean }): Promise<Tab[]>; onActivated: { addListener(f: () => void): void }; onUpdated: { addListener(f: (id: number, info: { url?: string; status?: string }) => void): void } };
-  scripting: { executeScript<A extends unknown[], R>(o: { target: { tabId: number }; func: (...args: A) => R; args?: A }): Promise<Array<{ result?: R }>> };
+  scripting: { executeScript<A extends unknown[], R>(o: { target: { tabId: number; allFrames?: boolean }; func: (...args: A) => R; args?: A }): Promise<Array<{ result?: R }>> };
   permissions: { request(p: { origins: string[] }): Promise<boolean>; contains(p: { origins: string[] }): Promise<boolean> };
   sidePanel?: { open(o: { windowId: number }): Promise<void> };
   windows: { getCurrent(): Promise<{ id?: number }> };
@@ -86,9 +86,37 @@ export async function readPage(tabId: number): Promise<string> {
 }
 
 export async function readPageExtraction(tabId: number): Promise<ParsedRewardsExtraction> {
-  const [res] = await chromeApi().scripting.executeScript({ target: { tabId }, func: pageRewardsExtractionScript });
-  const raw = res?.result as { text?: string; switcherLabels?: string[]; tileSnippets?: string[]; selectedSwitcherLabel?: string | null } | undefined;
-  return parseRewardsExtraction({ text: raw?.text ?? '', switcherLabels: raw?.switcherLabels, tileSnippets: raw?.tileSnippets, selectedSwitcherLabel: raw?.selectedSwitcherLabel });
+  const merge = (frames: Array<{ result?: RawPageExtraction }>): RawPageExtraction => {
+    const texts: string[] = [];
+    const switcherLabels: string[] = [];
+    const tileSnippets: string[] = [];
+    const switcherAccountIds: Record<string, string> = {};
+    const holderNames: string[] = [];
+    let selectedSwitcherLabel: string | null = null;
+    for (const f of frames) {
+      const r = f.result;
+      if (!r) continue;
+      if (r.text) texts.push(r.text);
+      if (r.switcherLabels?.length) switcherLabels.push(...r.switcherLabels);
+      if (r.tileSnippets?.length) tileSnippets.push(...r.tileSnippets);
+      if (r.switcherAccountIds) Object.assign(switcherAccountIds, r.switcherAccountIds);
+      if (r.holderNames?.length) holderNames.push(...r.holderNames);
+      if (r.selectedSwitcherLabel && !selectedSwitcherLabel) selectedSwitcherLabel = r.selectedSwitcherLabel;
+    }
+    return {
+      text: texts.join('\n'),
+      switcherLabels,
+      ...(Object.keys(switcherAccountIds).length ? { switcherAccountIds } : {}),
+      tileSnippets,
+      selectedSwitcherLabel,
+      ...(holderNames.length ? { holderNames } : {}),
+    };
+  };
+  const runOnce = async () => parseRewardsExtraction(merge(await chromeApi().scripting.executeScript({ target: { tabId, allFrames: true }, func: pageRewardsExtractionScript })));
+  const first = await runOnce();
+  if (first.cards.length > 0 || first.reportedTotal !== undefined) return first;
+  await new Promise((r) => setTimeout(r, 350));
+  return runOnce();
 }
 
 export interface CaptureInput {

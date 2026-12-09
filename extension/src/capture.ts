@@ -12,10 +12,26 @@
  */
 
 import { detectMemberName } from './household.js';
-import { pageRewardsExtractionScript, parseRewardsExtraction, type CardBalanceCandidate, type ParsedRewardsExtraction } from './common/loyalty-dom.js';
+import {
+  analyzeRewardsExtraction,
+  pageRewardsExtractionScript,
+  parseRewardsExtraction,
+  type CardBalanceCandidate,
+  type ExtractionDiagnostics,
+  type ParsedRewardsExtraction,
+  type RawPageExtraction,
+} from './common/loyalty-dom.js';
 import { hostMatches, sha256Hex } from './common/net.js';
 export { hostMatches, isPlainHttp, isPrivateHost, normalizeServer, sha256Hex, tokenLooksValid } from './common/net.js';
-export { pageRewardsExtractionScript, parseRewardsExtraction, type CardBalanceCandidate, type ParsedRewardsExtraction };
+export {
+  analyzeRewardsExtraction,
+  pageRewardsExtractionScript,
+  parseRewardsExtraction,
+  type CardBalanceCandidate,
+  type ExtractionDiagnostics,
+  type ParsedRewardsExtraction,
+  type RawPageExtraction,
+};
 
 export const MAX_TEXT = 30_000;
 export const MIN_TEXT = 10;
@@ -157,6 +173,17 @@ export interface ConflictDetail {
   reason: string;
 }
 
+export interface SnapshotDiagnostics {
+  stage: 'STORED' | 'EXTRACTED' | 'SELECTOR_MISMATCH' | 'NOT_REWARDS_PAGE' | 'PARTIAL';
+  detectedRewardsPage: boolean;
+  cardsDiscovered: Array<{ cardName: string; last4?: string; balance: number; programCode: string; unit?: string }>;
+  programsDiscovered: string[];
+  balancesExtracted: number;
+  balancesStored: number;
+  validationResults: string;
+  summary: string;
+}
+
 export interface PostResult {
   ok: boolean;
   message: string;
@@ -171,6 +198,7 @@ export interface PostResult {
   conflicts?: number;
   pendingConflicts?: ConflictDetail[];
   ecosystemBreakdown?: EcosystemCaptureSummary[];
+  diagnostics?: SnapshotDiagnostics;
   verification?: {
     status: 'UNVERIFIED' | 'MATCHED' | 'MISMATCH' | 'PARTIAL';
     calculatedBalance: number | null;
@@ -184,15 +212,15 @@ export interface PostResult {
 export async function postSnapshot(server: string, token: string, payload: Payload, fetchFn: typeof fetch = fetch): Promise<PostResult> {
   try {
     const r = await fetchFn(`${server}/api/v1/loyalty/ingest/snapshot`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(payload) });
-    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string | string[]; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null; mismatch?: PostResult['mismatch']; member?: { name: string } | null; review?: boolean; preview?: boolean; parsed?: ReadField[]; accountId?: string | null; verification?: PostResult['verification']; ecosystemBreakdown?: EcosystemCaptureSummary[]; pendingConflicts?: ConflictDetail[] };
+    const body = (await r.json().catch(() => ({}))) as { accepted?: boolean; reason?: string; message?: string | string[]; applied?: number; confirmed?: number; kept?: number; conflicts?: number; unmatched?: string | null; mismatch?: PostResult['mismatch']; member?: { name: string } | null; review?: boolean; preview?: boolean; parsed?: ReadField[]; accountId?: string | null; verification?: PostResult['verification']; ecosystemBreakdown?: EcosystemCaptureSummary[]; pendingConflicts?: ConflictDetail[]; diagnostics?: SnapshotDiagnostics };
     const parsed = Array.isArray(body.parsed) ? body.parsed : undefined;
     if (r.status === 401) return { ok: false, message: 'PointWise did not accept the token. Create a new one in PointWise → Loyalty → Imports.' };
     if (!r.ok) return { ok: false, message: (Array.isArray(body.message) ? body.message[0] : body.message) ?? `PointWise answered ${r.status}.` };
-    if (body.accepted === false && body.mismatch?.memberId) return { ok: false, message: body.reason ?? 'This page looks like another household member\'s.', mismatch: body.mismatch, parsed };
-    if (body.preview) return { ok: true, message: 'Read, not saved.', parsed };
-    if (body.accepted === false && body.review) return { ok: false, review: true, message: body.reason ?? 'Check what the page shows, then save.', parsed: parsed ?? [] };
-    if (body.accepted === false) return { ok: false, message: body.reason ?? 'Nothing recognisable on this page.', parsed };
-    if (body.unmatched) return { ok: false, message: body.unmatched, parsed };
+    if (body.accepted === false && body.mismatch?.memberId) return { ok: false, message: body.reason ?? 'This page looks like another household member\'s.', mismatch: body.mismatch, parsed, diagnostics: body.diagnostics };
+    if (body.preview) return { ok: true, message: 'Read, not saved.', parsed, diagnostics: body.diagnostics };
+    if (body.accepted === false && body.review) return { ok: false, review: true, message: body.reason ?? 'Check what the page shows, then save.', parsed: parsed ?? [], diagnostics: body.diagnostics };
+    if (body.accepted === false) return { ok: false, message: body.reason ?? 'Nothing recognisable on this page.', parsed, diagnostics: body.diagnostics };
+    if (body.unmatched) return { ok: false, message: body.unmatched, parsed, diagnostics: body.diagnostics };
     const eco = body.ecosystemBreakdown?.filter((e) => e.cardsUpdated > 0) ?? [];
     const vNote = eco.length > 1
       ? ` ${eco.map((e) => `${e.programCode}: ${e.cardsUpdated} card(s)`).join(', ')}.`
@@ -204,7 +232,7 @@ export async function postSnapshot(server: string, token: string, payload: Paylo
         ? ` ${body.conflicts} need confirmation: ${body.pendingConflicts[0].reason}`
         : ` ${body.conflicts} need your decision in PointWise.`
       : '';
-    return { ok: true, accountId: body.accountId ?? null, parsed, conflicts: body.conflicts ?? 0, pendingConflicts: body.pendingConflicts, ecosystemBreakdown: body.ecosystemBreakdown, verification: body.verification ?? null, message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept.${vNote}${conflictNote}` };
+    return { ok: true, accountId: body.accountId ?? null, parsed, conflicts: body.conflicts ?? 0, pendingConflicts: body.pendingConflicts, ecosystemBreakdown: body.ecosystemBreakdown, verification: body.verification ?? null, diagnostics: body.diagnostics, message: `Sent${body.member?.name ? ` for ${body.member.name}` : ''}. ${body.applied ?? 0} updated, ${body.confirmed ?? 0} confirmed, ${body.kept ?? 0} kept.${vNote}${conflictNote}` };
   } catch {
     return { ok: false, message: 'Could not reach your PointWise server. Check the address.' };
   }

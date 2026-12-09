@@ -201,13 +201,22 @@ export interface ParsedCardBalance {
 export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
   const clean = text.replace(/\u00a0/g, ' ');
   const out = new Map<string, ParsedCardBalance>();
+  const hasCitiContext = /\bthank\s*you®?\b|\bciti(?:bank)?\b/i.test(clean) && !/\bcapital\s+one\b|\bventure\b|\bspark\b/i.test(clean);
+  const SUMMARY_HEADER_WORD_RE = /^\s*(?:total|available|rewards?|thank\s*you|ultimate|membership|aadvantage)/i;
+  const isLinePromo = (idx: number, matchText: string) => {
+    const lineStart = clean.lastIndexOf('\n', idx) + 1;
+    const sameLinePrefix = clean.slice(lineStart, idx);
+    if (PROMO_NEAR.test(sameLinePrefix)) return true;
+    return PROMO_NEAR.test(matchText) && !SUMMARY_HEADER_WORD_RE.test(matchText);
+  };
   const cardWithPts = new RegExp(
     `([A-Za-z][A-Za-z0-9®™℠'&/\\- ]{2,75}?)\\s*(?:\\(|,|\\s)*(?:\\*{2,}|x{2,}|•{2,}|\\.{3}|ending\\s+in)\\s*(\\d{4,5})\\)?[^$\\n]{0,90}?${UNSIGNED_NUM}(?!\\s*[xX%])\\s*((?:(?:aadvantage®?|thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|skymiles®?|mileageplus®?|rapid\\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\\s+one|bilt|wells\\s+fargo)\\s*)?(?:pts|points?|miles?))\\b`,
     'gi',
   );
   let m: RegExpExecArray | null;
   while ((m = cardWithPts.exec(clean))) {
-    const snippetBefore = clean.slice(Math.max(0, m.index - 20), m.index + m[0].length);
+    const lineStart = clean.lastIndexOf('\n', m.index) + 1;
+    const snippetBefore = clean.slice(lineStart, m.index + m[0].length);
     if (PROMO_NEAR.test(snippetBefore)) continue;
     const cardName = m[1]
       .replace(/^(?:card|account|product|rewards?|selected|switch\s+to)\s*[:\-]\s*/i, '')
@@ -223,29 +232,55 @@ export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
         cardName,
         last4,
         balance,
-        ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : {}),
+        ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : inferred.unit === 'miles' ? { rewardUnit: 'miles' } : {}),
       });
     }
   }
 
-  // Multiline header-first card format (e.g. "Total ThankYou® Points\nfor card ending in 8976\n\n1,947")
+  // Multiline header-first card format:
+  // "Total ThankYou® Points\nfor card ending in 8976\n\n1,947"
+  // "Total Available Miles\nfor card ending in 7004\n\n123,575"
   const headerCardRe = new RegExp(
-    `([^\\n]{0,80}?(?:thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|aadvantage®?|capital\\s+one|wells\\s+fargo|bilt)[^\\n]{0,40}?(?:points?|pts|miles?|rewards?))\\s*(?:\\n|\\s)+(?:for\\s+)?(?:card|account)\\s+(?:ending\\s+in|••••|\\*{2,}|x{2,}|\\.{3})\\s*(\\d{4,5})\\b[\\s\\n:–\\-]{1,24}${UNSIGNED_NUM}(?!\\s*[xX%])`,
+    `([^\\n]{0,90}?(?:thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|aadvantage®?|capital\\s+one|wells\\s+fargo|bilt|total\\s+available|available|rewards?)[A-Za-z®™℠\\s]{0,30}?\\b(?:points?|pts|miles?|rewards?))\\s*(?:\\n|\\s)+(?:for\\s+)?(?:card|account)\\s+(?:ending\\s+in|ending|••••|••|\\*{2,}|x{2,}|\\.{3}|-)\\s*(\\d{4,5})\\b(?:[\\s\\n:–\\-•]*(?:available|balance|points?|pts|miles?|rewards?))?[\\s\\n:–\\-•]{1,28}${UNSIGNED_NUM}(?!\\s*[xX%])`,
     'gi',
   );
   while ((m = headerCardRe.exec(clean))) {
-    const snippetBefore = clean.slice(Math.max(0, m.index - 20), m.index + m[0].length);
-    if (PROMO_NEAR.test(snippetBefore)) continue;
+    if (isLinePromo(m.index, m[0])) continue;
     const last4 = m[2];
     const balance = toInt(m[3]);
     if (!Number.isFinite(balance) || balance < 0) continue;
     const inferred = inferProgramCodeFromLabel(m[1]);
+    const inferredCode = inferred.programCode ?? (inferred.unit === 'miles' && hasCitiContext ? 'AA_AADVANTAGE' : undefined);
+    const rewardUnit = inferred.unit ?? (inferredCode === 'AA_AADVANTAGE' ? 'miles' : undefined);
     if (!out.has(last4)) {
       out.set(last4, {
         cardName: `Card ••${last4}`,
         last4,
         balance,
-        ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : {}),
+        ...(inferredCode ? { rewardUnit, inferredProgramCode: inferredCode } : rewardUnit ? { rewardUnit } : {}),
+      });
+    }
+  }
+
+  // Ending-first multiline format ("for card ending in 7004\nTotal Available Miles\n123,575")
+  const endingFirstRe = new RegExp(
+    `(?:for\\s+)?(?:card\\s+)?(?:ending\\s+in|••••|••|\\*{2,}|x{2,}|\\.{3})\\s*(\\d{4,5})\\b[^\\n]{0,30}\\n\\s*([^\\n]{0,80}?(?:thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|aadvantage®?|total\\s+available|available\\s+(?:points?|miles?)|rewards?\\s+balance)[^\\n]{0,30}?)\\s*(?:[\\s\\n:–\\-•]*(?:available|balance))?[\\s\\n:–\\-]{1,28}${UNSIGNED_NUM}(?!\\s*[xX%])`,
+    'gi',
+  );
+  while ((m = endingFirstRe.exec(clean))) {
+    if (isLinePromo(m.index, m[0])) continue;
+    const last4 = m[1];
+    const balance = toInt(m[3]);
+    if (!Number.isFinite(balance) || balance < 0) continue;
+    const inferred = inferProgramCodeFromLabel(m[2]);
+    const inferredCode = inferred.programCode ?? (inferred.unit === 'miles' && hasCitiContext ? 'AA_AADVANTAGE' : undefined);
+    const rewardUnit = inferred.unit ?? (inferredCode === 'AA_AADVANTAGE' ? 'miles' : undefined);
+    if (!out.has(last4)) {
+      out.set(last4, {
+        cardName: `Card ••${last4}`,
+        last4,
+        balance,
+        ...(inferredCode ? { rewardUnit, inferredProgramCode: inferredCode } : rewardUnit ? { rewardUnit } : {}),
       });
     }
   }

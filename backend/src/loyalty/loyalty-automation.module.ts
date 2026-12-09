@@ -15,7 +15,7 @@ import { MailboxService } from '../mailbox/mailbox.service';
 import { NotificationsModule, NotificationsService } from '../notifications/notifications.service';
 import { parseCardBalancesFromText, parseLoyaltyEmail, parseLoyaltyText, programByCode, ParsedObservation, ProgramRule } from '../domain/loyalty-email';
 import { ALIASES, catalogByCode, catalogForName, genericRule, readFields, ruleFor } from '../domain/program-catalog';
-import { canonicalProgramCode } from '../domain/balance-reconciliation';
+import { canonicalProgramCode, programSubAccountStrategy } from '../domain/balance-reconciliation';
 import { memberMismatch, memberRole } from '../domain/loyalty-member';
 import { parseLoyaltyStatement } from '../domain/loyalty-statement';
 import { extractPdfLines } from '../spend/pdf-extract';
@@ -189,19 +189,60 @@ export class LoyaltyIngestController {
     if (!rule) throw new BadRequestException(`Unknown program "${dto.program}"`);
     const when = dto.capturedAt ? new Date(dto.capturedAt) : new Date();
     const parsed = parseLoyaltyText(rule, '', dto.text, when);
+    const canonicalPrimary = canonicalProgramCode(rule.programCode, ALIASES) || rule.programCode.toUpperCase();
     const textCards = parseCardBalancesFromText(dto.text);
+    const mergedCards = (() => {
+      const incoming = dto.cards ?? [];
+      if (!incoming.length && !textCards.length) return [];
+      const byLast4 = new Map<string, CardCaptureDto | (typeof textCards)[number]>();
+      for (const c of textCards) {
+        if (c.last4) byLast4.set(c.last4, c);
+      }
+      for (const c of incoming) {
+        if (c.last4) byLast4.set(c.last4, c);
+      }
+      const noLast4 = incoming.filter((c) => !c.last4);
+      return [...byLast4.values(), ...noLast4];
+    })();
+    const strategySupportsCards = programSubAccountStrategy(canonicalPrimary) !== 'NONE';
     const cardsInput = dto.cards?.length
-      ? dto.cards
-      : textCards.length > 1 || (textCards.length === 1 && Boolean(textCards[0].inferredProgramCode))
+      ? mergedCards
+      : textCards.length > 1 || (textCards.length === 1 && (Boolean(textCards[0].inferredProgramCode) || strategySupportsCards))
         ? textCards
         : undefined;
     const digits = dto.memberDigits ?? parsed.memberDigits ?? null;
     const read = readFields(rule, parsed.observations, digits);
     const manual = reviewObservations(dto.fields, when);
     const hasCards = Boolean(cardsInput?.length);
+    const detectedRewardsPage =
+      hasCards ||
+      dto.reportedTotal != null ||
+      parsed.observations.length > 0 ||
+      /\b(?:thank\s*you|aadvantage|ultimate\s+rewards|membership\s+rewards|available\s+(?:points?|miles?)|rewards?\s+(?:summary|balance)|for\s+card\s+ending\s+in)\b/i.test(dto.text);
     const base = { programName: rule.name, program: rule.programCode, parsed: read.fields, complete: read.complete || hasCards, generic: rule.generic === true, rules: parsed.rules, unverifiedParser: true, cardsDetected: cardsInput?.length ?? 0 };
     if (dto.preview) return { accepted: false, preview: true, ...base };
-    if (!parsed.observations.length && !manual.length && !dto.fields?.accountLast4 && !hasCards && dto.reportedTotal == null) return { accepted: false, review: true, reason: 'Nothing recognisable on this page. Open the page that shows your balance and status, then capture again; or enter what it shows and save.', ...base };
+    if (!parsed.observations.length && !manual.length && !dto.fields?.accountLast4 && !hasCards && dto.reportedTotal == null) {
+      const stage = detectedRewardsPage ? ('SELECTOR_MISMATCH' as const) : ('NOT_REWARDS_PAGE' as const);
+      const reason = detectedRewardsPage
+        ? 'Detected rewards page, but balance extraction failed (possible selector mismatch). Open Debug details or enter the balance and save.'
+        : 'No rewards balances found on this page. Open the page that shows your balance and status, then capture again; or enter what it shows and save.';
+      return {
+        accepted: false,
+        review: true,
+        reason,
+        diagnostics: {
+          stage,
+          detectedRewardsPage,
+          cardsDiscovered: [],
+          programsDiscovered: [],
+          balancesExtracted: 0,
+          balancesStored: 0,
+          validationResults: detectedRewardsPage ? 'SELECTOR_MISMATCH' : 'NONE',
+          summary: reason,
+        },
+        ...base,
+      };
+    }
     // a partial or generic reading waits for the member's review (the extension shows the form, then sends `fields`)
     if (!read.complete && !dto.fields && !hasCards && dto.reportedTotal == null) return { accepted: false, review: true, reason: `Only part of the page could be read${rule.generic ? ` (no tuned rules for ${rule.name} yet)` : ''}. Check the values and save.`, ...base };
     let member: { id: string; nickname: string } | null = null;
@@ -239,7 +280,6 @@ export class LoyaltyIngestController {
         )
       : null;
 
-    const canonicalPrimary = canonicalProgramCode(rule.programCode, ALIASES) || rule.programCode.toUpperCase();
     const primaryCards = partitioned ? (partitioned.groups.get(canonicalPrimary) ?? []) : [];
     const secondaryGroups = partitioned
       ? [...partitioned.groups.entries()].filter(([code]) => code !== canonicalPrimary)
@@ -339,6 +379,47 @@ export class LoyaltyIngestController {
       .filter((c) => c.outcome === 'CONFLICT' || c.outcome === 'PENDING')
       .map((c) => ({ field: c.field, from: c.from, to: c.to, reason: c.reason }));
 
+    const cardsDiscovered = [
+      ...primaryCards.map((c) => ({
+        cardName: c.cardName,
+        ...(c.last4 ? { last4: c.last4 } : {}),
+        balance: c.balance,
+        programCode: canonicalPrimary,
+        unit: rule.unit,
+      })),
+      ...secondaryGroups.flatMap(([code, list]) =>
+        list.map((c) => ({
+          cardName: c.cardName,
+          ...(c.last4 ? { last4: c.last4 } : {}),
+          balance: c.balance,
+          programCode: code,
+          unit: code === 'AA_AADVANTAGE' || code === 'C1_MILES' ? 'miles' : 'points',
+        })),
+      ),
+    ];
+    const programsDiscovered = [
+      ...(primaryCards.length || observed.some((o) => o.field === 'balance') || r.verification ? [canonicalPrimary] : []),
+      ...secondaryResults.map((s) => s.programCode),
+    ];
+    const balancesStored = sum('applied') + sum('confirmed');
+    const validationResults = pendingConflicts.length
+      ? `CONFLICT (${pendingConflicts.length})`
+      : ecosystemBreakdown.length > 1
+        ? ecosystemBreakdown.map((e) => `${e.programCode}:${e.verificationStatus ?? 'STORED'}`).join(', ')
+        : r.verification?.status ?? (balancesStored > 0 ? 'STORED' : 'KEPT');
+    const diagnostics = {
+      stage: balancesStored > 0 || cardsDiscovered.length > 0 ? ('STORED' as const) : ('EXTRACTED' as const),
+      detectedRewardsPage,
+      cardsDiscovered,
+      programsDiscovered: [...new Set(programsDiscovered)],
+      balancesExtracted: cardsDiscovered.length || (observed.some((o) => o.field === 'balance') ? 1 : 0),
+      balancesStored,
+      validationResults,
+      summary: cardsDiscovered.length
+        ? `Detected ${[...new Set(programsDiscovered)].map((code) => `${cardsDiscovered.filter((c) => c.programCode === code).length} ${code}`).join(', ')}.`
+        : `Captured ${rule.name} snapshot.`,
+    };
+
     return {
       accepted: true,
       ...r,
@@ -353,6 +434,7 @@ export class LoyaltyIngestController {
       verification: r.verification ?? reviewed?.verification ?? null,
       ecosystemBreakdown,
       pendingConflicts,
+      diagnostics,
       member: member ? { id: member.id, name: member.nickname } : null,
       ...base,
     };

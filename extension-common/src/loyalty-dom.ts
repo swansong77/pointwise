@@ -37,14 +37,25 @@ export interface ParsedRewardsExtraction {
 }
 
 const PROMO_RE = /\b(?:earn(?:ed|s)?|bonus|up to|get|offer|spend|welcome|refer(?:ral)?|limited time|transfer partners?|apr|annual fee|sign in|log in|forgot)\b/i;
+const SUMMARY_HEADER_WORD_RE = /^\s*(?:total|available|rewards?|thank\s*you|ultimate|membership|aadvantage)/i;
 const NOISE_CARD_NAME_RE = /^(?:total|combined|all|hi|hello|welcome|mr\.?|ms\.?|mrs\.?|account|balance|available|rewards|points|miles|summary|statement|payment|minimum due|activity|transactions?|recent activity)$/i;
 const MERCHANT_RE = /\b(?:wal[-\s]?mart|sam'?s\s*club|costco|amazon(?:\.com)?|amzn|target|shell|exxon|chevron|mobil|sunoco|bp|starbucks|dunkin|mcdonald'?s|chipotle|home\s*depot|lowe'?s|best\s*buy|whole\s*foods|trader\s*joe'?s|kroger|publix|safeway|albertsons|cvs|walgreens|rite\s*aid|uber(?:\s*eats)?|lyft|doordash|grubhub|instacart|netflix|spotify|hulu|disney\+?|apple\.com|google\s*\*|paypal\s*\*|sq\s*\*|tst\*|pos\s+|ach\s+|purchase|merchant|earning\s+on)\b/i;
-const CARD_KEYWORD_RE = /\b(?:card|visa|mastercard|amex|american\s+express|chase|sapphire|freedom|ink|citi|strata|diamond|simplicity|costco\s+anywhere|custom\s+cash|double\s+cash|thankyou|aadvantage|capital\s+one|venture|quicksilver|savor|spark|wells\s+fargo|autograph|active\s+cash|reflect|attune|bilt|bank\s+of\s+america|customized\s+cash|unlimited\s+cash|premium\s+rewards|us\s+bank|altitude|discover|reserve|preferred|unlimited|flex|select|elite|premier|business|world|explorer|quest|club|united|delta|skymiles|bonvoy|honors|hyatt|ihg|one\s+rewards|southwest|alaska|jetblue|aeroplan)\b/i;
+const CARD_KEYWORD_RE = /\b(?:card|visa|mastercard|amex|american\s+express|chase|sapphire|freedom|ink|citi|strata|diamond|simplicity|costco\s+anywhere|custom\s+cash|double\s+cash|thankyou|aadvantage|capital\s+one|venture|quicksilver|savor|spark|wells\s+fargo|autograph|active\s+cash|reflect|attune|bilt|bank\s+of\s+america|customized\s+cash|unlimited\s+cash|premium\s+rewards|us\s+bank|altitude|discover|reserve|preferred|unlimited|flex|select|platinum|elite|premier|business|world|explorer|quest|club|united|delta|skymiles|bonvoy|honors|hyatt|ihg|one\s+rewards|southwest|alaska|jetblue|aeroplan)\b/i;
 const TX_ROW_CUE_RE = /(?:\$\s*\d[\d,]*\.\d{2}|\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])(?:\/\d{2,4})?\b|\+\s*\d[\d,]*\s*(?:pts|points?|miles?)\b)/i;
 const SUMMARY_LABEL_RE =
-  /(?:total\s+(?:available\s+)?(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|combined\s+(?:balance|points?|miles?)|available\s+(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|all\s+points?\s+available)\s*(?:balance)?\s*(?:is|:|-\s+)?\s*(?<![-$\u2212.\d,])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,]*\.\d)(?![\d,])\s*(?:pts|points?|miles?)?\b/i;
+  /(?:total\s+(?:available\s+)?(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|combined\s+(?:balance|points?|miles?)|available\s+(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|all\s+points?\s+available)\s*(?:balance)?\s*(?:is|:|-\s+)?\s*(?<![-$\u2212.\d,])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,]*\.\d)(?![\d,])\s*(?:pts|points?|miles?)?\b/gi;
 const SUMMARY_NUM_BEFORE_RE =
-  /(?<![-$\u2212.\d,])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,]*\.\d)(?![\d,])\s*(?:total\s+)?(?:available\s+)?(?:ultimate\s+rewards®?|thankyou®?|membership\s+rewards®?)\s*(?:points?|pts|miles?)/i;
+  /(?<![-$\u2212.\d,])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,]*\.\d)(?![\d,])\s*(?:total\s+)?(?:available\s+)?(?:ultimate\s+rewards®?|thankyou®?|membership\s+rewards®?)\s*(?:points?|pts|miles?)/gi;
+
+export interface ExtractionDiagnostics {
+  detectedRewardsPage: boolean;
+  cardsDiscovered: number;
+  programsDiscovered: string[];
+  programSummary: Array<{ programCode: string; label: string; count: number; total: number; unit: 'points' | 'miles' }>;
+  status: 'READY' | 'SELECTOR_MISMATCH' | 'NOT_REWARDS_PAGE';
+  summaryText: string;
+  debugLines: string[];
+}
 
 const REWARD_PROGRAM_PATTERNS: Array<{ re: RegExp; programCode: string; label: string; unit: 'points' | 'miles' }> = [
   { re: /\baadvantage®?\s*(?:miles?)?\b/i, programCode: 'AA_AADVANTAGE', label: 'AAdvantage Miles', unit: 'miles' },
@@ -139,12 +150,49 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
   const extractFromBlock = (block: string, basePriority: number) => {
     const cleanedBlock = clean(block);
     const blockAccountId = switcherAccounts[cleanedBlock] || switcherAccounts[block];
+    const hasCitiContext = /\bthank\s*you®?\b|\bciti(?:bank)?\b/i.test(`${block}\n${mergedText}`) && !/\bcapital\s+one\b|\bventure\b|\bspark\b/i.test(`${block}\n${mergedText}`);
+    const hasAaContextInPage = /\baadvantage®?\b|\bamerican\s+airlines\b/i.test(block);
+
+    const resolveHeaderCardName = (matchIndex: number, last4: string, explicitPrefix?: string): string => {
+      if (explicitPrefix) {
+        const cleaned = cleanExtractedCardName(explicitPrefix).cardName;
+        if (CARD_KEYWORD_RE.test(cleaned) && !PROMO_RE.test(cleaned) && isValidExtractedCardName(cleaned, cleaned, holderNames)) {
+          return cleaned;
+        }
+      }
+      const before = block.slice(Math.max(0, matchIndex - 140), matchIndex);
+      const prevLines = before.split('\n').map((l) => l.trim()).filter(Boolean);
+      const prevLine = prevLines[prevLines.length - 1];
+      if (prevLine && prevLine.length <= 65 && !/\d/.test(prevLine) && !PROMO_RE.test(prevLine) && CARD_KEYWORD_RE.test(prevLine)) {
+        const cleaned = cleanExtractedCardName(prevLine).cardName;
+        if (isValidExtractedCardName(cleaned, prevLine, holderNames)) return cleaned;
+      }
+      return `Card ••${last4}`;
+    };
+
+    const isLinePromoNoise = (matchIndex: number, matchText: string): boolean => {
+      const lineStart = block.lastIndexOf('\n', matchIndex) + 1;
+      const sameLinePrefix = block.slice(lineStart, matchIndex);
+      // Only treat same-line promo copy or promo text inside the match (excluding summary headers) as noise;
+      // never reject a real card summary because "Offers" / "Welcome" appeared on a separate widget line above it.
+      if (PROMO_RE.test(sameLinePrefix)) return true;
+      return PROMO_RE.test(matchText) && !SUMMARY_HEADER_WORD_RE.test(matchText);
+    };
+
+    const upsertCandidate = (cand: CardBalanceCandidate, priority: number) => {
+      const prev = cardsByLast4.get(cand.last4!);
+      if (!prev || priority > prev.priority) {
+        cardsByLast4.set(cand.last4!, { priority, cand });
+      }
+    };
+
     // 1. Inline card title + last-4 + unsigned point/mile balance with optional reward program suffix
     const re =
       /([A-Za-z][A-Za-z0-9®™℠'&/|.\- ]{2,80}?)\s*(?:\(|,|\s)*(?:\.{3}|••|••••|\*{2,}|x{2,}|ending\s+in\s*|#\s*)(\d{4,5})\)?[^$\n]{0,90}?(?<![-$\u2212])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b|\s*[xX%])\s*((?:(?:aadvantage®?|thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|skymiles®?|mileageplus®?|rapid\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\s+one|bilt|wells\s+fargo)\s*)?(?:pts|points?|miles?))\b/gi;
     let m: RegExpExecArray | null;
     while ((m = re.exec(block))) {
-      const fragment = block.slice(Math.max(0, m.index - 24), m.index + m[0].length);
+      const lineStart = block.lastIndexOf('\n', m.index) + 1;
+      const fragment = block.slice(lineStart, m.index + m[0].length);
       if (PROMO_RE.test(fragment)) continue;
       const { cardName, accountHolderName } = cleanExtractedCardName(m[1]);
       if (!isValidExtractedCardName(cardName, fragment, holderNames)) continue;
@@ -154,50 +202,84 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
       const rewardContext = `${m[0]} ${cardName}`;
       const inferred = inferProgramFromRewardText(rewardContext);
       const priority = basePriority + (CARD_KEYWORD_RE.test(cardName) ? 10 : 0);
-      const prev = cardsByLast4.get(last4);
-      if (!prev || priority > prev.priority) {
-        cardsByLast4.set(last4, {
-          priority,
-          cand: {
-            cardName,
-            last4,
-            balance: Math.round(balance),
-            ...(blockAccountId ? { providerAccountId: blockAccountId } : {}),
-            ...(accountHolderName ? { accountHolderName } : {}),
-            ...(inferred.programCode ? { rewardUnit: inferred.unit, rewardProgramLabel: inferred.label, inferredProgramCode: inferred.programCode } : {}),
-            ...(selectedCardLast4 === last4 ? { isSelectedCard: true } : {}),
-          },
-        });
-      }
+      upsertCandidate(
+        {
+          cardName,
+          last4,
+          balance: Math.round(balance),
+          ...(blockAccountId ? { providerAccountId: blockAccountId } : {}),
+          ...(accountHolderName ? { accountHolderName } : {}),
+          ...(inferred.programCode ? { rewardUnit: inferred.unit, rewardProgramLabel: inferred.label, inferredProgramCode: inferred.programCode } : {}),
+          ...(selectedCardLast4 === last4 ? { isSelectedCard: true } : {}),
+        },
+        priority,
+      );
     }
 
     // 2. Multiline / header-first Citi & portal widgets:
     //    "Total ThankYou® Points\nfor card ending in 8976\n\n1,947"
+    //    "Total Available Miles\nfor card ending in 7004\n\n123,575"
     const headerCardRe =
-      /([^\n]{0,80}?(?:thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|aadvantage®?|capital\s+one|wells\s+fargo|bilt)[^\n]{0,40}?(?:points?|pts|miles?|rewards?))\s*(?:\n|\s)+(?:for\s+)?(?:card|account)\s+(?:ending\s+in|••••|\*{2,}|x{2,}|\.{3})\s*(\d{4,5})\b[\s\n:–\-]{1,24}(?<![-$\u2212.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b|\s*[xX%])/gi;
+      /([^\n]{0,90}?(?:thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|aadvantage®?|capital\s+one|wells\s+fargo|bilt|total\s+available|available|rewards?)[A-Za-z®™℠\s]{0,30}?\b(?:points?|pts|miles?|rewards?))\s*(?:\n|\s)+(?:for\s+)?(?:card|account)\s+(?:ending\s+in|ending|••••|••|\*{2,}|x{2,}|\.{3}|-)\s*(\d{4,5})\b(?:[\s\n:–\-•]*(?:available|balance|points?|pts|miles?|rewards?))?[\s\n:–\-•]{1,28}(?<![-$\u2212.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b|\s*[xX%])/gi;
     while ((m = headerCardRe.exec(block))) {
-      const fragment = block.slice(Math.max(0, m.index - 24), m.index + m[0].length);
-      if (PROMO_RE.test(fragment)) continue;
+      if (isLinePromoNoise(m.index, m[0])) continue;
       const last4 = m[2];
       const balance = Number(m[3].replace(/,/g, ''));
       if (!Number.isFinite(balance) || balance < 0) continue;
-      const inferred = inferProgramFromRewardText(m[1]);
-      const placeholderName = `Card ••${last4}`;
-      const priority = basePriority; // lower than explicit card-product matches so switcher product names win
-      const prev = cardsByLast4.get(last4);
-      if (!prev || priority > prev.priority) {
-        cardsByLast4.set(last4, {
-          priority,
-          cand: {
-            cardName: placeholderName,
-            last4,
-            balance: Math.round(balance),
-            ...(blockAccountId ? { providerAccountId: blockAccountId } : {}),
-            ...(inferred.programCode ? { rewardUnit: inferred.unit, rewardProgramLabel: inferred.label, inferredProgramCode: inferred.programCode } : {}),
-            ...(selectedCardLast4 === last4 ? { isSelectedCard: true } : {}),
-          },
-        });
-      }
+      const cardName = resolveHeaderCardName(m.index, last4);
+      const inferred = inferProgramFromRewardText(`${m[1]} ${cardName}`);
+      const inferredCode = inferred.programCode ?? (inferred.unit === 'miles' && (hasAaContextInPage || hasCitiContext) ? 'AA_AADVANTAGE' : undefined);
+      const inferredLabel = inferred.label ?? (inferredCode === 'AA_AADVANTAGE' ? 'AAdvantage Miles' : undefined);
+      const rewardUnit = inferred.unit ?? (inferredCode === 'AA_AADVANTAGE' ? 'miles' : undefined);
+      const priority = basePriority + (cardName !== `Card ••${last4}` ? 5 : 0);
+      upsertCandidate(
+        {
+          cardName,
+          last4,
+          balance: Math.round(balance),
+          ...(blockAccountId ? { providerAccountId: blockAccountId } : {}),
+          ...(inferredCode
+            ? { rewardUnit, rewardProgramLabel: inferredLabel, inferredProgramCode: inferredCode }
+            : rewardUnit
+              ? { rewardUnit }
+              : {}),
+          ...(selectedCardLast4 === last4 ? { isSelectedCard: true } : {}),
+        },
+        priority,
+      );
+    }
+
+    // 3. Ending-first stacked blocks inside tiles:
+    //    "Citi Strata Premier ••6607\nTotal ThankYou Points\n25,136"
+    //    "for card ending in 7004\nTotal Available Miles\n123,575"
+    const endingFirstRe =
+      /(?:([A-Za-z][A-Za-z0-9®™℠'&/|.\- ]{2,70}?)[ \t]+)?(?:for\s+)?(?:card\s+)?(?:ending\s+in|••••|••|\*{2,}|x{2,}|\.{3})\s*(\d{4,5})\b[^\n]{0,30}\n\s*([^\n]{0,80}?(?:thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|aadvantage®?|total\s+available|available\s+(?:points?|miles?)|rewards?\s+balance)[^\n]{0,30}?)\s*(?:[\s\n:–\-•]*(?:available|balance))?[\s\n:–\-]{1,28}(?<![-$\u2212.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b|\s*[xX%])/gi;
+    while ((m = endingFirstRe.exec(block))) {
+      if (isLinePromoNoise(m.index, m[0])) continue;
+      const last4 = m[2];
+      const balance = Number(m[4].replace(/,/g, ''));
+      if (!Number.isFinite(balance) || balance < 0) continue;
+      const cardName = resolveHeaderCardName(m.index, last4, m[1]);
+      const inferred = inferProgramFromRewardText(`${m[3]} ${cardName}`);
+      const inferredCode = inferred.programCode ?? (inferred.unit === 'miles' && (hasAaContextInPage || hasCitiContext) ? 'AA_AADVANTAGE' : undefined);
+      const inferredLabel = inferred.label ?? (inferredCode === 'AA_AADVANTAGE' ? 'AAdvantage Miles' : undefined);
+      const rewardUnit = inferred.unit ?? (inferredCode === 'AA_AADVANTAGE' ? 'miles' : undefined);
+      const priority = basePriority + (cardName !== `Card ••${last4}` ? 5 : 0);
+      upsertCandidate(
+        {
+          cardName,
+          last4,
+          balance: Math.round(balance),
+          ...(blockAccountId ? { providerAccountId: blockAccountId } : {}),
+          ...(inferredCode
+            ? { rewardUnit, rewardProgramLabel: inferredLabel, inferredProgramCode: inferredCode }
+            : rewardUnit
+              ? { rewardUnit }
+              : {}),
+          ...(selectedCardLast4 === last4 ? { isSelectedCard: true } : {}),
+        },
+        priority,
+      );
     }
   };
 
@@ -211,11 +293,14 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
 
   let reportedTotal: number | undefined;
   for (const re of [SUMMARY_LABEL_RE, SUMMARY_NUM_BEFORE_RE]) {
-    const m = re.exec(mergedText);
-    if (m && !PROMO_RE.test(mergedText.slice(Math.max(0, m.index - 30), m.index))) {
+    re.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(mergedText))) {
       const lineStart = mergedText.lastIndexOf('\n', m.index) + 1;
       const lineEnd = mergedText.indexOf('\n', m.index);
       const line = mergedText.slice(lineStart, lineEnd === -1 ? mergedText.length : lineEnd);
+      const sameLineBefore = mergedText.slice(lineStart, m.index);
+      if (PROMO_RE.test(sameLineBefore)) continue;
       const near = mergedText.slice(m.index, Math.min(mergedText.length, m.index + m[0].length + 60));
       if (cardLineRe.test(line) || /\bfor\s+(?:card|account)\s+ending\s+in\s*\d{4}/i.test(near)) continue;
       // On mixed-ecosystem pages (e.g. Citi showing both ThankYou Points and AAdvantage Miles),
@@ -228,6 +313,7 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
         break;
       }
     }
+    if (reportedTotal !== undefined) break;
   }
 
   return {
@@ -241,9 +327,91 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
 }
 
 /**
+ * Produces user-facing diagnostic details explaining what rewards programs and card balances
+ * were detected in the DOM, or whether a rewards page failed selector/pattern extraction.
+ */
+export function analyzeRewardsExtraction(ext: ParsedRewardsExtraction, fallbackProgramCode?: string): ExtractionDiagnostics {
+  const byProg = new Map<string, { label: string; count: number; total: number; unit: 'points' | 'miles' }>();
+  for (const c of ext.cards) {
+    const code = c.inferredProgramCode || (c.rewardUnit === 'miles' && fallbackProgramCode === 'CITI_TYP' ? 'AA_AADVANTAGE' : fallbackProgramCode || 'UNKNOWN');
+    const unit: 'points' | 'miles' = c.rewardUnit ?? (code === 'AA_AADVANTAGE' || code === 'C1_MILES' ? 'miles' : 'points');
+    const label =
+      c.rewardProgramLabel ||
+      (code === 'CITI_TYP'
+        ? 'ThankYou'
+        : code === 'AA_AADVANTAGE'
+          ? 'AAdvantage'
+          : code === 'CHASE_UR'
+            ? 'Ultimate Rewards'
+            : code === 'AMEX_MR'
+              ? 'Membership Rewards'
+              : code);
+    const cur = byProg.get(code) ?? { label, count: 0, total: 0, unit };
+    cur.count += 1;
+    cur.total += c.balance;
+    byProg.set(code, cur);
+  }
+  const programSummary = [...byProg.entries()].map(([programCode, v]) => ({ programCode, ...v }));
+  const detectedRewardsPage =
+    ext.cards.length > 0 ||
+    ext.reportedTotal !== undefined ||
+    /\b(?:thank\s*you|aadvantage|ultimate\s+rewards|membership\s+rewards|available\s+(?:points?|miles?)|rewards?\s+(?:summary|balance)|for\s+card\s+ending\s+in)\b/i.test(ext.text);
+
+  if (ext.cards.length > 0) {
+    const parts = programSummary.map((p) => {
+      const short = p.label.replace(/\s+(?:Points|Miles)$/i, '');
+      return `${p.count} ${short} balance${p.count === 1 ? '' : 's'}`;
+    });
+    return {
+      detectedRewardsPage: true,
+      cardsDiscovered: ext.cards.length,
+      programsDiscovered: programSummary.map((p) => p.programCode),
+      programSummary,
+      status: 'READY',
+      summaryText: `Detected: ${parts.join(', ')}. Ready to capture.`,
+      debugLines: [
+        `Cards discovered: ${ext.cards.length} (${ext.cards.map((c) => `${c.cardName}${c.last4 ? ` ••${c.last4}` : ''}: ${c.balance.toLocaleString('en-US')}`).join('; ')})`,
+        `Reward programs: ${programSummary.map((p) => `${p.programCode} (${p.total.toLocaleString('en-US')} ${p.unit})`).join(', ')}`,
+      ],
+    };
+  }
+  if (ext.reportedTotal !== undefined) {
+    return {
+      detectedRewardsPage: true,
+      cardsDiscovered: 0,
+      programsDiscovered: fallbackProgramCode ? [fallbackProgramCode] : [],
+      programSummary: [],
+      status: 'READY',
+      summaryText: `Detected program balance (${ext.reportedTotal.toLocaleString('en-US')}). Ready to capture.`,
+      debugLines: [`Program balance detected: ${ext.reportedTotal.toLocaleString('en-US')}`],
+    };
+  }
+  if (detectedRewardsPage) {
+    return {
+      detectedRewardsPage: true,
+      cardsDiscovered: 0,
+      programsDiscovered: [],
+      programSummary: [],
+      status: 'SELECTOR_MISMATCH',
+      summaryText: 'Detected rewards page. Balance extraction failed. Possible selector mismatch.',
+      debugLines: ['Detected rewards keywords in DOM, but 0 card or total balances matched extraction patterns.'],
+    };
+  }
+  return {
+    detectedRewardsPage: false,
+    cardsDiscovered: 0,
+    programsDiscovered: [],
+    programSummary: [],
+    status: 'NOT_REWARDS_PAGE',
+    summaryText: 'Open the page that shows your rewards balance and cards, then click Capture.',
+    debugLines: ['No rewards keywords or card balances found in the current DOM.'],
+  };
+}
+
+/**
  * Self-contained DOM reader injected via `chrome.scripting.executeScript`.
- * Reads open shadow roots, `<select>` / `[role="listbox"]` card switchers, and card summary tiles
- * without hardcoding issuer selectors or stripping card switcher context.
+ * Uses a layout-aware recursive walker across live DOM, open shadow roots, `<slot>` nodes, and closed accordions
+ * (preventing detached-clone innerText concatenation like "89761,947"), without hardcoding card names.
  */
 export function pageRewardsExtractionScript(): RawPageExtraction {
   const switcherLabels: string[] = [];
@@ -274,10 +442,10 @@ export function pageRewardsExtractionScript(): RawPageExtraction {
         }
       }
     });
-    root.querySelectorAll('[role="option"], [role="combobox"], button[aria-haspopup]').forEach((el) => {
+    root.querySelectorAll('[role="option"], [role="combobox"], [role="tab"], button[aria-haspopup]').forEach((el) => {
       if (isActivityContainer(el)) return;
       const txt = ((el as HTMLElement).innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (txt && txt.length <= 160 && /\d{4}/.test(txt)) {
+      if (txt && txt.length <= 180 && /\d{4}/.test(txt)) {
         switcherLabels.push(txt);
         const rawId = el.getAttribute('data-account-id') || el.getAttribute('data-card-id') || el.getAttribute('data-value');
         if (rawId && rawId.trim() && rawId.trim() !== txt && rawId.length <= 80 && !/\s/.test(rawId)) {
@@ -286,14 +454,19 @@ export function pageRewardsExtractionScript(): RawPageExtraction {
         if (el.getAttribute('aria-selected') === 'true' && !selectedSwitcherLabel) selectedSwitcherLabel = txt;
       }
     });
-    // Exclude generic <tr> table rows so merchant/transaction rows never masquerade as card tiles; include Citi/portal reward summary cards
-    root.querySelectorAll('[role="listitem"], [data-testid*="card" i], [class*="card" i], [data-testid*="thankyou" i], [class*="thankyou" i], [class*="rewards-summary" i], [class*="card-balance" i], li').forEach((el) => {
-      if (isActivityContainer(el)) return;
-      const txt = ((el as HTMLElement).innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (txt && txt.length <= 260 && /\d{4}/.test(txt) && /(?:pts|points?|miles?|thank\s*you)/i.test(txt)) {
-        tileSnippets.push(txt);
-      }
-    });
+    // Exclude transaction/activity tables; capture modern portal/Citi reward summary tiles preserving element block structure
+    root
+      .querySelectorAll(
+        '[role="listitem"], [role="region"], [role="tabpanel"], [data-testid*="card" i], [data-testid*="thankyou" i], [data-testid*="reward" i], [data-testid*="mile" i], [data-testid*="balance" i], [class*="card" i], [class*="thankyou" i], [class*="rewards" i], [class*="miles" i], [class*="balance" i], [class*="summary" i], [class*="account" i], li, section, article',
+      )
+      .forEach((el) => {
+        if (isActivityContainer(el)) return;
+        const rawTxt = (el as HTMLElement).innerText || el.textContent || '';
+        const normTxt = rawTxt.replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
+        if (normTxt && normTxt.length <= 420 && /\d{4}/.test(normTxt) && /(?:pts|points?|miles?|thank\s*you|aadvantage|available)/i.test(normTxt)) {
+          tileSnippets.push(normTxt);
+        }
+      });
     root.querySelectorAll('*').forEach((el) => {
       const sr = (el as HTMLElement).shadowRoot;
       if (sr) collectFromRoot(sr);
@@ -302,19 +475,86 @@ export function pageRewardsExtractionScript(): RawPageExtraction {
 
   collectFromRoot(document);
 
-  const clone = document.body.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll('script,style,noscript,input,textarea,[type=password],iframe').forEach((n) => n.remove());
-  // Replace stripped <select> nodes with their selected/all option text so balances in switchers remain readable
-  clone.querySelectorAll('select').forEach((sel) => {
-    const opts = Array.from((sel as HTMLSelectElement).options)
-      .map((o) => (o.textContent || '').replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
-    const span = document.createElement('span');
-    span.textContent = opts.join(' | ');
-    sel.replaceWith(span);
-  });
+  // Live layout-aware DOM walker (prevents detached cloneNode().innerText concatenating spans like "89761,947")
+  const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'INPUT', 'TEXTAREA', 'OPTION', 'IFRAME', 'FRAME', 'OBJECT', 'EMBED', 'TEMPLATE', 'CANVAS', 'SVG', 'IMG', 'VIDEO', 'AUDIO', 'HEAD', 'META', 'LINK']);
+  const BLOCK = new Set(['ADDRESS', 'ARTICLE', 'ASIDE', 'BLOCKQUOTE', 'BR', 'DD', 'DETAILS', 'DIALOG', 'DIV', 'DL', 'DT', 'FIELDSET', 'FIGCAPTION', 'FIGURE', 'FOOTER', 'FORM', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HEADER', 'HR', 'LI', 'MAIN', 'NAV', 'OL', 'P', 'PRE', 'SECTION', 'SUMMARY', 'TABLE', 'TBODY', 'THEAD', 'TFOOT', 'TR', 'TD', 'TH', 'UL', 'BUTTON', 'LABEL']);
+  const controlled = new Set<string>();
+  document.querySelectorAll('[aria-expanded="false"][aria-controls]').forEach((t) => (t.getAttribute('aria-controls') ?? '').split(/\s+/).forEach((id) => id && controlled.add(id)));
+  const parts: string[] = [];
+  const nl = () => {
+    if (parts.length && parts[parts.length - 1] !== '\n') parts.push('\n');
+  };
+  const walk = (node: Node, folded: boolean): void => {
+    if (node.nodeType === 3) {
+      const t = node.nodeValue ?? '';
+      if (t.trim()) parts.push(t.replace(/\s+/g, ' '));
+      return;
+    }
+    if (node.nodeType !== 1 && node.nodeType !== 11) return;
+    const el = node as Element;
+    if (node.nodeType === 1) {
+      const tag = el.tagName ? el.tagName.toUpperCase() : '';
+      if (SKIP.has(tag) || el.getAttribute?.('type') === 'password' || (el as HTMLElement).isContentEditable) return;
+      if (tag === 'SELECT') {
+        const opts = Array.from((el as HTMLSelectElement).options ?? [])
+          .map((o) => (o.textContent || '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        if (opts.length) {
+          nl();
+          parts.push(opts.join(' | '));
+          nl();
+        }
+        return;
+      }
+      let inFold = folded;
+      let display = '';
+      if (typeof getComputedStyle === 'function') {
+        try {
+          const cs = getComputedStyle(el);
+          display = cs.display || '';
+          if (!folded && (cs.display === 'none' || cs.visibility === 'hidden')) {
+            const fold = (el.id && controlled.has(el.id)) || (el.parentElement?.tagName === 'DETAILS' && !(el.parentElement as HTMLDetailsElement).open && tag !== 'SUMMARY');
+            if (!fold) return;
+            inFold = true;
+          }
+        } catch {
+          display = '';
+        }
+      }
+      const block = BLOCK.has(tag) || /^(block|flex|grid|list-item|table|table-row|table-cell)$/.test(display);
+      const boxed = !block && /^inline-/.test(display);
+      if (block) nl();
+      else if (boxed || tag === 'SPAN') parts.push(' ');
+      const sr = (el as HTMLElement).shadowRoot;
+      if (sr) {
+        sr.childNodes.forEach((c) => walk(c, inFold));
+      } else if (tag === 'SLOT') {
+        const assigned = typeof (el as HTMLSlotElement).assignedNodes === 'function' ? (el as HTMLSlotElement).assignedNodes({ flatten: true }) : [];
+        (assigned.length ? assigned : Array.from(el.childNodes)).forEach((c) => walk(c, inFold));
+      } else {
+        el.childNodes.forEach((c) => walk(c, inFold));
+      }
+      if (block) nl();
+      else if (boxed || tag === 'SPAN') parts.push(' ');
+      return;
+    }
+    el.childNodes.forEach((c) => walk(c, folded));
+  };
 
-  const text = clone.innerText || clone.textContent || '';
+  let text = '';
+  if (document.body && typeof (document.body as { nodeType?: number }).nodeType === 'number') {
+    walk(document.body, false);
+    text = parts
+      .join('')
+      .split('\n')
+      .map((l) => l.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join('\n');
+  }
+  if (!text && document.body) {
+    text = (document.body as HTMLElement).innerText || document.body.textContent || '';
+  }
+
   return {
     text,
     switcherLabels,
