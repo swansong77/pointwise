@@ -6,7 +6,7 @@ import { canNarrate, ORCH_ENGINE_VERSION, runWorkflow, WorkflowDef } from "../do
 import { PortfolioService } from "../portfolio/portfolio";
 import { SmartRecommendationService } from "../strategy/smart-recommendation.service";
 import { StrategyService } from "../strategy/strategy.service";
-import { isLocalProvider } from "./privacy";
+import { isLocalProvider, redactForModel } from "./privacy";
 import { PromptsService } from "./prompts.service";
 import { ModelRouter } from "./router";
 import { selectModels } from "./routing";
@@ -126,7 +126,7 @@ export class OrchestratorService {
     try {
       const { response } = await this.router.chat(
         [model],
-        { system: prompt.body, messages: [{ role: "user", text: answer }], tools: [], maxTokens: 500, effort: "low" },
+        { system: prompt.body, messages: [{ role: "user", text: redactForModel(answer) }], tools: [], maxTokens: 500, effort: "low" },
         { userId, agentKey: "narrator" },
       );
       const text = response.text.trim();

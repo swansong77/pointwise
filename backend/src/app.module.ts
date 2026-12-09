@@ -54,6 +54,9 @@ import { OpsModule } from './ops/ops.module';
 import { OfferAutomationModule } from './offer-automation/offer-automation.module';
 import { CardExtensionModule } from './card-extension/card-extension.module';
 import { DataModule } from './data/data.module';
+import { ReferralsModule } from './referrals/referrals.module';
+import { AffiliatesModule } from './affiliates/affiliates.module';
+import { CompanionModule } from './companion/companion.module';
 import { MaintenanceGuard } from './data/maintenance.service';
 
 const rateLimit = Number(process.env.RATE_LIMIT_PER_MIN ?? 100);
@@ -112,6 +115,9 @@ const rateLimit = Number(process.env.RATE_LIMIT_PER_MIN ?? 100);
     OfferAutomationModule,
     CardExtensionModule,
     DataModule,
+    ReferralsModule,
+    AffiliatesModule,
+    CompanionModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ClientIpThrottlerGuard },

@@ -714,18 +714,22 @@ export class CardRefreshService {
       (
         await this.prisma.creditCard.findMany({
           where: { id: { in: open.map((o) => o.cardId) } },
-          select: { id: true, offerExpiresAt: true },
+          select: { id: true, offerExpiresAt: true, applyUrl: true, affiliateUrl: true },
         })
-      ).map((c) => [c.id, c.offerExpiresAt]),
+      ).map((c) => [c.id, c]),
     );
     return open.map((o) => {
       const history = past.filter((p) => p.cardId === o.cardId);
       const stats = offerStats(history, now);
-      const expiresAt = expiries.get(o.cardId) ?? null;
+      const meta = expiries.get(o.cardId);
+      const expiresAt = meta?.offerExpiresAt ?? null;
+      const applyUrl = meta?.affiliateUrl ?? meta?.applyUrl ?? null;
       const daysToExpiry = daysUntil(expiresAt, now);
       return {
         card: o.card.name,
         slug: o.card.slug,
+        applyUrl,
+        affiliatePath: applyUrl ? `/api/v1/go/card/${o.card.slug}` : null,
         issuer: o.card.issuer.name,
         bonusType: o.bonusType,
         bonusAmount: o.bonusAmount,

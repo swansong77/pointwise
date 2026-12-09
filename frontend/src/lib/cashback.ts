@@ -35,6 +35,8 @@ export interface CashbackRec {
   monitorUrl?: string;
   /** what the comparison site headlines as the best rate for this store, when it was read lately */
   benchmark?: { source: string; bestPercent: number; observedAt: string; url: string } | null;
+  /** outbound tracked portal paths and optional PointWise Boost share (basis points) */
+  boostBySite?: Record<string, { path: string; boostShareBps: number }>;
 }
 
 export interface CashbackSiteView {

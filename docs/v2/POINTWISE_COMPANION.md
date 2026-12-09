@@ -3,7 +3,7 @@
 > **Branch:** `pointwise-v2`  
 > **Code Scope:** `extension/`, `extension-offers/`, `extension-common/` -> unified `extension-companion/`  
 > **Priority:** Rank #2 Overall (`OPP-01`, Value Created Score `1,620.0`)  
-> **Updated:** 2026-12-08
+> **Updated:** 2026-12-09 (`extension-companion/` implemented on `pointwise-v2`)
 
 ---
 
@@ -20,19 +20,16 @@ Today PointWise ships **two separate Chrome-only MV3 extensions** (`minimum_chro
 
 ---
 
-## 2. Target Unified Architecture (`PointWise Companion`)
+## 2. Implemented Unified Architecture (`extension-companion/`)
 
 1. **Single Extension Package (`extension-companion/`):**
-   - Consolidate `extension/`, `extension-offers/`, and `extension-common/` without symlinks via direct TypeScript workspace/build bundling.
-   - Single `pw_pat_*` token carrying scoped permissions (`loyalty:ingest`, `offers:ingest`, `cards:ingest`, `companion:recommend`, plus opt-in `loyalty:autologin`).
-   - Unified Side Panel (`535` + `980` line panels refactored into modular views): **This Site** (Checkout / Bank / Loyalty context-aware), **Cards & Offers**, **Loyalty**, **AI Advisor**, and **Settings**.
-2. **Checkout Advisor Overlay (`Merchant.hosts`):**
-   - On matching merchant domains, query PointWise recommendation endpoint (`Best Card` + `Active/Available Offers` + `Best Portal Rate` + `Expected Total Stack Value`), rendering a non-intrusive, CSP-safe shadow-DOM pill/drawer.
-3. **Amex & Chase Offer Execution Upgrades (Week 3–4):**
-   - Pre-enroll `minSpendCents`/terms snapshot before clicking `Add to Card`.
-   - Multi-card switcher detection for Amex & Chase (fixing `cardKey: "primary"`).
-   - Allowlisted Cardlytics offer iframe reader for Chase inside the user's active tab.
-4. **Cross-Browser Matrix:**
-   - **Chrome & Edge:** Shared Chromium MV3 (`sidePanel` + ESM service worker).
-   - **Firefox:** MV3 manifest adapter with `browser_specific_settings.gecko` and `sidebar_action` fallback for `sidePanel`.
-   - **Safari:** Xcode Web Extension wrapper (`xcrun safari-web-extension-converter`) with `sidebar` / popup fallback.
+   - Consolidates `extension/`, `extension-offers/`, and `extension-common/` without filesystem symlinks via `extension-companion/build.sh` (`tsc -p tsconfig.json` + codegen scripts `gen-programs.ts`, `gen-issuers.ts`, `gen-merchants.ts`). Legacy packages remain intact for backwards-compatible tests.
+   - Single `pw_pat_*` Companion token via `/companion/tokens` (`loyalty:ingest`, `offers:ingest`, `cards:ingest`, `companion:recommend`, plus opt-in `loyalty:autologin`).
+   - Unified 5-tab Side Panel (`panel.ts` / `panel.html`): **This Site** (Checkout Advisor / Bank / Loyalty context-aware), **Cards**, **Loyalty**, **Activity**, and **Settings**.
+2. **Checkout Advisor Overlay (`merchants.generated.ts` + `/companion/recommend`):**
+   - Local-first `findMerchantForHost()` check ensures non-merchant browsing never sends URLs to the backend.
+   - On matching merchant domains, `GET /api/v1/companion/recommend?host=...` returns **Best Card**, **Active Offers**, **Best Cashback Portal** (with Boost link), and **Expected Total Stack Value**, rendered in a CSP-safe closed Shadow DOM pill (`checkout-advisor.ts` using `textContent` only).
+3. **Cross-Browser Matrix:**
+   - **Chrome & Edge (`dist/`):** MV3 `manifest.json` (`sidePanel`, ESM service worker, `optional_host_permissions`).
+   - **Firefox (`dist-firefox/`):** `manifest.firefox.json` with `browser_specific_settings.gecko` and `sidebar_action`.
+   - **Safari:** Guarded `chrome.notifications?.`, `chrome.downloads?.`, and `openCompanionPanel()` tab fallback in `actions.ts` / `background.ts`.

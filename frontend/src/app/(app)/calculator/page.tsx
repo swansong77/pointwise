@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import { Badge, Button, ErrorText, Field, Input, Panel, PageHeader, Select, Spinner } from '@/components/ui';
 import { categoryEmoji } from '@/components/card-bits';
@@ -81,6 +82,14 @@ export default function CalculatorPage() {
               ))}
             </Select>
           </Field>
+          {!canCompare && sub.data && (
+            <p className="text-xs text-slate-600">
+              <Link href="/pricing" className="font-medium text-brand-700 underline">
+                View Pro plans
+              </Link>{' '}
+              to unlock side-by-side card comparisons.
+            </p>
+          )}
           {invalid && <p className="text-sm text-red-600">Enter dollar amounts like 1200 or 1,200.50</p>}
           <Button type="submit" disabled={invalid || lines.length === 0} loading={calc.isPending} data-testid="calculate">
             Calculate

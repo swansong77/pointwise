@@ -1,4 +1,4 @@
-import { hintForItem } from "../../../src/domain/item-category";
+import { hintForItem, isProtectedDurablesPurchase, merchantExclusionFor, parseShoppingInput } from "../../../src/domain/item-category";
 import { bestTimeToBuy, certificateMatches, creditMatches, DatedValue, expiryImpact, memberAdvice, offerLabel, strategiesFor } from "../../../src/domain/plan-insights";
 import { OfferTerms } from "../../../src/domain/offer-engine";
 import { planPurchase, PlanCard, PlanInput, PlanOffer, PLAN_VERSION } from "../../../src/domain/purchase-plan";
@@ -89,7 +89,7 @@ describe("TC-PLAN2: value the household already holds", () => {
     expect(p.breakdown).toMatchObject({ cashbackCents: 2_000, estimatedPoints: 0 });
     expect(p.totalValueReturnedCents).toBe(2_000);
     expect(p.netCostCents).toBe(98_000);
-    expect(PLAN_VERSION).toBe("purchase-plan/2");
+    expect(PLAN_VERSION).toBe("purchase-plan/3");
   });
   it("context notes appear as warnings on the plan that uses the card, and do not change the ranking", () => {
     const plain = planPurchase(input());
@@ -204,5 +204,36 @@ describe("TC-LABEL: offer labels", () => {
     expect(offerLabel("Uber Eats", { valueCents: 2_000, percent: 10, minSpendCents: null })).toBe("Uber Eats offer: 10% back up to $20");
     expect(offerLabel("Delta", { valueCents: 0, percent: null, points: 5000, minSpendCents: null })).toBe("Delta offer: 5,000 points");
     expect(offerLabel("Gap", { valueCents: 1_250, percent: null, minSpendCents: null })).toBe("Gap offer: $12.50 back");
+  });
+});
+
+describe("TC-SHOP-V3: AI Shopping Mode v3 (purchase-plan/3)", () => {
+  it("parses merchant host and SKU from product URLs and applies merchant exclusion rules", () => {
+    const bestBuy = parseShoppingInput({ item: "https://www.bestbuy.com/site/apple-macbook-pro/6534615.p?skuId=6534615" });
+    expect(bestBuy).toMatchObject({ merchantText: "Best Buy", sku: "6534615", fromUrl: true });
+    expect(hintForItem(bestBuy.itemText)?.categorySlug).toBe("online-shopping");
+    expect(isProtectedDurablesPurchase(hintForItem(bestBuy.itemText), bestBuy.itemText)).toBe(true);
+
+    expect(merchantExclusionFor("Costco", "wholesale-clubs")?.requireNetwork).toBe("VISA");
+    expect(merchantExclusionFor("Target", "groceries")?.excludedCategory).toBe("groceries");
+  });
+
+  it("includes Extended Warranty protection value on eligible cards and names bestLoyaltyProgram", () => {
+    const sap = card("A", 3, {
+      pointsPerDollar: 3,
+      centsPerPoint: 1.5,
+      isCash: false,
+      hasExtendedWarranty: true,
+    });
+    const [plan] = planPurchase(
+      input({
+        cards: [sap],
+        amountCents: 100_000,
+        protectionEligible: true,
+        transfers: [{ walletCardId: "A", upliftCentsPerPoint: 0.5, partner: "World of Hyatt", note: "Hyatt 2.0¢/pt" }],
+      }),
+    );
+    expect(plan.breakdown.protectionCents).toBe(1500);
+    expect(plan.bestLoyaltyProgram).toMatchObject({ programName: "World of Hyatt", estimatePoints: 3000 });
   });
 });

@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { PrismaService } from "../common/prisma.service";
 import { ALIAS_GROUPS } from "../domain/benefit-aliases";
 import { MerchantClassifier, SpendService } from "../spend/spend.service";
+import { redactForModel } from "./privacy";
 import { ModelRouter } from "./router";
 
 /**
@@ -92,7 +93,7 @@ export class BenefitClassifyService implements MerchantClassifier, OnModuleInit 
         chain,
         {
           system: SYSTEM_PROMPT,
-          messages: [{ role: "user", text: `Merchant: ${merchant}` }],
+          messages: [{ role: "user", text: `Merchant: ${redactForModel(merchant)}` }],
           tools: [],
           maxTokens: 200,
           effort: "low",

@@ -1,0 +1,5 @@
+/* The popup: one card for the open tab; everything else lives in the side panel (panel.css). */
+html, body { width: 320px; }
+main { display: grid; gap: 10px; }
+button.wide { width: 100%; }
+#who { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

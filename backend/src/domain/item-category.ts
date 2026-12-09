@@ -43,3 +43,110 @@ export function hintForItem(item: string | null | undefined): ItemHint | null {
   for (const [re, hint] of RULES) if (re.test(text)) return { ...hint };
   return null;
 }
+
+const HOST_TO_MERCHANT: Array<[RegExp, string]> = [
+  [/amazon\./i, 'Amazon'],
+  [/bestbuy\./i, 'Best Buy'],
+  [/costco\./i, 'Costco'],
+  [/walmart\./i, 'Walmart'],
+  [/target\./i, 'Target'],
+  [/homedepot\./i, 'Home Depot'],
+  [/lowes\./i, 'Lowes'],
+  [/apple\./i, 'Apple'],
+  [/marriott\./i, 'Marriott'],
+  [/hilton\./i, 'Hilton'],
+  [/hyatt\./i, 'Hyatt'],
+  [/delta\./i, 'Delta'],
+  [/united\./i, 'United'],
+  [/aa\./i, 'American Airlines'],
+  [/southwest\./i, 'Southwest'],
+  [/expedia\./i, 'Expedia'],
+];
+
+export interface ParsedShoppingInput {
+  merchantText: string | null;
+  itemText: string | null;
+  sku: string | null;
+  fromUrl: boolean;
+}
+
+/** Resolves a URL, product SKU, or plain text into clean merchant & item hints. */
+export function parseShoppingInput(raw: { merchantText?: string | null; item?: string | null }): ParsedShoppingInput {
+  let merchantText = raw.merchantText?.trim() || null;
+  let itemText = raw.item?.trim() || null;
+  let sku: string | null = null;
+  let fromUrl = false;
+
+  const extractUrl = (s: string | null) => {
+    if (!s || !/^https?:\/\//i.test(s)) return null;
+    try {
+      return new URL(s);
+    } catch {
+      return null;
+    }
+  };
+
+  const url = extractUrl(itemText) ?? extractUrl(merchantText);
+  if (url) {
+    fromUrl = true;
+    const host = url.hostname.toLowerCase();
+    if (!merchantText || /^https?:\/\//i.test(merchantText)) {
+      const hit = HOST_TO_MERCHANT.find(([re]) => re.test(host));
+      merchantText = hit ? hit[1] : host.replace(/^www\./, '').split('.')[0] ?? null;
+    }
+    const skuMatch =
+      url.searchParams.get('skuId') ??
+      url.pathname.match(/\/dp\/([A-Z0-9]{8,12})/i)?.[1] ??
+      url.pathname.match(/\/ip\/[^/]+\/(\d{6,12})/i)?.[1] ??
+      null;
+    if (skuMatch) sku = skuMatch;
+    const slugWords = url.pathname
+      .replace(/\.[a-z0-9]+$/i, '')
+      .split(/[/-]+/)
+      .filter((w) => w.length >= 3 && !/^(dp|gp|site|ip|product|buy|p)$/i.test(w) && !/^\d{6,}$/.test(w))
+      .slice(0, 8)
+      .join(' ');
+    if ((!itemText || /^https?:\/\//i.test(itemText)) && slugWords) itemText = slugWords;
+  }
+
+  if (!sku && itemText) {
+    const m = itemText.match(/\b(?:SKU[:\s#-]*|B0)([A-Z0-9]{6,12})\b/i);
+    if (m) sku = m[0].replace(/^SKU[:\s#-]*/i, '');
+  }
+
+  return { merchantText, itemText, sku, fromUrl };
+}
+
+export interface MerchantExclusionRule {
+  requireNetwork?: 'VISA';
+  excludedCategory?: string;
+  warning: string;
+}
+
+/** Real-world merchant acceptance & issuer category exclusions (pure rule table). */
+export function merchantExclusionFor(merchantName: string | null | undefined, chosenCategorySlug: string | null | undefined): MerchantExclusionRule | null {
+  const name = (merchantName ?? '').toLowerCase();
+  if (!name) return null;
+  if (name.includes('costco')) {
+    return {
+      requireNetwork: 'VISA',
+      warning: 'Costco U.S. warehouses accept Visa credit cards only (Mastercard/Amex are accepted online only) and exclude supermarket/grocery multipliers.',
+    };
+  }
+  if ((name.includes('walmart') || name.includes('target')) && chosenCategorySlug === 'groceries') {
+    return {
+      excludedCategory: 'groceries',
+      warning: `${merchantName} is treated as a superstore/discount store and is typically excluded from card grocery bonus categories.`,
+    };
+  }
+  return null;
+}
+
+const PROTECTION_KEYWORDS = /\b(macbook|iphone|ipad|imac|laptop|computer|tv|television|monitor|camera|console|playstation|xbox|appliance|refrigerator|fridge|washer|dryer|dishwasher|electronics|headphones|tablet|phone)\b/i;
+
+export function isProtectedDurablesPurchase(hint: ItemHint | null, itemText: string | null | undefined): boolean {
+  if (hint && (hint.categorySlug === 'online-shopping' || hint.categorySlug === 'home-improvement') && /apple product|electronics|home improvement/i.test(hint.label)) {
+    return true;
+  }
+  return PROTECTION_KEYWORDS.test(itemText ?? '');
+}

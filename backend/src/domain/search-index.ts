@@ -18,6 +18,9 @@ export type DocType =
   | 'MEMBERSHIP'
   | 'MERCHANT'
   | 'PROGRAM'
+  | 'BANK'
+  | 'AIRLINE'
+  | 'HOTEL'
   | 'MEMBER'
   | 'PLAN'
   | 'TRIP'
@@ -103,6 +106,9 @@ export const TYPE_LABEL: Record<DocType, string> = {
   MEMBERSHIP: 'Membership',
   MERCHANT: 'Merchant',
   PROGRAM: 'Program',
+  BANK: 'Bank / Issuer',
+  AIRLINE: 'Airline',
+  HOTEL: 'Hotel',
   MEMBER: 'Household member',
   PLAN: 'Shopping plan',
   TRIP: 'Travel plan',

@@ -41,6 +41,22 @@ export function CashbackCard({ rec, merchant }: { rec: CashbackRec; merchant: st
               <li key={s}>{s}</li>
             ))}
           </ol>
+          {rec.boostBySite?.[pick.site]?.path && (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <a
+                href={rec.boostBySite[pick.site].path}
+                target="_blank"
+                rel="noreferrer noopener"
+                className="inline-flex items-center rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-800"
+                data-testid="cashback-shop-cta"
+              >
+                Shop via {pick.name}
+              </a>
+              {rec.boostBySite[pick.site].boostShareBps > 0 && (
+                <Badge tone="green">+{Math.round(rec.boostBySite[pick.site].boostShareBps / 100)}% PointWise Boost</Badge>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <p className="text-sm text-slate-700" data-testid="cashback-none">

@@ -82,7 +82,9 @@ export default function NextCardPage() {
                   ))}
                 </ol>
               )}
-              <p className="mt-4 text-xs text-slate-500">{ranked.data.disclaimer}</p>
+              <p className="mt-4 text-xs text-slate-500">
+                {ranked.data.disclaimer} PointWise may earn a commission on partner Apply links; card scores remain strictly mathematical.
+              </p>
             </>
           )}
         </Panel>
@@ -141,10 +143,21 @@ function ScoreCard({ c, rank }: { c: CardScore; rank: number | null }) {
             <p className="text-xs text-slate-500">{c.issuer}</p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {c.eligible ? <Badge tone={conf.tone}>{conf.label}</Badge> : <Badge tone="red">Not eligible</Badge>}
           {c.eligible && oddsChip(c.approvalOdds) && <Badge tone={oddsChip(c.approvalOdds)!.tone}>{oddsChip(c.approvalOdds)!.label}</Badge>}
           <Badge tone={c.five24.usesLastSlot || c.five24.blockedByRule ? 'amber' : 'slate'}>{five24Chip(c.five24)}</Badge>
+          {c.affiliatePath && (
+            <a
+              href={c.affiliatePath}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="rounded-md bg-brand-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-brand-700"
+              data-testid="nc-apply"
+            >
+              Apply
+            </a>
+          )}
         </div>
       </div>
       {c.eligible ? (

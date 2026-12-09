@@ -1,5 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { mayReceiveRedacted, redactForModel } from '../ai/privacy';
+import { ModelRouter } from '../ai/router';
 import { ToolRegistry } from '../ai/tools';
+import { PrismaService } from '../common/prisma.service';
 import { composeAnswer, SearchAnswer, StepResult } from '../domain/answer-compose';
 import { understand } from '../domain/query-understanding';
 import { applyFollowUp, routeFor, Slots, slotsFrom, sanitizeSlots, ToolStep } from '../domain/search-router';
@@ -51,6 +54,8 @@ export class SearchAskService {
     private readonly search: SearchService,
     private readonly tools: ToolRegistry,
     private readonly memory: SearchMemoryService,
+    @Optional() private readonly router?: ModelRouter,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
 
   async runStep(userId: string, step: ToolStep, now: Date): Promise<StepResult> {
@@ -88,7 +93,10 @@ export class SearchAskService {
       understanding = followed.understanding;
       const route = routeFor(understanding);
       const results = await Promise.all(route.steps.map((s) => this.runStep(userId, s, now)));
-      const answer = composeAnswer(understanding, route, results, now);
+      let answer = composeAnswer(understanding, route, results, now);
+      if (understanding.intent === 'UNKNOWN' && answer.unanswered) {
+        answer = await this.hybridFallback(userId, q, answer);
+      }
       // an unanswered question must not wipe what the conversation knew
       const slots = answer.unanswered && prev ? prev : slotsFrom(understanding);
       value = { answer, slots, usedFollowUp: followed.usedFollowUp, engines: route.steps.map((st) => st.tool) };
@@ -98,5 +106,57 @@ export class SearchAskService {
     const id = await this.memory.remember(userId, sessionId, value.slots, { q, intent: understanding.intent === 'UNKNOWN' ? null : understanding.intent, summary: value.answer.summary }, now);
     if (!value.answer.unanswered) await this.memory.record(userId, q, understanding, value.answer.summary, value.answer.related, now);
     return { ...value, sessionId: id, cached, tookMs: Date.now() - started };
+  }
+
+  /** Hybrid Search fallback when deterministic intent matching returns UNKNOWN: FTS matches + redacted NL guidance. */
+  private async hybridFallback(userId: string, q: string, base: SearchAnswer): Promise<SearchAnswer> {
+    const fts = await this.search.fullTextSearch(q, 5).catch(() => []);
+    const actionLinks = [
+      ...fts.slice(0, 3).map((d) => ({ type: 'OPEN' as const, label: `Open ${d.title}`, href: d.href })),
+      { type: 'OPEN' as const, label: 'Open AI Shopping Planner', href: '/offers/plan' },
+      { type: 'OPEN' as const, label: 'Search Card Catalog', href: '/catalog' },
+    ];
+    let summary = fts.length ? `Found ${fts.length} catalog match(es) for "${redactForModel(q).slice(0, 60)}".` : base.summary;
+    const sections = [...base.sections];
+    if (fts.length) {
+      sections.push({
+        heading: 'Catalog matches',
+        lines: fts.map((d) => `${d.title} (${d.type.toLowerCase()})`),
+      });
+    }
+    if (this.router && this.prisma) {
+      const settings = await this.prisma.aiSettings.findUnique({ where: { userId } }).catch(() => null);
+      const usable = await this.router.usableModels().catch(() => []);
+      const share = { consentedAt: settings?.cloudShareConsentAt ?? null, providers: settings?.cloudProviders ?? [] };
+      const allowed = usable.filter((m) => mayReceiveRedacted(m.provider, share));
+      if (allowed.length) {
+        const redactedQ = redactForModel(q).slice(0, 300);
+        const contextNames = fts.map((d) => d.title).join(', ') || 'none';
+        try {
+          const { response } = await this.router.chat(
+            [allowed[0]],
+            {
+              system: 'You are PointWise Search Assistant. Give a concise 2-sentence actionable suggestion explaining which PointWise screen helps the user. Never invent card rates or balances.',
+              messages: [{ role: 'user', text: `Query: ${redactedQ}\nCatalog matches: ${contextNames}` }],
+              tools: [],
+              maxTokens: 160,
+              effort: 'low',
+            },
+            { userId, agentKey: 'search-fallback' },
+          );
+          if (response.text.trim()) {
+            summary = response.text.trim().slice(0, 280);
+          }
+        } catch {
+          // keep deterministic fallback cleanly
+        }
+      }
+    }
+    return {
+      ...base,
+      summary,
+      sections,
+      actions: actionLinks.slice(0, 4),
+    };
   }
 }

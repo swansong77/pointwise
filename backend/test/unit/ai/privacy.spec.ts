@@ -1,4 +1,5 @@
 import { modelHistory, redactForModel } from '../../../src/ai/privacy';
+import { ModelRouter } from '../../../src/ai/router';
 
 describe('privacy boundary', () => {
   it('redacts card-number-like digit runs, emails, SSNs, phones, account IDs, and secret tokens, while keeping ordinary numbers', () => {
@@ -21,5 +22,47 @@ describe('privacy boundary', () => {
       { role: 'assistant', text: 'public', toolCalls: [] },
     ]);
     expect(modelHistory([{ role: 'assistant', text: 'x', toolCalls: [] }])).toEqual([]);
+  });
+
+  it('ModelRouter.chat automatically redacts PII, card numbers, emails, SSNs and secret tokens before invoking any provider', async () => {
+    const prisma = { aiUsage: { create: jest.fn().mockResolvedValue({}) } };
+    const router = new ModelRouter(prisma as never);
+    let capturedReq: any = null;
+    router.factory = () => ({
+      kind: 'MOCK',
+      chat: async (req) => {
+        capturedReq = req;
+        return {
+          text: 'ok',
+          toolCalls: [],
+          stopReason: 'end',
+          usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        };
+      },
+    });
+    const fakeModel: any = {
+      id: 'm-1',
+      modelId: 'test-model',
+      displayName: 'Test',
+      capabilities: [],
+      inputPrice: 0,
+      outputPrice: 0,
+      cacheReadPrice: 0,
+      status: 'ACTIVE',
+      provider: { id: 'p-1', name: 'Mock', kind: 'MOCK', status: 'ACTIVE' },
+    };
+    await router.chat(
+      [fakeModel],
+      {
+        system: 'System token pw_pat_abcdef123456',
+        messages: [{ role: 'user', text: 'Card 4111-2222-3333-4444 email jane@doe.com SSN 123-45-6789' }],
+        tools: [],
+        maxTokens: 100,
+        effort: 'low',
+      },
+      { userId: 'u-1', agentKey: 'test' },
+    );
+    expect(capturedReq.system).toBe('System token [token removed]');
+    expect(capturedReq.messages[0].text).toBe('Card [number removed] email [email removed] SSN [ssn removed]');
   });
 });

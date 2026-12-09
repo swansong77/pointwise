@@ -115,14 +115,42 @@ export function CardsExtensionSetup() {
   );
 }
 
-/** Both extensions, side by side on wide screens. */
+export function CompanionExtensionSetup() {
+  const KEY = [['companion']] as const;
+  const tokens = useAuthedQuery<Token[]>(['companion', 'tokens'], '/companion/tokens');
+  const create = useApiMutation<void, { token: string }>(() => ({ path: '/companion/tokens', method: 'POST' }), KEY);
+  const revoke = useApiMutation<string>((id) => ({ path: `/companion/tokens/${id}`, method: 'DELETE' }), KEY);
+  return (
+    <Panel title="PointWise Companion (Unified — Chrome, Edge, Firefox, Safari)" data-testid="companion-extension-setup">
+      <p className="text-sm text-slate-600">
+        One extension combining real-time Checkout Advisor (Best Card, Offers, Portal &amp; Stack Value), card offers, benefit credits, bank statements, and loyalty balances across Chrome, Edge, Firefox, and Safari.
+      </p>
+      <Install folder="extension-companion" doc="docs/v2/POINTWISE_COMPANION.md" />
+      <div className="mt-3">
+        <Button onClick={() => create.mutate()} loading={create.isPending} data-testid="companion-create-token">
+          Create Companion token
+        </Button>
+      </div>
+      <ErrorText error={create.error ?? revoke.error} />
+      {create.data && (
+        <p className={ONCE} role="status" data-testid="companion-token-once">
+          Copy this token now; it is shown once: <code>{create.data.token}</code>
+        </p>
+      )}
+      <TokenList tokens={tokens.data ?? []} onRevoke={(id) => revoke.mutate(id)} testId="companion-token-list" />
+    </Panel>
+  );
+}
+
+/** Unified PointWise Companion + legacy single-purpose extensions. */
 export function ExtensionsSection() {
   return (
     <section id="extensions" className="scroll-mt-20 space-y-3" aria-labelledby="extensions-title">
       <div>
         <h2 id="extensions-title" className="text-lg font-semibold text-slate-900">Browser extensions</h2>
-        <p className="text-sm text-slate-600">Two extensions, each with its own token: Loyalty for program balances, Cards for card offers, benefit credits and statements.</p>
+        <p className="text-sm text-slate-600">Install PointWise Companion for Checkout Advisor + Cards + Loyalty in one extension, or keep using the legacy extensions.</p>
       </div>
+      <CompanionExtensionSetup />
       <div className="grid gap-4 lg:grid-cols-2">
         <LoyaltyExtensionSetup />
         <CardsExtensionSetup />

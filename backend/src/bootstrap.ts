@@ -31,6 +31,10 @@ export function configureApp(
     "/api/v1/connections/plaid/webhook",
     raw({ type: () => true, limit: "1mb" }),
   );
+  app.use(
+    "/api/v1/subscription/webhook",
+    raw({ type: () => true, limit: "1mb" }),
+  );
   app.use(helmet());
   app.use(cookieParser());
   const origins = (process.env.CORS_ORIGINS ?? "http://localhost:3000")

@@ -165,6 +165,7 @@ export function useSubscription() {
 export function useApiMutation<TVars, TResult = unknown>(
   build: (vars: TVars) => { path: string; method: string; body?: unknown },
   invalidate: ReadonlyArray<readonly unknown[]> = [],
+  onDone?: (data: TResult) => void | Promise<void>,
 ) {
   const api = useApi();
   const qc = useQueryClient();
@@ -176,8 +177,9 @@ export function useApiMutation<TVars, TResult = unknown>(
         ...(body !== undefined ? json(body) : {}),
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       await Promise.all(invalidate.map((key) => qc.invalidateQueries({ queryKey: key as unknown[] })));
+      await onDone?.(data);
     },
   });
 }

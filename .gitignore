@@ -35,6 +35,8 @@ raw/
 !benefitsync/prisma/migrations/**/*.sql
 extension/dist/
 extension-offers/dist/
+extension-companion/dist/
+extension-companion/dist-firefox/
 
 # backups and data exports contain personal data: never commit them
 *.pwbackup

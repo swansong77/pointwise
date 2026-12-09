@@ -50,6 +50,11 @@ export const DATA_RULES: Record<string, ModelRule> = {
   MemberInvite: { cls: 'EPHEMERAL' },
   Wallet: { cls: 'USER', scope: U, natural: ['userId'] },
   Subscription: { cls: 'USER', scope: U, drop: ['providerCustomerId', 'providerSubId'], importable: false },
+  BillingWebhookEvent: { cls: 'EPHEMERAL' },
+  ReferralCode: { cls: 'USER', importable: false },
+  Referral: { cls: 'USER', importable: false },
+  AffiliateClick: { cls: 'EPHEMERAL' },
+  BoostEarning: { cls: 'USER', importable: false },
   EmailInbox: { cls: 'USER', importable: false },
   PushSubscription: { cls: 'EPHEMERAL' },
 

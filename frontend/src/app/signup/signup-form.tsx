@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { signIn } from 'next-auth/react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AuthCard } from '../auth-layout';
 import { Button, ErrorText, Field, Input } from '@/components/ui';
 import { apiFetch, json } from '@/lib/api';
@@ -13,9 +13,15 @@ import { validatePassword } from '@/lib/validation';
 export function SignupForm({ open }: { open: boolean }) {
   const router = useRouter();
   const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [referralCode, setReferralCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pwError, setPwError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get('ref');
+    if (ref) setReferralCode(ref.trim().slice(0, 32));
+  }, []);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -25,7 +31,7 @@ export function SignupForm({ open }: { open: boolean }) {
     if (pw) return;
     setLoading(true);
     try {
-      await apiFetch('/auth/register', { method: 'POST', ...json(form) });
+      await apiFetch('/auth/register', { method: 'POST', ...json(referralCode ? { ...form, referralCode } : form) });
       const res = await signIn('credentials', { email: form.email, password: form.password, redirect: false });
       if (!res || res.error) throw new Error('Account created, but sign-in failed. Please sign in.');
       router.push('/wallet?welcome=1');

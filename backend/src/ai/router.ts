@@ -1,7 +1,15 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
+import { redactForModel } from './privacy';
 import { ProviderFactory, ProviderRow, defaultProviderFactory, isUsable } from './providers';
-import { ChatRequest, ChatResponse, ProviderError, TextSink, Usage } from './types';
+import { ChatMessage, ChatRequest, ChatResponse, ProviderError, TextSink, Usage } from './types';
+
+function redactMessage(m: ChatMessage): ChatMessage {
+  if (m.role === 'tool') {
+    return { ...m, results: m.results.map((r) => ({ ...r, content: redactForModel(r.content) })) };
+  }
+  return { ...m, text: redactForModel(m.text) };
+}
 
 export interface ModelRow {
   id: string;
@@ -114,7 +122,13 @@ export class ModelRouter {
       const started = Date.now();
       try {
         const provider = this.factory(model.provider);
-        const full = { ...req, model: model.modelId, capabilities: model.capabilities };
+        const full: ChatRequest = {
+          ...req,
+          system: req.system ? redactForModel(req.system) : req.system,
+          messages: req.messages.map(redactMessage),
+          model: model.modelId,
+          capabilities: model.capabilities,
+        };
         let streamed = false;
         const response =
           sink && provider.chatStream

@@ -132,7 +132,7 @@ export class CashbackService {
   // ───────────── rates ─────────────
 
   private async merchantFor(ref: string) {
-    const m = await this.prisma.merchant.findFirst({ where: UUID.test(ref) ? { id: ref } : { OR: [{ slug: ref.toLowerCase() }, { name: { equals: ref, mode: 'insensitive' } }] }, select: { id: true, name: true } });
+    const m = await this.prisma.merchant.findFirst({ where: UUID.test(ref) ? { id: ref } : { OR: [{ slug: ref.toLowerCase() }, { name: { equals: ref, mode: 'insensitive' } }] }, select: { id: true, name: true, slug: true } });
     return m;
   }
 
@@ -257,7 +257,14 @@ export class CashbackService {
   async recommendFor(userId: string, merchantRef: string, amountCents: number, payWith: string | null, now = new Date()) {
     const m = await this.merchantFor(merchantRef);
     if (!m) throw new NotFoundException('Merchant not found');
-    return { merchant: m, amountCents, monitorUrl: monitorUrl(m.name), ...(await this.recommend(userId, m, amountCents, payWith, now)) };
+    const [rec, sites] = await Promise.all([
+      this.recommend(userId, m, amountCents, payWith, now),
+      this.prisma.cashbackSite.findMany({ where: { isActive: true }, select: { code: true, boostShareBps: true } }),
+    ]);
+    const boostBySite = Object.fromEntries(
+      sites.map((s) => [s.code, { path: `/api/v1/go/portal/${encodeURIComponent(s.code)}/${encodeURIComponent(m.slug)}`, boostShareBps: s.boostShareBps }]),
+    );
+    return { merchant: m, amountCents, monitorUrl: monitorUrl(m.name), boostBySite, ...rec };
   }
 
   // ───────────── settings (administrator) ─────────────

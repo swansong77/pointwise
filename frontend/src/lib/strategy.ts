@@ -43,6 +43,8 @@ export interface CardScore {
     currentCentsPerDollar: number;
     annualGainCents: number;
   }>;
+  applyUrl?: string | null;
+  affiliatePath?: string | null;
 }
 
 export interface NextCardResponse {

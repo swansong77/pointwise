@@ -159,6 +159,8 @@ export interface Subscription {
   plan: 'FREE' | 'PRO';
   status: string;
   interval: string | null;
+  provider?: string;
+  checkoutUrl?: string;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
   effectivePlan: 'FREE' | 'PRO';

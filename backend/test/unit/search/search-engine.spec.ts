@@ -1,7 +1,7 @@
 import { composeAnswer, StepResult } from '../../../src/domain/answer-compose';
 import { Dictionaries, understand } from '../../../src/domain/query-understanding';
 import { applyFollowUp, emptySlots, routeFor, slotsFrom } from '../../../src/domain/search-router';
-import { rankDocs, SearchDoc } from '../../../src/domain/search-index';
+import { rankDocs, SearchDoc, TYPE_LABEL } from '../../../src/domain/search-index';
 import { MERCHANT_IDENTITIES } from '../../../src/seed/merchant-identities';
 
 const NOW = new Date('2026-11-26T15:00:00Z');
@@ -209,5 +209,19 @@ describe('TC-INDEX: forgiving search over the index', () => {
   it('is stable and honours the limit', () => {
     expect(ids('card', 1)).toHaveLength(1);
     expect(ids('hilton')).toEqual(ids('hilton'));
+  });
+  it('supports BANK, AIRLINE, and HOTEL entity search docs', () => {
+    const extDocs: SearchDoc[] = [
+      ...docs,
+      { type: 'BANK', id: 'b1', title: 'Chase Bank', keywords: ['chase', 'issuer'], href: '/catalog?issuer=Chase', weight: 0.65 },
+      { type: 'AIRLINE', id: 'a1', title: 'United MileagePlus', keywords: ['united'], href: '/loyalty?tab=programs&type=airlines', weight: 0.72 },
+      { type: 'HOTEL', id: 'h1', title: 'World of Hyatt', keywords: ['hyatt'], href: '/loyalty?tab=programs&type=hotels', weight: 0.72 },
+    ];
+    expect(TYPE_LABEL.BANK).toBe('Bank / Issuer');
+    expect(TYPE_LABEL.AIRLINE).toBe('Airline');
+    expect(TYPE_LABEL.HOTEL).toBe('Hotel');
+    expect(rankDocs(extDocs, 'chase').map((h) => h.doc.type)).toContain('BANK');
+    expect(rankDocs(extDocs, 'united').map((h) => h.doc.type)).toContain('AIRLINE');
+    expect(rankDocs(extDocs, 'hyatt').map((h) => h.doc.type)).toContain('HOTEL');
   });
 });

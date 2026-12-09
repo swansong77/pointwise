@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PointWise Companion</title>
+  <link rel="stylesheet" href="panel.css" />
+  <link rel="stylesheet" href="cards.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="icons/icon-32.png" alt="" width="18" height="18" /> <span>Companion</span></div>
+    <label class="sr-only" for="member">Household member</label>
+    <select id="member" title="Active household member"></select>
+    <span id="conn" class="conn" aria-live="polite"></span>
+  </header>
+  <nav class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-site" aria-controls="view-site" data-view="site" aria-selected="true">This Site</button>
+    <button role="tab" id="tab-cards" aria-controls="view-cards" data-view="cards" aria-selected="false">Cards</button>
+    <button role="tab" id="tab-loyalty" aria-controls="view-loyalty" data-view="loyalty" aria-selected="false">Loyalty</button>
+    <button role="tab" id="tab-activity" aria-controls="view-activity" data-view="activity" aria-selected="false">Activity</button>
+    <button role="tab" id="tab-settings" aria-controls="view-settings" data-view="settings" aria-selected="false">Settings</button>
+  </nav>
+  <main>
+    <section id="view-site" role="tabpanel" aria-labelledby="tab-site"></section>
+    <section id="view-cards" role="tabpanel" aria-labelledby="tab-cards" hidden></section>
+    <section id="view-loyalty" role="tabpanel" aria-labelledby="tab-loyalty" hidden></section>
+    <section id="view-activity" role="tabpanel" aria-labelledby="tab-activity" hidden></section>
+    <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden></section>
+  </main>
+  <p id="status" role="status" aria-live="polite"></p>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

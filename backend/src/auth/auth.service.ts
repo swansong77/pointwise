@@ -13,6 +13,7 @@ import { LoginThrottleService } from './login-throttle.service';
 import { TwoFactorService } from './two-factor.service';
 import { PasskeyService } from './passkey.service';
 import { OAuthVerifierService } from './oauth-verify';
+import { ReferralsService } from '../referrals/referrals.module';
 import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MEMBER_HOME } from '../domain/member-access';
@@ -56,6 +57,7 @@ export class AuthService {
     private readonly twoFactor: TwoFactorService,
     private readonly passkeys: PasskeyService,
     @Optional() private readonly oauthVerifier?: OAuthVerifierService,
+    @Optional() private readonly referrals?: ReferralsService,
   ) {}
 
   private get accessTtl(): number {
@@ -97,6 +99,8 @@ export class AuthService {
     if (existing) throw new ConflictException('An account with this email already exists');
     const passwordHash = await argon2.hash(dto.password, { type: argon2.argon2id });
     const user = await this.createUser({ email: dto.email, name: dto.name, passwordHash, emailVerified: trusted ? new Date() : null });
+    if (dto.referralCode) await this.referrals?.attributeSignup(user.id, dto.referralCode).catch(() => false);
+    if (trusted) await this.referrals?.qualifyAndReward(user.id).catch(() => false);
     if (!trusted) await this.sendConfirmation(user).catch((e) => this.logger.warn(`confirmation email not sent: ${(e as Error).message}`));
     await this.track(user.id, 'user_registered', { method: 'password' });
     return this.issueTokens(user);
@@ -148,6 +152,7 @@ export class AuthService {
     const claimed = await this.prisma.emailVerificationToken.updateMany({ where: { id: rec.id, usedAt: null }, data: { usedAt: now } });
     if (claimed.count !== 1) throw invalid();
     await this.prisma.user.update({ where: { id: rec.userId }, data: { emailVerified: rec.user.emailVerified ?? now } });
+    await this.referrals?.qualifyAndReward(rec.userId, now).catch(() => false);
     await this.prisma.auditLog.create({ data: { actorId: rec.userId, action: 'auth.email.confirmed', entity: 'User', entityId: rec.userId } }).catch(() => undefined);
     return { email: rec.email };
   }
@@ -235,6 +240,10 @@ export class AuthService {
         default:
           // a new account from the provider's (verified) address
           user = await this.createUser({ email: dto.email, name: dto.name, emailVerified: new Date() });
+          if (dto.referralCode) {
+            await this.referrals?.attributeSignup(user.id, dto.referralCode).catch(() => false);
+            await this.referrals?.qualifyAndReward(user.id).catch(() => false);
+          }
       }
       await this.prisma.oAuthAccount.create({
         data: { userId: user.id, provider: dto.provider, providerAccountId: dto.providerAccountId },

@@ -4,14 +4,14 @@
  * cards. Every plan carries its justification, evidence and confidence; a claim without evidence is omitted
  * (ADR-012). No model is involved.
  *
- * purchase-plan/2 adds value the household already holds: unused benefit credits that cover the purchase, certificates,
- * progress toward a welcome bonus, and (kept apart, never in the expected return) the extra a points transfer could add.
+ * purchase-plan/3 adds Shopping Mode v3: protection/extended-warranty scoring on durable goods,
+ * explicit bestLoyaltyProgram output, and Visa/category exclusion awareness.
  */
 import { buildStack, StackComponent, StackResult } from './offer-stack';
 import { confidenceCap } from './offer-import';
 import { eligibilityState, OfferTerms, offerValueCents } from './offer-engine';
 
-export const PLAN_VERSION = 'purchase-plan/2';
+export const PLAN_VERSION = 'purchase-plan/3';
 /** earn rules come from the card catalog, not a user claim */
 export const EARN_CONFIDENCE = 90;
 /** a split must beat the best single card by at least this much to be suggested */
@@ -30,6 +30,10 @@ export interface PlanCard {
   pointsPerDollar?: number;
   centsPerPoint?: number;
   isCash?: boolean;
+  /** card network (VISA, MASTERCARD, AMEX, DISCOVER) when known */
+  network?: string | null;
+  /** card carries extended warranty or purchase protection on durables */
+  hasExtendedWarranty?: boolean;
 }
 
 /** An unused credit on a card (a benefit) that covers this purchase. */
@@ -101,6 +105,8 @@ export interface PlanInput {
   transfers?: PlanTransfer[];
   /** context that never changes the ranking: an annual fee about to post, and similar */
   notes?: Array<{ walletCardId: string; message: string }>;
+  /** purchase is durable electronics/appliances eligible for extended warranty / purchase protection */
+  protectionEligible?: boolean;
 }
 
 export interface PlanBreakdown {
@@ -111,6 +117,7 @@ export interface PlanBreakdown {
   certificateCents: number;
   portalCents: number;
   bonusProgressCents: number;
+  protectionCents?: number;
   /** extra value if the points are transferred to the best partner; not part of the expected return */
   transferUpliftCents: number;
 }
@@ -152,6 +159,7 @@ export interface Plan {
   /** the expected return plus the transfer uplift */
   maxRewardsCents: number;
   transfer: { partner: string; note: string } | null;
+  bestLoyaltyProgram: { programName: string; estimatePoints: number; centsPerPoint: number; valueCents: number; reason: string } | null;
   reasoning: string;
 }
 
@@ -209,11 +217,20 @@ function makePlan(kind: Plan['kind'], legs: Array<{ c: Candidate; amount: number
   let transfer: { partner: string; note: string; cents: number } | null = null;
   let cashback = 0;
   let points = 0;
+  let protectionCents = 0;
   for (const l of legs) {
     const who = `${l.c.card.cardName}${l.c.card.member ? ` (${l.c.card.member})` : ''}`;
     comps.push({ kind: 'CARD_EARN', label: `${who} earn`, cents: l.earn, confidence: EARN_CONFIDENCE, evidence: l.c.card.earnReason });
     evidence.push(`card earn: ${who} — ${l.c.card.earnReason}`);
     justification.push(`${who} returns ${usd(l.earn)} on ${usd(l.amount)} (${l.c.card.centsPerDollar.toFixed(2)}¢ per $).`);
+    if (input.protectionEligible && l.c.card.hasExtendedWarranty && protectionCents === 0) {
+      protectionCents = Math.min(5_000, Math.round(l.amount * 0.015));
+      if (protectionCents > 0) {
+        comps.push({ kind: 'BENEFIT_CREDIT', label: 'Extended warranty & purchase protection', cents: protectionCents, confidence: 65, evidence: `${who} includes card purchase protection / extended warranty` });
+        evidence.push(`protection: ${who} adds estimated ${usd(protectionCents)} warranty/protection coverage on durable goods`);
+        justification.push(`${who} adds extended warranty / purchase protection coverage (est. ${usd(protectionCents)} value).`);
+      }
+    }
     if (l.c.card.isAuthorizedUser) warnings.push(`${who} is an authorized-user card; its offers and rewards belong to the primary account.`);
     if (l.offerCents > 0 && l.c.offer) {
       const t = l.c.offer.terms;
@@ -279,6 +296,24 @@ function makePlan(kind: Plan['kind'], legs: Array<{ c: Candidate; amount: number
   for (const w of stack.warnings) warnings.push(`${w.pair.join(' + ')}: ${w.note}${w.verified ? '' : ' (community-reported, not confirmed)'}`);
   for (const x of stack.excluded) warnings.push(`Not counted: ${x.component.label} — ${x.because}`);
   if ((input.merchantConfidence ?? 1) < 0.8) warnings.push('The merchant name was matched with low confidence; confirm it is the right merchant.');
+  const firstPointLeg = legs.find((l) => l.c.card.isCash === false && (l.c.card.pointsPerDollar ?? 0) > 0);
+  const bestLoyaltyProgram = firstPointLeg
+    ? (() => {
+        const legPts = Math.round((firstPointLeg.amount / 100) * (firstPointLeg.c.card.pointsPerDollar ?? 0));
+        const baseCpp = firstPointLeg.c.card.centsPerPoint ?? 1;
+        const tr = transfer;
+        const programName = tr ? tr.partner : `${firstPointLeg.c.card.cardName} Points`;
+        const valueCents = Math.round(legPts * baseCpp) + (tr?.cents ?? 0);
+        const effCpp = legPts > 0 ? Number((valueCents / legPts).toFixed(2)) : baseCpp;
+        return {
+          programName,
+          estimatePoints: legPts,
+          centsPerPoint: effCpp,
+          valueCents,
+          reason: tr ? `Earn ${legPts.toLocaleString('en-US')} pts (${tr.note})` : `Earn ${legPts.toLocaleString('en-US')} pts at ${effCpp}¢/pt`,
+        };
+      })()
+    : null;
   return {
     kind,
     legs: legs.map((l) => ({
@@ -307,10 +342,11 @@ function makePlan(kind: Plan['kind'], legs: Array<{ c: Candidate; amount: number
       cashbackCents: cashback,
       estimatedPoints: points,
       offersCents: sumKind(stack, 'ISSUER_OFFER'),
-      creditsCents: sumKind(stack, 'BENEFIT_CREDIT'),
+      creditsCents: Math.max(0, sumKind(stack, 'BENEFIT_CREDIT') - protectionCents),
       certificateCents: sumKind(stack, 'CERTIFICATE'),
       portalCents: sumKind(stack, 'PORTAL'),
       bonusProgressCents: sumKind(stack, 'BONUS_PROGRESS'),
+      ...(protectionCents > 0 ? { protectionCents } : {}),
       transferUpliftCents: transferUplift,
     },
     totalValueReturnedCents: stack.expectedCents,
@@ -318,6 +354,7 @@ function makePlan(kind: Plan['kind'], legs: Array<{ c: Candidate; amount: number
     sureCents: stack.included.filter((c) => c.confidence >= SURE_CONFIDENCE).reduce((s, c) => s + c.cents, 0),
     maxRewardsCents: stack.maxCents + transferUplift,
     transfer: transfer ? { partner: (transfer as { partner: string }).partner, note: (transfer as { note: string }).note } : null,
+    bestLoyaltyProgram,
     reasoning: justification.join(' '),
   };
 }

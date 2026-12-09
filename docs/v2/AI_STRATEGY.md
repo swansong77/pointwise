@@ -2,7 +2,7 @@
 
 > **Branch:** `pointwise-v2`  
 > **Code Scope:** `backend/src/ai/`, `backend/src/copilot/`, `backend/src/search/`, `backend/src/offers/offer-analysis.service.ts`  
-> **Updated:** 2026-12-08 (Post–Week 1 AI Governance Hardening)
+> **Updated:** 2026-12-09 (Week 4 AI Shopping Mode v3, Hybrid Search & Centralized Redaction complete)
 
 ---
 
@@ -14,23 +14,20 @@
   - **5 `PUBLIC` tools** (`search_card_catalog`, `compare_cards`, `get_card_offer_history`, `get_transfer_partners`, `search_card_terms`) may return data to cloud LLMs.
   - **33 `USER` tools** execute server-side; `AiService.run()` terminates the model loop and formats answers server-side (`composePrivateAnswer()`), marking turns `private: true` so `modelHistory()` never replays them.
   - Write tools create `AiPendingAction` confirmation gates (`AiService.decide`).
-- **AI Governance & PII Redaction (Hardened in Week 1):**
+- **AI Governance & Centralized PII Redaction:**
   - `redactForModel()` (`backend/src/ai/privacy.ts`) strips 12–19 digit card numbers, SSNs, email addresses, phone numbers, account/routing/FFN identifiers, and `pw_pat_*`/`sk-*`/Bearer/JWT tokens.
-  - `AiService.run()` applies `redactForModel()` before persisting `AiConversation.title` and `AiMessage` user turns as well as before model replay.
-  - `OrchestratorService` enforces `mayReceive('USER', providerKind)` (local `OLLAMA`/`MOCK` only for `USER` steps). Cloud narration of redacted summaries requires explicit `AiSettings.cloudShareConsentAt` + provider allowlist (`buildView()` pseudonymization + `leaks()` guard + 90-day `AiDisclosure` log).
+  - `ModelRouter.chat()` (`backend/src/ai/router.ts`) enforces centralized `redactForModel()` on `req.system` and every user/assistant/tool message before any provider adapter runs (backed by defense-in-depth calls in `AiService.run()`, `OrchestratorService.narrate()`, and `BenefitClassifyService.classify()`).
 
-### B. Deterministic Universal Search (`backend/src/search/`)
-- `SearchService` + `SearchAskService` power `⌘K` (`CommandBar`) and `/search` with zero LLM calls when AI Mode is off:
-  - 15 deterministic intents (`SHOPPING`, `OFFER_SEARCH`, `EXPIRATION_REVIEW`, `POINTS_LOOKUP`, `CERTIFICATE_REVIEW`, etc.) via `understand()` -> `routeFor()` -> `ToolRegistry` -> `composeAnswer()`.
-  - Conversational follow-up `Slots` in `SearchSession`.
+### B. Hybrid Universal Search (`backend/src/search/`)
+- `SearchService` indexes `BANK` (Issuers), `AIRLINE` and `HOTEL` entities alongside household/catalog docs, supports optional Redis-backed `sharedDocs()` caching (`REDIS_URL` with in-memory `Memo` fallback), and runs parameterized PostgreSQL `websearch_to_tsquery` full-text search (`fullTextSearch()`).
+- `SearchAskService` preserves zero-LLM deterministic routing across 15 intents, falling back on `UNKNOWN` to FTS catalog matches + action links + redacted NL clarification (`redactForModel`) when an allowed model is configured.
 
-### C. Shopping Planner (`OfferAnalysisService.plan`, `purchase-plan/2`)
-- `POST /api/v1/offers/intel/plan` evaluates card earn, issuer offers, `PortalRate`, `buildStack()` (with 50% haircut on risky pairs), unused credits, certificates, welcome bonus progress, transfer partner uplift, and 2-card splits.
+### C. AI Shopping Mode v3 (`OfferAnalysisService.plan`, `purchase-plan/3`)
+- `POST /api/v1/offers/intel/plan` (`purchase-plan/3`) parses product URLs/SKUs (`parseShoppingInput()`), applies real-world merchant/network exclusions (`merchantExclusionFor()`: Costco Visa-only, Walmart/Target grocery exclusion), evaluates card earn, issuer offers, portals, unused credits, certificates, welcome bonus progress, Extended Warranty / Purchase Protection (`protectionCents`), explicit `bestLoyaltyProgram` output, and optional multi-merchant side-by-side comparisons (`compareMerchants`).
 
 ---
 
-## 2. Target V2 Upgrades (Weeks 3–4 & Q3)
-1. **AI Shopping Mode (`purchase-plan/3`, `OPP-17`):** Accept product URL/SKU/travel-plan input, resolve merchant & MCC exclusions (Costco Visa-only, Walmart/Target grocery exclusions), compare N candidate merchants side-by-side, and score extended warranty / purchase protection (`OPP-46`).
-2. **Closed-Loop Calibration (`OPP-23`):** Feed `PlannedPurchase.actualCents` vs `expectedCents` and `MISSED_DETECTED` events back into `scoreOpportunity()` and `buildStack()` confidence.
-3. **Hybrid Universal Search (`OPP-18`):** Move `SearchService` `Memo` maps to Redis (`OPP-26`), add PostgreSQL `tsvector` + optional `pgvector` semantic retrieval over public catalog/offers/merchants, and add privacy-safe intent extraction fallback when `understand()` hits `UNKNOWN`.
-4. **Workspace Context Bus (`OPP-29`):** Carry `{ activeMemberId, activeCardId, activeMerchantId, activePlannedPurchaseId, activeTripId }` across `⌘K` CommandBar <-> `/offers/plan` <-> `/copilot`.
+## 2. Roadmap Upgrades (Q3)
+1. **Closed-Loop Calibration (`OPP-23`):** Feed `PlannedPurchase.actualCents` vs `expectedCents` and `MISSED_DETECTED` events back into `scoreOpportunity()` and `buildStack()` confidence.
+2. **Semantic `pgvector` Retrieval:** Optional embeddings over public catalog/offers/merchants on top of PostgreSQL `tsvector` + Redis.
+3. **Workspace Context Bus (`OPP-29`):** Carry `{ activeMemberId, activeCardId, activeMerchantId, activePlannedPurchaseId, activeTripId }` across `⌘K` CommandBar <-> `/offers/plan` <-> `/copilot`.

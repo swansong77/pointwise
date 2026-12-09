@@ -7,9 +7,10 @@ import { AuthService } from './auth.service';
 import { LoginThrottleService } from './login-throttle.service';
 import { OAuthVerifierService } from './oauth-verify';
 import { NotificationsModule } from '../notifications/notifications.service';
+import { ReferralsModule } from '../referrals/referrals.module';
 
 @Module({
-  imports: [JwtModule.register({}), NotificationsModule],
+  imports: [JwtModule.register({}), NotificationsModule, ReferralsModule],
   controllers: [AuthController, EmailConfirmationController, TwoFactorController, PasskeyController],
   providers: [AuthService, LoginThrottleService, TwoFactorService, PasskeyService, OAuthVerifierService],
   exports: [AuthService, JwtModule, TwoFactorService, OAuthVerifierService],

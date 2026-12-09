@@ -17,6 +17,10 @@ export class RegisterDto {
   @ApiPropertyOptional({ example: 'Nora' })
   @IsOptional() @IsString() @MaxLength(80)
   name?: string;
+
+  @ApiPropertyOptional({ description: 'Optional friend referral code from ?ref=' })
+  @IsOptional() @IsString() @MaxLength(32)
+  referralCode?: string;
 }
 
 export class LoginDto {
@@ -48,6 +52,10 @@ export class OAuthExchangeDto {
   @ApiProperty({ description: 'Signed OIDC id_token issued by Google or Apple' })
   @IsString() @MinLength(20) @MaxLength(8192)
   idToken: string;
+
+  @ApiPropertyOptional()
+  @IsOptional() @IsString() @MaxLength(32)
+  referralCode?: string;
 }
 
 export class ForgotPasswordDto {

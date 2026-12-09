@@ -7,7 +7,7 @@ import { RecommendationsService } from '../recommendations/recommendations.servi
 import { WalletService } from '../wallet/wallet.service';
 import { BenefitsService } from '../portfolio/benefits';
 import { addMonths } from '../domain/dates';
-import { hintForItem } from '../domain/item-category';
+import { hintForItem, isProtectedDurablesPurchase, merchantExclusionFor, parseShoppingInput } from '../domain/item-category';
 import { resolveMerchant } from '../domain/merchant-resolve';
 import { offerValueCents } from '../domain/offer-engine';
 import { bestTimeToBuy, certificateMatches, creditMatches, DatedValue, expiryImpact, memberAdvice, offerLabel, strategiesFor } from '../domain/plan-insights';
@@ -30,6 +30,7 @@ export interface PlanRequest {
   priority?: 'LOW' | 'MEDIUM' | 'HIGH';
   preferMember?: string;
   excludeCardIds?: string[];
+  compareMerchants?: string[];
   /** write the RECOMMENDED audit event (default true); dashboards that only look pass false */
   record?: boolean;
 }
@@ -67,7 +68,37 @@ export class OfferAnalysisService {
    * welcome-bonus progress and portal rates that apply, named strategies, what expires and when to buy, and who should pay.
    */
   async plan(userId: string, dto: PlanRequest, now = new Date()) {
-    const itemHint = hintForItem(dto.item);
+    const base = await this.evaluatePlan(userId, dto, now);
+    const comparisons = dto.compareMerchants?.length
+      ? await Promise.all(
+          [...new Set(dto.compareMerchants.map((x) => x.trim()).filter((x) => x.length >= 2))]
+            .slice(0, 4)
+            .map(async (mName) => {
+              const sub = await this.evaluatePlan(
+                userId,
+                { merchantText: mName, amountCents: dto.amountCents, item: base.item ?? dto.item, plannedFor: dto.plannedFor, save: false, record: false, excludeCardIds: dto.excludeCardIds },
+                now,
+              );
+              const top = sub.plans[0] ?? null;
+              return {
+                merchantName: sub.merchant.name,
+                bestCardName: top?.legs.map((l) => l.cardName).join(' + ') ?? null,
+                portalName: top?.portal?.portal ?? null,
+                expectedCents: top?.expectedCents ?? 0,
+                netCostCents: top?.netCostCents ?? dto.amountCents,
+                bestLoyaltyProgram: top?.bestLoyaltyProgram?.programName ?? null,
+              };
+            }),
+        )
+      : undefined;
+    return comparisons ? { ...base, comparisons } : base;
+  }
+
+  private async evaluatePlan(userId: string, dto: PlanRequest, now = new Date()) {
+    const parsedInput = parseShoppingInput({ merchantText: dto.merchantText, item: dto.item });
+    const effectiveItem = parsedInput.itemText ?? dto.item ?? null;
+    const effectiveMerchantText = parsedInput.merchantText ?? dto.merchantText ?? null;
+    const itemHint = hintForItem(effectiveItem);
     let merchant: MerchantRow | null = null;
     let merchantConfidence = 1;
     let merchantGuessedFromItem = false;
@@ -75,17 +106,17 @@ export class OfferAnalysisService {
       merchant = await this.prisma.merchant.findUnique({ where: { id: dto.merchantId }, select: merchantSelect });
       if (!merchant) throw new NotFoundException('Merchant not found');
     } else {
-      const text = dto.merchantText ?? itemHint?.merchantHint ?? null;
+      const text = effectiveMerchantText ?? itemHint?.merchantHint ?? null;
       if (text) {
         const res = resolveMerchant(text, await this.core.merchants());
         if (res) {
-          merchantConfidence = dto.merchantText ? res.confidence : Math.min(res.confidence, itemHint?.confidence ?? 0.6);
-          merchantGuessedFromItem = !dto.merchantText;
+          merchantConfidence = effectiveMerchantText ? res.confidence : Math.min(res.confidence, itemHint?.confidence ?? 0.6);
+          merchantGuessedFromItem = !effectiveMerchantText;
           merchant = await this.prisma.merchant.findUnique({ where: { id: res.merchantId }, select: merchantSelect });
         }
       }
     }
-    const name = merchant?.name ?? dto.merchantText ?? dto.item ?? 'purchase';
+    const name = merchant?.name ?? effectiveMerchantText ?? effectiveItem ?? 'purchase';
     const at = dto.plannedFor ? new Date(dto.plannedFor) : now;
 
     // the spend category: the merchant's, else the one named, else what the item looks like
@@ -97,11 +128,19 @@ export class OfferAnalysisService {
 
     const ctx = await this.recs.context(userId);
     const exclude = new Set(dto.excludeCardIds ?? []);
+    const exclusionRule = merchantExclusionFor(name, chosen?.slug);
     const wcs = ctx.cards.filter((c) => !exclude.has(c.id));
     const target = chosen
       ? { categoryId: chosen.id, parentCategoryId: chosen.parentId, merchantId: merchant?.id ?? null, fallbackCategoryId: ctx.fallbackCategoryId }
       : { categoryId: ctx.fallbackCategoryId, fallbackCategoryId: ctx.fallbackCategoryId };
     const ranked = rankCards(wcs, target, { valuations: ctx.valuations });
+    const allBenefits = await this.benefits.list(userId, {}, now);
+    const protectionEligible = isProtectedDurablesPurchase(itemHint, effectiveItem);
+    const protectedCardIds = new Set(
+      allBenefits
+        .filter((v) => v.enabled && /extended warranty|purchase protection/i.test(v.name))
+        .map((v) => v.walletCard.id),
+    );
 
     const profiles = await this.prisma.profile.findMany({ where: { userId }, select: { id: true, nickname: true, isPrimary: true } });
     const nick = new Map(profiles.map((p) => [p.id, p.nickname]));
@@ -121,6 +160,7 @@ export class OfferAnalysisService {
         isCash,
         pointsPerDollar: isCash ? undefined : r.effectiveMultiplier,
         centsPerPoint: r.centsPerPoint,
+        hasExtendedWarranty: protectedCardIds.has(r.walletCardId),
       };
     });
     const cardIds = new Set(cards.map((c) => c.walletCardId));
@@ -132,9 +172,9 @@ export class OfferAnalysisService {
     const cashbackRec = merchant ? await this.cashback.recommend(userId, { id: merchant.id, name }, dto.amountCents, null, at) : null;
 
     // credits the household has not used that cover this purchase
-    const credits: PlanCredit[] = (await this.benefits.list(userId, {}, now))
+    const credits: PlanCredit[] = allBenefits
       .filter((v) => v.enabled && v.kind === 'CREDIT' && v.walletCard.status === 'APPROVED' && cardIds.has(v.walletCard.id) && v.currentPeriod.remainingCents > 0)
-      .filter((v) => creditMatches(v.autoRules, { merchantName: merchant?.name ?? null, item: dto.item ?? null, categorySlug: chosen?.slug ?? null, parentSlug }))
+      .filter((v) => creditMatches(v.autoRules, { merchantName: merchant?.name ?? null, item: effectiveItem, categorySlug: chosen?.slug ?? null, parentSlug }))
       .map((v) => ({ walletCardId: v.walletCard.id, title: v.name, remainingCents: v.currentPeriod.remainingCents, expiresOn: v.currentPeriod.lastDay ? new Date(v.currentPeriod.lastDay) : null, confidence: v.autoRules.suggested ? 60 : 85 }));
 
     // certificates (free night, companion, upgrade) held for this merchant's brand
@@ -196,12 +236,15 @@ export class OfferAnalysisService {
       bonuses,
       transfers,
       notes,
+      protectionEligible,
     });
     // no recommendation without evidence: a plan with nothing to cite is dropped
     const supported = plans.filter((p) => p.evidence.length > 0);
     const best = supported[0] ?? null;
-    if (best && merchantGuessedFromItem) best.warnings.unshift(`No merchant was named; "${name}" was guessed from the item "${dto.item}". Confirm the merchant.`);
+    if (best && merchantGuessedFromItem) best.warnings.unshift(`No merchant was named; "${name}" was guessed from the item "${effectiveItem ?? dto.item}". Confirm the merchant.`);
     if (best && !merchant && itemHint) best.warnings.unshift(`No merchant was named; the ${itemHint.label.toLowerCase()} was read as ${itemHint.categorySlug.replace(/-/g, ' ')} spend, so only card earning applies.`);
+    if (best && exclusionRule) best.warnings.unshift(exclusionRule.warning);
+    if (best && parsedInput.sku) best.evidence.push(`SKU/ASIN matched: ${parsedInput.sku}`);
 
     // what lapses, the best day to buy, who should pay
     const dated: DatedValue[] = [];
@@ -249,7 +292,8 @@ export class OfferAnalysisService {
       merchant: merchant ? { id: merchant.id, name: merchant.name } : { id: null, name },
       merchantConfidence,
       amountCents: dto.amountCents,
-      item: dto.item ?? null,
+      item: effectiveItem,
+      sku: parsedInput.sku,
       itemHint,
       category: chosen ? { slug: chosen.slug } : null,
       plans: supported.slice(0, 5),

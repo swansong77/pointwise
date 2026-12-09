@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUrl, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUrl, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { OfferKind, UserOfferStatus } from '@prisma/client';
 import { PageQuery } from '../common/pagination';
 
@@ -104,6 +104,11 @@ export class PlanPurchaseDto {
   @ApiPropertyOptional({ enum: ['LOW', 'MEDIUM', 'HIGH'] }) @IsOptional() @IsIn(['LOW', 'MEDIUM', 'HIGH']) priority?: 'LOW' | 'MEDIUM' | 'HIGH';
   @ApiPropertyOptional({ description: 'household member (profile id) who would rather pay; the answer says what that costs' }) @IsOptional() @IsUUID() preferMember?: string;
   @ApiPropertyOptional({ type: [String], description: 'wallet cards to leave out' }) @IsOptional() @IsUUID(undefined, { each: true }) excludeCardIds?: string[];
+  @ApiPropertyOptional({ type: [String], description: 'optional merchant names/hosts to compare side by side (max 4)' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  compareMerchants?: string[];
 }
 
 export class UpdatePlannedDto {

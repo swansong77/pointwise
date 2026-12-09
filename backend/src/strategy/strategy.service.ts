@@ -160,10 +160,21 @@ export class StrategyService {
     const member = q.profileId ? ctx.applicants.find((a) => a.profileId === q.profileId) : ctx.applicants[0];
     if (!member) throw new NotFoundException('Household member not found');
     const ranked = rankCandidates(ctx.cards, member, ctx.household, ctx.spend.lines, ctx.opt);
+    const sliced = ranked.slice(0, q.limit ?? 20);
+    const links = sliced.length
+      ? await this.prisma.creditCard.findMany({
+          where: { id: { in: sliced.map((c) => c.cardId) } },
+          select: { id: true, applyUrl: true, affiliateUrl: true },
+        })
+      : [];
+    const linkOf = new Map(links.map((l) => [l.id, l.affiliateUrl ?? l.applyUrl ?? null]));
     return {
       member: { profileId: member.profileId, nickname: member.nickname, five24: { count: member.five24.count, limit: member.five24.limit, underLimit: member.five24.underLimit } },
       spend: { source: ctx.spend.source, monthlyTotalCents: ctx.spend.monthlyTotalCents },
-      cards: ranked.slice(0, q.limit ?? 20),
+      cards: sliced.map((c) => {
+        const applyUrl = linkOf.get(c.cardId) ?? null;
+        return { ...c, applyUrl, affiliatePath: applyUrl ? `/api/v1/go/card/${c.slug}` : null };
+      }),
       disclaimer: 'Estimates from your data and catalog terms — not financial or credit advice. Approval is up to the issuer.',
     };
   }

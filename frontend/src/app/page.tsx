@@ -24,6 +24,9 @@ export default async function Home() {
         <Link href="/login" className="rounded-lg border border-slate-300 bg-white px-5 py-2.5 font-medium text-slate-800 hover:bg-slate-50">
           Sign in
         </Link>
+        <Link href="/pricing" className="rounded-lg border border-slate-200 bg-white px-5 py-2.5 font-medium text-slate-700 hover:bg-slate-50">
+          Pricing
+        </Link>
       </div>
       <p className="mt-10 text-xs text-slate-500">We never ask for card numbers or bank logins.</p>
     </main>

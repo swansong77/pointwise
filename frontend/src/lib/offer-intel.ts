@@ -145,6 +145,7 @@ export interface PlanBreakdown {
   certificateCents: number;
   portalCents: number;
   bonusProgressCents: number;
+  protectionCents?: number;
   transferUpliftCents: number;
 }
 
@@ -167,6 +168,7 @@ export interface PlanView {
   sureCents?: number;
   maxRewardsCents?: number;
   transfer?: { partner: string; note: string } | null;
+  bestLoyaltyProgram?: { programName: string; estimatePoints: number; centsPerPoint: number; valueCents: number; reason: string } | null;
   reasoning?: string;
 }
 
@@ -230,6 +232,15 @@ export interface PlanResponse {
   household?: HouseholdAdvice;
   /** which cash-back site to use for this purchase */
   cashback?: CashbackRec | null;
+  sku?: string | null;
+  comparisons?: Array<{
+    merchantName: string;
+    bestCardName: string | null;
+    portalName: string | null;
+    expectedCents: number;
+    netCostCents: number;
+    bestLoyaltyProgram: string | null;
+  }>;
 }
 
 export type PlannedStatus = 'PLANNED' | 'DONE' | 'CANCELLED';

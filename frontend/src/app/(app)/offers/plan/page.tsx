@@ -22,6 +22,7 @@ function Breakdown({ plan, amountCents }: { plan: PlanView; amountCents: number 
     ['Points', b.estimatedPoints ? b.estimatedPoints.toLocaleString('en-US') : '—'],
     ['Offers', money(b.offersCents)],
     ['Credits & certificates', money(b.creditsCents + b.certificateCents)],
+    ['Extended warranty / protection', b.protectionCents ? money(b.protectionCents) : '—'],
     ['Portal', money(b.portalCents)],
     ['Welcome bonus progress', money(b.bonusProgressCents)],
     ['Total returned', money(plan.totalValueReturnedCents ?? plan.expectedCents)],
@@ -33,6 +34,11 @@ function Breakdown({ plan, amountCents }: { plan: PlanView; amountCents: number 
       {b.transferUpliftCents > 0 && plan.transfer && (
         <p className="mt-2 text-xs text-slate-600" data-testid="plan-transfer">
           Transfer value, not counted above: moving the points to {plan.transfer.partner} could add about {money(b.transferUpliftCents)} ({plan.transfer.note}).
+        </p>
+      )}
+      {plan.bestLoyaltyProgram && (
+        <p className="mt-1 text-xs text-brand-800" data-testid="plan-loyalty-program">
+          Best loyalty program: <strong>{plan.bestLoyaltyProgram.programName}</strong> — {plan.bestLoyaltyProgram.reason}.
         </p>
       )}
     </div>
@@ -257,9 +263,15 @@ export default function PlanPurchasePage() {
   const [when, setWhen] = useState('');
   const [priority, setPriority] = useState<'' | 'LOW' | 'MEDIUM' | 'HIGH'>('');
   const [prefer, setPrefer] = useState('');
+  const [compareText, setCompareText] = useState('');
   const [res, setRes] = useState<PlanResponse | null>(null);
   const planned = useAuthedQuery<PlannedPurchase[]>(['offer-intel', 'planned'], '/offers/intel/planned');
   const members = useAuthedQuery<Member[]>(['household', 'members'], '/household/members');
+  const compareMerchants = compareText
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2)
+    .slice(0, 4);
   const plan = useApiMutation<{ save: boolean }, PlanResponse>(
     (v) => ({
       path: '/offers/intel/plan',
@@ -272,6 +284,7 @@ export default function PlanPurchasePage() {
         ...(when ? { plannedFor: new Date(when).toISOString() } : {}),
         ...(priority ? { priority } : {}),
         ...(prefer ? { preferMember: prefer } : {}),
+        ...(compareMerchants.length ? { compareMerchants } : {}),
       },
     }),
     [['offer-intel']],
@@ -300,11 +313,14 @@ export default function PlanPurchasePage() {
             plan.mutate({ save: false }, { onSuccess: (r) => setRes(r) });
           }}
         >
-          <Field label="Item (optional)" htmlFor="pp-item" hint="MacBook Pro, Hilton stay, flight…">
-            <Input id="pp-item" value={item} onChange={(e) => setItem(e.target.value)} placeholder="MacBook Pro" />
+          <Field label="Item, SKU, or product URL" htmlFor="pp-item" hint="MacBook Pro, B09G9FPHY6, or URL…">
+            <Input id="pp-item" value={item} onChange={(e) => setItem(e.target.value)} placeholder="MacBook Pro or URL" />
           </Field>
           <Field label="Merchant" htmlFor="pp-merchant">
             <Input id="pp-merchant" value={merchant} onChange={(e) => setMerchant(e.target.value)} placeholder="Marriott" />
+          </Field>
+          <Field label="Compare merchants (optional)" htmlFor="pp-compare" hint="Comma-separated, e.g. Best Buy, Target">
+            <Input id="pp-compare" value={compareText} onChange={(e) => setCompareText(e.target.value)} placeholder="Best Buy, Target" />
           </Field>
           <Field label="Amount ($)" htmlFor="pp-amount">
             <Input id="pp-amount" type="number" min="0.01" step="0.01" value={dollars} onChange={(e) => setDollars(e.target.value)} placeholder="1200" required />
@@ -367,6 +383,19 @@ export default function PlanPurchasePage() {
             <>
               <Strategies res={res} />
               <Insights res={res} />
+              {res.comparisons && res.comparisons.length > 0 && (
+                <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4" data-testid="merchant-comparisons">
+                  {res.comparisons.map((c) => (
+                    <div key={c.merchantName} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
+                      <p className="font-semibold text-slate-900">{c.merchantName}</p>
+                      <p className="mt-1">Card: <strong>{c.bestCardName ?? '—'}</strong></p>
+                      {c.portalName && <p>Portal: {c.portalName}</p>}
+                      {c.bestLoyaltyProgram && <p>Program: {c.bestLoyaltyProgram}</p>}
+                      <p className="mt-1 text-emerald-700">Expected return: <strong>{money(c.expectedCents)}</strong> (net {money(c.netCostCents)})</p>
+                    </div>
+                  ))}
+                </div>
+              )}
               {res.cashback && <div className="mb-4"><CashbackCard rec={res.cashback} merchant={res.merchant.name} /></div>}
               <ol className="space-y-3" data-testid="plans">
                 {res.plans.map((p, i) => (
