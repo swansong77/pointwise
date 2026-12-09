@@ -1,5 +1,5 @@
 import type { Tone } from './offer-market';
-import type { BenefitView } from './portfolio-types';
+import type { BenefitCardTotals, BenefitOpportunity, BenefitView } from './portfolio-types';
 
 export type LifecycleState = 'AVAILABLE' | 'ADDED' | 'ACTIVATED' | 'PARTIALLY_USED' | 'REDEEMED' | 'EXPIRED' | 'REMOVED' | 'REJECTED';
 
@@ -147,6 +147,19 @@ export interface CardDetail {
   }>;
   selectedCategoryIds: string[];
   benefits: BenefitView[];
+  availableCatalogCount?: number;
+  benefitIntelligence?: { totals: BenefitCardTotals; opportunities: BenefitOpportunity[] };
+  benefitHistory?: Array<{
+    usageId: string;
+    benefitId: string;
+    benefitName: string;
+    amountCents: number;
+    usedOn: string;
+    note: string | null;
+    source: string;
+    status: string;
+    transaction?: { description: string | null } | null;
+  }>;
   certificates: Array<{ id: string; name: string; category: string; subtype: string | null; expiresAt: string | null; quantity: number; potentialValueCents: number | null }>;
   offers: {
     active: UnifiedOffer[];

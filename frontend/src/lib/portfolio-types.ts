@@ -3,6 +3,72 @@
 export type Relationship = 'SELF' | 'SPOUSE' | 'PARTNER' | 'CHILD' | 'PARENT' | 'BUSINESS_PARTNER' | 'OTHER';
 export type BenefitStatus = 'UNUSED' | 'PARTIAL' | 'COMPLETED' | 'EXPIRED' | 'EXPIRING_SOON';
 export type BenefitPeriod = 'MONTHLY' | 'QUARTERLY' | 'SEMIANNUAL' | 'ANNUAL' | 'MULTI_YEAR';
+export type BenefitLifecycleState =
+  | 'AVAILABLE'
+  | 'ENROLLED'
+  | 'PARTIALLY_USED'
+  | 'CONSUMED'
+  | 'EXPIRED'
+  | 'RENEWING'
+  | 'PENDING'
+  | 'INACTIVE';
+export type BenefitGroup =
+  | 'TRAVEL'
+  | 'DINING'
+  | 'SHOPPING'
+  | 'HOTEL'
+  | 'AIRLINE'
+  | 'TRANSPORTATION'
+  | 'ENTERTAINMENT'
+  | 'WELLNESS'
+  | 'INSURANCE'
+  | 'MEMBERSHIPS'
+  | 'LOUNGE_ACCESS'
+  | 'STATUS_BENEFITS'
+  | 'CERTIFICATES';
+export type EnrollmentStatus = 'NOT_REQUIRED' | 'ACTION_NEEDED' | 'ENROLLED';
+
+export interface BenefitIntelligence {
+  lifecycleState: BenefitLifecycleState;
+  group: BenefitGroup;
+  enrollmentRequired: boolean;
+  enrollmentStatus: EnrollmentStatus;
+  eligibilityRules: string;
+  termsSummary: string;
+  estimatedAnnualValueCents: number;
+  recommendation: string;
+  expirationLabel: string;
+  opportunityScore: number;
+}
+
+export interface BenefitOpportunity {
+  benefitId: string;
+  name: string;
+  group: BenefitGroup;
+  lifecycleState: BenefitLifecycleState;
+  enrollmentStatus: EnrollmentStatus;
+  remainingCents: number;
+  estimatedValueCents: number;
+  daysLeft: number;
+  score: number;
+  headline: string;
+  actionText: string;
+}
+
+export interface BenefitCardTotals {
+  annualFeeCents: number;
+  annualValueCents: number;
+  usedValueCents: number;
+  remainingValueCents: number;
+  currentPeriodRemainingCents: number;
+  missedValueCents: number;
+  utilizationRatePct: number;
+  netRealizedValueCents: number;
+  projectedTotalValueCents: number;
+  benefitCount: number;
+  enrollmentNeededCount: number;
+  expiringSoonCount: number;
+}
 
 export interface Member {
   id: string;
@@ -149,6 +215,7 @@ export interface BenefitView {
   }>;
   autoTrack?: boolean;
   autoRules?: { keywords: string[]; categories: string[]; creditKeywords: string[]; suggested: boolean };
+  intelligence?: BenefitIntelligence;
 }
 
 export interface BenefitSummary {

@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { StatTiles, Tabs } from '@/components/charts';
 import { WalletCardArt } from '@/components/card-bits';
@@ -86,7 +87,10 @@ function BenefitRow({ b, showMissed }: { b: BenefitView; showMissed: boolean }) 
             {b.category && <span className="text-xs text-slate-500">{b.category.name}</span>}
           </div>
           <p className="text-xs text-slate-500">
-            {b.walletCard.name} · {periodLabel(b.period, b.periodMonths, b.basis)}
+            <Link href={`/wallet/${b.walletCard.id}`} className="font-medium text-brand-700 hover:underline">
+              {b.walletCard.name}
+            </Link>{' '}
+            · {periodLabel(b.period, b.periodMonths, b.basis)}
             {hasValue && ` · ${money(b.amountPerPeriodCents)} per period`}
             {b.actionNeeded && ` · ${b.actionNeeded}`}
           </p>

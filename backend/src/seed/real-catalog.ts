@@ -16,6 +16,7 @@ import { applyVerifiedListings, ListingResult } from "./verified-listings.apply"
 import { applyRateVerifications, RateVerificationResult } from "./rate-verification.apply";
 import { applyRotating, RotatingResult } from "./rotating.apply";
 import { applyRewardExclusions } from "./reward-exclusions.apply";
+import { applyRealBenefits } from "./real-benefits.data";
 import { ROTATING_CALENDAR } from "./rotating-calendar";
 import {
   DATA_AS_OF,
@@ -37,6 +38,7 @@ export interface ImportResult {
   rates: RateVerificationResult | null;
   rotating: RotatingResult | null;
   exclusions: { grocery: number; updated: number } | null;
+  benefits: { categories: number; templates: number } | null;
 }
 
 export async function importRealCatalog(
@@ -55,6 +57,7 @@ export async function importRealCatalog(
     rates: null,
     rotating: null,
     exclusions: null,
+    benefits: null,
   };
   const asOf = new Date(`${DATA_AS_OF}T00:00:00Z`);
 
@@ -217,6 +220,7 @@ export async function importRealCatalog(
   out.rates = await applyRateVerifications(prisma);
   out.rotating = await applyRotating(prisma, ROTATING_CALENDAR);
   out.exclusions = await applyRewardExclusions(prisma);
+  out.benefits = await applyRealBenefits(prisma);
   if (opts.retireDemo)
     out.retiredDemo = (
       await prisma.creditCard.updateMany({

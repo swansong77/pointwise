@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { WalletService } from '../wallet/wallet.service';
 import { BenefitsService } from '../portfolio/benefits';
+import { evaluateCardBenefits } from '../domain/benefit-intelligence';
 import { OfferSourceKind, VerificationKind } from '../domain/offer-import';
 import { daysLeft, expectedSavingsCents, InventoryQuery, InventoryRow, lifecycleState, LIVE_STATES, matchesQuery, sortRows, summarize } from '../domain/offer-lifecycle';
 import { OfferCoreService } from './offer-core.service';
@@ -162,7 +163,7 @@ export class OfferInventoryService {
     });
     const primary = wc.profile ? null : await this.prisma.profile.findFirst({ where: { userId, isPrimary: true }, select: { id: true, nickname: true } });
     const owner = wc.profile ?? primary;
-    const [rows, benefits, missed, certificates] = await Promise.all([
+    const [rows, benefits, missed, certificates, catalogTemplates] = await Promise.all([
       this.rows(userId, now).then((r) => r.filter((x) => x.walletCardId === walletCardId)),
       this.benefits.list(userId, { walletCardId }, now),
       this.core.missed(userId, now).then((m) => ({ totalLostCents: m.items.filter((i) => i.walletCardId === walletCardId && i.cause !== 'BELOW_MIN_SPEND').reduce((s, i) => s + i.lostCents, 0), items: m.items.filter((i) => i.walletCardId === walletCardId) })),
@@ -173,7 +174,48 @@ export class OfferInventoryService {
             select: { id: true, name: true, category: true, subtype: true, expiresAt: true, quantity: true, potentialValueCents: true },
           })
         : Promise.resolve([]),
+      this.prisma.benefit?.findMany
+        ? this.prisma.benefit.findMany({ where: { cardId: wc.cardId, isActive: true }, select: { id: true, name: true } })
+        : Promise.resolve([]),
     ]);
+    const annualFeeCents = wc.annualFeeOverrideCents ?? wc.card.annualFeeCents;
+    const trackedNames = new Set(benefits.map((b) => b.name));
+    const availableCatalogCount = catalogTemplates.filter((t) => !trackedNames.has(t.name)).length;
+    const benefitIntelligence = evaluateCardBenefits({
+      annualFeeCents,
+      benefits: benefits.map((b) => ({
+        id: b.id,
+        name: b.name,
+        kind: b.kind,
+        categorySlug: b.category?.slug ?? null,
+        enabled: b.enabled,
+        amountPerPeriodCents: b.amountPerPeriodCents,
+        annualValueCents: b.annualValueCents,
+        howIssued: b.howIssued,
+        actionNeeded: b.actionNeeded,
+        notes: b.notes,
+        autoRules: b.autoRules,
+        currentPeriod: b.currentPeriod,
+        year: b.year,
+        hasPendingUsage: b.usages.some((u) => u.status === 'EXPECTED'),
+      })),
+    });
+    const benefitHistory = benefits
+      .flatMap((b) =>
+        b.usages.map((u) => ({
+          usageId: u.id,
+          benefitId: b.id,
+          benefitName: b.name,
+          amountCents: u.amountCents,
+          usedOn: u.usedOn,
+          note: u.note,
+          source: u.source,
+          status: u.status,
+          transaction: u.transaction,
+        })),
+      )
+      .sort((a, b) => new Date(b.usedOn).getTime() - new Date(a.usedOn).getTime())
+      .slice(0, 50);
     const by = (states: string[]) => sortRows(rows.filter((r) => states.includes(r.state)));
     const offerSavings = rows.reduce((s, r) => s + r.actualSavingsCents, 0);
     const benefitUsedThisYear = benefits.reduce((s, b) => s + b.year.usedThisYearCents, 0);
@@ -195,13 +237,16 @@ export class OfferInventoryService {
         profileId: owner?.id ?? null,
         isAuthorizedUser: wc.cardholder === 'AUTHORIZED_USER',
         approvedAt: wc.approvedAt,
-        annualFeeCents: wc.annualFeeOverrideCents ?? wc.card.annualFeeCents,
+        annualFeeCents,
         currency: { name: wc.card.currency.name, centsPerPoint: Number(wc.card.currency.centsPerPoint) },
         bonus: { spendCents: wc.bonusSpendCents, earned: wc.bonusEarned, requiredCents: wc.card.bonusSpendCents, months: wc.card.bonusMonths, points: wc.card.bonusPoints },
       },
       rewards: wc.card.rewards.map((r) => ({ id: r.id, categoryId: r.categoryId, merchantId: r.merchantId, multiplier: Number(r.multiplier), description: r.description, isRotating: r.isRotating, conditional: r.conditional, capCents: r.capCents, capPeriod: r.capPeriod })),
       selectedCategoryIds: wc.selectedCategoryIds,
       benefits,
+      availableCatalogCount,
+      benefitIntelligence: { totals: benefitIntelligence.totals, opportunities: benefitIntelligence.opportunities },
+      benefitHistory,
       certificates,
       offers: {
         active: by(['ACTIVATED', 'PARTIALLY_USED']),
@@ -217,7 +262,7 @@ export class OfferInventoryService {
         creditsThisYearCents: benefitUsedThisYear,
         totalCents: offerSavings + benefitUsedThisYear,
         expectedOffersCents: rows.reduce((s, r) => s + r.expectedSavingsCents, 0),
-        annualFeeCents: wc.annualFeeOverrideCents ?? wc.card.annualFeeCents,
+        annualFeeCents,
       },
       summary: summarize(rows, now),
     };

@@ -59,6 +59,7 @@ import {
   periodContaining,
   utilization,
 } from "../domain/benefits";
+import { deriveBenefitIntelligence } from "../domain/benefit-intelligence";
 
 export class CreateBenefitDto {
   @ApiProperty() @IsUUID() walletCardId: string;
@@ -118,6 +119,10 @@ export class UpdateBenefitDto extends PartialType(
   OmitType(CreateBenefitDto, ["walletCardId", "benefitId"] as const),
 ) {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() enabled?: boolean;
+  @ApiPropertyOptional({ description: "marks an enrollment-required benefit as enrolled" })
+  @IsOptional()
+  @IsBoolean()
+  enrolled?: boolean;
 }
 
 export class UsageDto {
@@ -208,6 +213,28 @@ export function benefitView(b: UserBenefitRow, now: Date, expiringDays = 30) {
     expiringDays,
   );
   const year = benefitYearSummary(b, anchor, now, byPeriod);
+  const currentPeriod = {
+    start: window.start,
+    end: window.end,
+    lastDay: lastDay(window),
+    ...current,
+  };
+  const intel = deriveBenefitIntelligence({
+    id: b.id,
+    name: b.name,
+    kind: b.kind,
+    categorySlug: b.category?.slug ?? null,
+    enabled: b.enabled,
+    amountPerPeriodCents: b.amountPerPeriodCents,
+    annualValueCents: annualValueCents(b),
+    howIssued: b.howIssued,
+    actionNeeded: b.actionNeeded,
+    notes: b.notes,
+    autoRules: b.autoRules,
+    currentPeriod,
+    year,
+    hasPendingUsage: b.usages.some((u) => u.status === "EXPECTED"),
+  });
   return {
     id: b.id,
     name: b.name,
@@ -228,6 +255,7 @@ export function benefitView(b: UserBenefitRow, now: Date, expiringDays = 30) {
       howIssued: b.howIssued,
       categorySlug: b.category?.slug,
     }),
+    intelligence: intel,
     walletCard: {
       id: b.walletCard.id,
       name: b.walletCard.nickname || b.walletCard.card.name,
@@ -237,12 +265,7 @@ export function benefitView(b: UserBenefitRow, now: Date, expiringDays = 30) {
       cardholder: b.walletCard.cardholder,
       status: b.walletCard.status,
     },
-    currentPeriod: {
-      start: window.start,
-      end: window.end,
-      lastDay: lastDay(window),
-      ...current,
-    },
+    currentPeriod,
     renewsAt: window.end,
     year,
     usages: b.usages
@@ -490,6 +513,15 @@ export class BenefitsService {
       throw new BadRequestException(
         "periodMonths is required for MULTI_YEAR benefits",
       );
+    const nextAutoRules =
+      dto.enrolled !== undefined
+        ? {
+            ...(b.autoRules && typeof b.autoRules === "object" && !Array.isArray(b.autoRules)
+              ? (b.autoRules as Record<string, unknown>)
+              : {}),
+            enrolled: dto.enrolled,
+          }
+        : undefined;
     const updated = await this.prisma.userBenefit.update({
       where: { id },
       data: {
@@ -504,6 +536,7 @@ export class BenefitsService {
         actionNeeded: dto.actionNeeded,
         notes: dto.notes,
         enabled: dto.enabled,
+        ...(nextAutoRules ? { autoRules: nextAutoRules as Prisma.InputJsonValue } : {}),
       },
       include: userBenefitInclude,
     });

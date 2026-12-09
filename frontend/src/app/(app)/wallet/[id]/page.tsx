@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { use, useState } from 'react';
 import { CardArt } from '@/components/card-bits';
+import { CardBenefitHome } from '@/components/card-benefit-home';
 import { ProductHistoryPanel } from '@/components/product-history';
 import { StatTiles, Tabs } from '@/components/charts';
 import { Badge, EmptyState, ErrorText, PageHeader, Panel, Spinner } from '@/components/ui';
@@ -89,8 +90,31 @@ export default function CardDetailPage({ params }: { params: Promise<{ id: strin
       />
 
       {tab === 'overview' && (
-        <div className="grid gap-6 lg:grid-cols-2">
-          <ProductHistoryPanel walletCardId={id} currentName={card.name} />
+        <div className="space-y-6">
+          {(d.benefitIntelligence?.opportunities.length ?? 0) > 0 && (
+            <Panel
+              title="Unused & expiring card benefits"
+              action={
+                <button type="button" onClick={() => setTab('benefits')} className="text-xs font-medium text-brand-700 underline">
+                  Open Benefit Home ({d.benefits.length})
+                </button>
+              }
+            >
+              <ul className="divide-y divide-slate-100 text-sm">
+                {d.benefitIntelligence!.opportunities.slice(0, 3).map((o) => (
+                  <li key={o.benefitId} className="flex items-center justify-between gap-2 py-2">
+                    <div>
+                      <p className="font-medium text-slate-900">{o.headline}</p>
+                      <p className="text-xs text-slate-600">{o.actionText}</p>
+                    </div>
+                    <Badge tone={o.daysLeft <= 14 ? 'red' : 'amber'}>{o.daysLeft}d left</Badge>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          )}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <ProductHistoryPanel walletCardId={id} currentName={card.name} />
           <Panel title="Earning rates">
             {d.rewards.length === 0 ? (
               <p className="text-sm text-slate-500">No earning rates are recorded for this card.</p>
@@ -133,6 +157,7 @@ export default function CardDetailPage({ params }: { params: Promise<{ id: strin
               </p>
             </Panel>
           ) : null}
+          </div>
         </div>
       )}
 
@@ -180,35 +205,15 @@ export default function CardDetailPage({ params }: { params: Promise<{ id: strin
       )}
 
       {tab === 'benefits' && (
-        <Panel title="Benefits and credits this year">
-          {d.benefits.length === 0 ? (
-            <EmptyState title="No benefits tracked">Track this card’s credits on the Benefits page.</EmptyState>
-          ) : (
-            <ul className="divide-y divide-slate-100 text-sm" data-testid="card-benefits">
-              {d.benefits.map((b) => (
-                <li key={b.id} className="flex flex-wrap items-center gap-3 py-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="font-medium text-slate-900">{b.name}</p>
-                    <p className="text-xs text-slate-500">
-                      {b.kind.toLowerCase()} · {money(b.annualValueCents)} a year · {b.currentPeriod.daysLeft} days left in this period
-                    </p>
-                  </div>
-                  <div className="text-right text-xs text-slate-600">
-                    <p>
-                      Used this year <strong>{money(b.year.usedThisYearCents)}</strong>
-                    </p>
-                    <p>
-                      Left now <strong>{money(b.currentPeriod.remainingCents)}</strong>
-                    </p>
-                  </div>
-                  <Badge tone={b.currentPeriod.status === 'EXPIRING_SOON' ? 'red' : b.currentPeriod.status === 'COMPLETED' ? 'green' : 'amber'}>
-                    {b.currentPeriod.status.replace(/_/g, ' ').toLowerCase()}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Panel>
+        <CardBenefitHome
+          walletCardId={id}
+          cardName={card.name}
+          annualFeeCents={card.annualFeeCents}
+          benefits={d.benefits}
+          availableCatalogCount={d.availableCatalogCount}
+          intelligence={d.benefitIntelligence}
+          history={d.benefitHistory}
+        />
       )}
 
       {tab === 'certificates' && (
