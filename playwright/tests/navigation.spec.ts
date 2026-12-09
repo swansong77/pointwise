@@ -101,14 +101,21 @@ test.describe('Section navigation', () => {
     expect(settings!.y + settings!.height).toBeGreaterThan(viewport.height - 120);
   });
 
-  test('PW-NAV-05 coming-soon pages explain themselves and link onward', async ({ page, request }) => {
+  test('PW-NAV-05 annual fees is live and legacy stub URLs redirect cleanly', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
-    for (const path of ['/cards/annual-fees', '/planning/goals', '/analytics/forecasting', '/copilot/agents', '/household/permissions']) {
-      await page.goto(path);
-      await expect(page.getByTestId('stub-page')).toBeVisible();
+    await page.goto('/cards/annual-fees');
+    await expect(page.getByTestId('chief-fees')).toBeVisible();
+    await expect(page.locator('main h1')).toHaveText(/Annual fees/i);
+    for (const [legacy, dest] of [
+      ['/planning/goals', /\/copilot/],
+      ['/analytics/forecasting', /\/loyalty\?tab=overview/],
+      ['/copilot/agents', /\/offers\/automation/],
+      ['/household/permissions', /\/household$/],
+    ] as const) {
+      await page.goto(legacy);
+      await expect(page).toHaveURL(dest);
       await expect(page.locator('main h1')).toBeVisible();
-      await expect(page.getByText('Coming soon')).toBeVisible();
     }
   });
 

@@ -40,9 +40,10 @@ describe('section navigation', () => {
     expect(missing).toEqual([]);
   });
 
-  it('has a description for every coming-soon page and no stray ones', () => {
+  it('has zero coming-soon stubs in navigation and STUBS', () => {
     const stubs = SECTIONS.flatMap((s) => s.tabs.flatMap((t) => [t, ...(t.children ?? [])])).filter((t) => t.stub).map((t) => t.href);
-    expect(stubs.sort()).toEqual(Object.keys(STUBS).sort());
+    expect(stubs).toEqual([]);
+    expect(Object.keys(STUBS)).toEqual([]);
   });
 
   it('labels every page uniquely for search', () => {
@@ -51,7 +52,9 @@ describe('section navigation', () => {
   });
 
   it('finds the section, tab and sub-link for an address', () => {
-    expect(locate('/offers/inventory')).toMatchObject({ section: { id: 'cards' }, tab: { href: '/offers' }, child: { href: '/offers/inventory' } });
+    expect(locate('/offers/inventory')).toMatchObject({ section: { id: 'cards' }, tab: { href: '/offers' }, child: { href: '/offers/inventory', label: 'Inventory & Market' } });
+    expect(locate('/merchants')).toMatchObject({ section: { id: 'cards' }, tab: { href: '/offers' }, child: { href: '/offers/inventory' } });
+    expect(locate('/cards/annual-fees')).toMatchObject({ section: { id: 'cards' }, tab: { href: '/cards/annual-fees', label: 'Annual Fees' } });
     expect(locate('/wallet/abc')).toMatchObject({ section: { id: 'cards' }, tab: { href: '/wallet' } });
     expect(locate('/categories/dining')?.section.id).toBe('cards');
     expect(locate('/offers/household')?.section.id).toBe('household');
@@ -65,7 +68,8 @@ describe('section navigation', () => {
     expect(locate('/loyalty', 'tab=award')?.section.id).toBe('planning');
     expect(locate('/loyalty', '')?.tab?.label).toBe('Accounts');
     expect(locate('/loyalty', 'tab=overview')?.tab?.label).toBe('Overview');
-    expect(locate('/offers/automation', 'tab=sync')?.section.id).toBe('settings');
+    expect(locate('/settings/connections')?.section.id).toBe('settings');
+    expect(locate('/settings/integrations')?.tab?.href).toBe('/settings/connections');
     expect(locate('/offers/automation', '')?.child?.label).toBe('Automation');
   });
 

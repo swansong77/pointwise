@@ -1,5 +1,5 @@
-import { StubPage } from '@/components/stub-page';
+import { redirect } from 'next/navigation';
 
 export default function Page() {
-  return <StubPage href="/planning/goals" />;
+  redirect('/copilot#goals');
 }

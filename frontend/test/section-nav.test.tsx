@@ -35,7 +35,9 @@ describe('section navigation components', () => {
     render(<SectionTabs isAdmin={false} />);
     expect(screen.getByTestId('section-title')).toHaveTextContent('Cards & Benefits');
     expect(within(screen.getByTestId('section-tabs')).getByRole('link', { name: 'Offers' })).toHaveAttribute('aria-current', 'page');
-    expect(within(screen.getByTestId('section-subtabs')).getByRole('link', { name: 'Inventory' })).toHaveAttribute('aria-current', 'page');
+    const subtabs = within(screen.getByTestId('section-subtabs')).getAllByRole('link');
+    expect(subtabs).toHaveLength(4);
+    expect(within(screen.getByTestId('section-subtabs')).getByRole('link', { name: 'Inventory & Market' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('shows nothing outside a section', () => {
@@ -44,10 +46,10 @@ describe('section navigation components', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('marks coming-soon tabs', () => {
+  it('has no coming-soon stub badges in navigation', () => {
     pathname = '/analytics';
     render(<SectionTabs isAdmin={false} />);
-    expect(within(screen.getByTestId('section-tabs')).getByRole('link', { name: /Forecasting/ })).toHaveTextContent('soon');
+    expect(screen.queryByText('soon')).toBeNull();
   });
 
   it('bottom bar opens search and the section sheet', () => {

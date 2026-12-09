@@ -62,6 +62,7 @@ export const SECTIONS: NavSection[] = [
       {
         href: '/benefits',
         label: 'Benefits',
+        match: ['/cards/credits'],
         children: [
           { href: '/benefits', label: 'All benefits' },
           { href: '/benefits/audit', label: 'Audit', searchLabel: 'Benefit Audit' },
@@ -71,20 +72,15 @@ export const SECTIONS: NavSection[] = [
       {
         href: '/offers',
         label: 'Offers',
-        match: ['/merchants'],
+        match: ['/merchants', '/offers/expirations', '/offers/savings', '/offers/market'],
         children: [
-          { href: '/offers', label: 'My offers', searchLabel: 'Offers' },
-          { href: '/offers/inventory', label: 'Inventory', searchLabel: 'Offer Inventory' },
-          { href: '/offers/expirations', label: 'Expirations', searchLabel: 'Expirations' },
-          { href: '/offers/savings', label: 'Savings', searchLabel: 'Savings' },
+          { href: '/offers', label: 'My offers', searchLabel: 'Offers', match: ['/offers/expirations', '/offers/savings'] },
+          { href: '/offers/inventory', label: 'Inventory & Market', searchLabel: 'Offer Inventory', match: ['/offers/market', '/merchants'] },
           { href: '/offers/automation', label: 'Automation', searchLabel: 'Offer Automation' },
-          { href: '/offers/market', label: 'Market', searchLabel: 'Offer Market' },
           { href: '/offers/intel', label: 'Intelligence', searchLabel: 'Offer Intelligence' },
-          { href: '/merchants', label: 'Merchants' },
         ],
       },
-      { href: '/cards/credits', label: 'Credits', searchLabel: 'Card Credits', stub: true },
-      { href: '/cards/annual-fees', label: 'Annual Fees', stub: true },
+      { href: '/cards/annual-fees', label: 'Annual Fees' },
       { href: '/next-card', label: 'Applications', searchLabel: 'Next Card' },
       { href: '/five24', label: '5/24' },
       { href: '/spending', label: 'Spending' },
@@ -129,13 +125,11 @@ export const SECTIONS: NavSection[] = [
     icon: '🗺️',
     href: '/planning',
     tabs: [
-      { href: '/planning', label: 'Overview', searchLabel: 'Planning' },
+      { href: '/planning', label: 'Overview', searchLabel: 'Planning', match: ['/planning/goals', '/planning/opportunities'] },
       { href: '/offers/plan', label: 'Shopping Planner', searchLabel: 'Plan a Purchase' },
       { href: '/travel', label: 'Travel Planner', searchLabel: 'Travel' },
       { href: '/travel/trips', label: 'Trips & Bookings', searchLabel: 'Trips' },
       { href: '/loyalty?tab=award', label: 'Award Planner' },
-      { href: '/planning/goals', label: 'Goals', stub: true },
-      { href: '/planning/opportunities', label: 'Opportunities', searchLabel: 'Opportunity Center', stub: true },
       { href: '/nearby', label: 'Nearby' },
       { href: '/calculator', label: 'Calculator' },
     ],
@@ -146,13 +140,9 @@ export const SECTIONS: NavSection[] = [
     icon: '📈',
     href: '/analytics',
     tabs: [
-      { href: '/analytics', label: 'Overview', searchLabel: 'Analytics' },
+      { href: '/analytics', label: 'Overview', searchLabel: 'Analytics', match: ['/analytics/household', '/analytics/offers', '/analytics/rewards', '/analytics/forecasting'] },
       { href: '/analytics/value-created', label: 'Value Created' },
-      { href: '/analytics/household', label: 'Household', searchLabel: 'Household Performance', stub: true },
-      { href: '/analytics/offers', label: 'Offers', searchLabel: 'Offer Analytics', stub: true },
-      { href: '/analytics/rewards', label: 'Rewards', searchLabel: 'Rewards Analytics', stub: true },
       { href: '/analytics/spending', label: 'Spending', searchLabel: 'Spend Analysis' },
-      { href: '/analytics/forecasting', label: 'Forecasting', stub: true },
     ],
   },
   {
@@ -161,11 +151,8 @@ export const SECTIONS: NavSection[] = [
     icon: '🧭',
     href: '/copilot',
     tabs: [
-      { href: '/copilot', label: 'Copilot' },
+      { href: '/copilot', label: 'Copilot', match: ['/copilot/recommendations', '/copilot/reports', '/copilot/agents'] },
       { href: '/assistant', label: 'AI Chat', searchLabel: 'Assistant' },
-      { href: '/copilot/recommendations', label: 'Recommendations', stub: true },
-      { href: '/copilot/reports', label: 'Reports', searchLabel: 'AI Reports', stub: true },
-      { href: '/copilot/agents', label: 'Agent Center', stub: true },
       { href: '/search', label: 'Search History' },
     ],
   },
@@ -175,10 +162,8 @@ export const SECTIONS: NavSection[] = [
     icon: '👪',
     href: '/household',
     tabs: [
-      { href: '/household', label: 'Members', searchLabel: 'Household' },
+      { href: '/household', label: 'Members', searchLabel: 'Household', match: ['/household/dashboard', '/household/permissions'] },
       { href: '/offers/household', label: 'Shared Offers', searchLabel: 'Household Offers' },
-      { href: '/household/dashboard', label: 'Family Dashboard', stub: true },
-      { href: '/household/permissions', label: 'Permissions', searchLabel: 'Household Permissions', stub: true },
     ],
   },
   {
@@ -188,9 +173,8 @@ export const SECTIONS: NavSection[] = [
     href: '/settings',
     tabs: [
       { href: '/settings', label: 'Settings' },
+      { href: '/settings/connections', label: 'Connections', searchLabel: 'Connections & Sync Hub', match: ['/settings/integrations'] },
       { href: '/import', label: 'Import' },
-      { href: '/settings/integrations', label: 'Integrations' },
-      { href: '/offers/automation?tab=sync', label: 'Sync Status' },
       { href: '/brands', label: 'Brand Logos' },
       { href: '/admin', label: 'Admin', adminOnly: true },
       { href: '/admin/ai', label: 'AI & MCP', adminOnly: true },
@@ -215,6 +199,10 @@ export const SEARCH_ALIASES: Array<NavItem & { section: string }> = [
   { href: '/loyalty?tab=overview#valuation', label: 'Asset Valuation', icon: '✈️', section: 'loyalty' },
   { href: '/loyalty?tab=overview#expirations', label: 'Points Expirations', icon: '✈️', section: 'loyalty' },
   { href: '/loyalty?tab=overview#by-member', label: 'Household Points', icon: '✈️', section: 'loyalty' },
+  { href: '/offers/expirations', label: 'Expirations', icon: '💳', section: 'cards' },
+  { href: '/offers/savings', label: 'Savings', icon: '💳', section: 'cards' },
+  { href: '/offers/market', label: 'Offer Market', icon: '💳', section: 'cards' },
+  { href: '/merchants', label: 'Merchants', icon: '💳', section: 'cards' },
 ];
 
 /** The phone's bottom bar; "More" opens the full section list. */

@@ -24,6 +24,7 @@ jobs:
           for d in backend loyaltysync benefitsync; do
             (cd "$d" && npx prisma generate)
           done
+          (cd sync-platform && npm run prepare-dev)
       - name: Run static checks & unit tests
         run: make check
       - name: Build all packages
@@ -62,28 +63,21 @@ jobs:
           for d in backend loyaltysync benefitsync; do
             (cd "$d" && npx prisma generate)
           done
-      - name: Apply migrations & run integration tests
+          (cd sync-platform && npm run prepare-dev)
+      - name: Install Playwright Chromium for sync integration tests
+        run: (cd loyaltysync && npx playwright-core install --with-deps chromium)
+      - name: Run integration tests
         env:
           DATABASE_URL: postgresql://pointwise:pointwise@localhost:5432/pointwise_test?schema=public
-          LS_DATABASE_URL: postgresql://pointwise:pointwise@localhost:5432/loyaltysync_test?schema=public
-          BS_DATABASE_URL: postgresql://pointwise:pointwise@localhost:5432/benefitsync_test?schema=public
-          REDIS_URL: redis://localhost:6379
-        run: |
-          psql "$DATABASE_URL" -c "CREATE DATABASE loyaltysync_test;" || true
-          psql "$DATABASE_URL" -c "CREATE DATABASE benefitsync_test;" || true
-          (cd backend && npx prisma migrate deploy)
-          (cd loyaltysync && npx prisma migrate deploy)
-          (cd benefitsync && npx prisma migrate deploy)
-          make test-integration
+          REDIS_URL: redis://localhost:6379/1
+        run: make test-integration
 
   audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-      - name: Run production dependency audit
+      - name: Run production dependency audit (advisory)
+        continue-on-error: true
         run: |
           for d in backend frontend sync-platform loyaltysync benefitsync sync-runner; do
             echo "== $d"

@@ -105,8 +105,9 @@ export function LivePrompts({ service, interval = 3000 }: { service: Service; in
 
 /** For the app shell: any service's waiting sign-in, on every page. */
 export function LivePromptBanner() {
-  // the Integrations page shows the same prompts in its own panels
-  if (usePathname()?.startsWith('/settings/integrations')) return null;
+  // the Connections / Integrations hub shows the same prompts in its own panels
+  const path = usePathname();
+  if (path?.startsWith('/settings/integrations') || path?.startsWith('/settings/connections')) return null;
   return (
     <div className="space-y-2 px-4 pt-3 empty:hidden">
       <LivePrompts service="loyaltysync" interval={15000} />

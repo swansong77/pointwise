@@ -1,7 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { OnboardingWizard } from '@/components/onboarding-wizard';
 import { Badge, Button, EmptyState, ErrorText, Field, Input, Panel, PageHeader, Select, Spinner } from '@/components/ui';
 import { CardArt } from '@/components/card-bits';
 import { Tabs } from '@/components/charts';
@@ -286,10 +288,19 @@ function MatchCustomCards() {
   );
 }
 
+function WelcomeParam({ onWelcome }: { onWelcome: () => void }) {
+  const params = useSearchParams();
+  useEffect(() => {
+    if (params.get('welcome') === '1') onWelcome();
+  }, [params, onWelcome]);
+  return null;
+}
+
 export default function WalletPage() {
   const wallet = useWallet();
   const members = useMembers();
   const [adding, setAdding] = useState(false);
+  const [onboarding, setOnboarding] = useState(false);
   const [who, setWho] = useState<string>('ALL');
   const list = members.data ?? [];
   const primaryId = list.find((m) => m.isPrimary)?.id ?? '';
@@ -300,11 +311,24 @@ export default function WalletPage() {
   const shown = (wallet.data ?? []).filter((wc) => who === 'ALL' || memberOf(wc) === who);
   return (
     <div className="space-y-6">
+      <Suspense fallback={null}>
+        <WelcomeParam onWelcome={() => setOnboarding(true)} />
+      </Suspense>
       <PageHeader
         title="Wallet"
         subtitle="The cards you hold. We only store the last 4 digits, never full card numbers."
-        action={!adding && <Button onClick={() => setAdding(true)}>+ Add card</Button>}
+        action={
+          <div className="flex flex-wrap gap-2">
+            {!onboarding && (
+              <Button variant="secondary" onClick={() => setOnboarding(true)} data-testid="open-onboarding">
+                Quick 60s setup
+              </Button>
+            )}
+            {!adding && <Button onClick={() => setAdding(true)}>+ Add card</Button>}
+          </div>
+        }
       />
+      {onboarding && <OnboardingWizard onClose={() => setOnboarding(false)} />}
       {adding && <AddCard onDone={() => setAdding(false)} defaultOwner={who !== 'ALL' && who !== primaryId ? who : ''} />}
       {list.length > 1 && (
         <div className="max-w-xs" data-testid="wallet-member-filter">

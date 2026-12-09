@@ -21,10 +21,14 @@
 
 ---
 
-## Week 2 — UX Cleanup (`QUEUED — Pending Checkpoint Approval`)
-- Remove/redirect 13 `stub: true` navigation items (`frontend/src/lib/nav.ts`, `stubs.ts`) and flatten 8-tab Offers menu to 4 views (`OPP-05`).
-- Implement 60-second Day-1 Onboarding Wizard on `/wallet?welcome=1` (`OPP-10`).
-- Build unified `/settings/connections` Sync Hub (`OPP-11`) and add `dark:` parity to `accounts-dashboard.tsx` (`OPP-41`).
+## Week 2 — UX Cleanup (`COMPLETED on pointwise-v2`)
+
+| Item | Status | Verification & Concrete Files |
+|---|---|---|
+| **Remove Stubs & Flatten Offers (`OPP-05`, `OPP-15`)** | Done | Removed all 13 `stub: true` items from `frontend/src/lib/nav.ts`, upgraded `/cards/annual-fees` to live `<ChiefFees />`, redirected 12 legacy stub routes to canonical pages, and flattened `Offers` 8-tab sub-nav to 4 clean tabs |
+| **Day-1 60s Onboarding Wizard (`OPP-10`)** | Done | Added `frontend/src/components/onboarding-wizard.tsx` wired into `/wallet` (`?welcome=1` + `"Quick 60s setup"` trigger) + `frontend/test/onboarding-wizard.test.tsx` |
+| **Unified Sync Hub (`OPP-11`)** | Done | Added `frontend/src/components/connections-hub.tsx` mounted at `/settings/connections` (with `/settings/integrations` alias & `live-prompts.tsx` check) + `frontend/test/connections-hub.test.tsx` |
+| **Accounts Light-Theme Alignment (`OPP-41`)** | Verified N/A | Audited `tailwind.config.ts` & `globals.css`: app is globally `color-scheme: light` and `accounts-dashboard.tsx` already matches |
 
 ## Week 3 — Offer Execution (`QUEUED`)
 - Amex & Chase multi-card offer automation + pre-enroll terms capture (`OPP-04`, `OPP-06`), `cardKey: "primary"` fix, catalog normalization, `US_BANK.json` offers (`OPP-08`).

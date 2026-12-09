@@ -1,5 +1,5 @@
-import { StubPage } from '@/components/stub-page';
+import { redirect } from 'next/navigation';
 
 export default function Page() {
-  return <StubPage href="/analytics/rewards" />;
+  redirect('/loyalty?tab=overview#valuation');
 }
