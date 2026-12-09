@@ -29,7 +29,7 @@
       "optional": false,
       "fields": {
         "balance": {
-          "selector": "[data-testid*=\"points\" i], [data-testid*=\"balance\" i], [class*=\"points-balance\" i], [class*=\"point-balance\" i], [class*=\"miles-balance\" i], [class*=\"balance\" i]",
+          "selector": "[data-testid*=\"points\" i], [data-testid*=\"thankyou\" i], [data-testid*=\"balance\" i], [class*=\"thankyou\" i], [class*=\"points-balance\" i], [class*=\"point-balance\" i], [class*=\"miles-balance\" i], [class*=\"balance\" i]",
           "parse": "unsigned-number",
           "optional": false
         },
@@ -42,5 +42,5 @@
       }
     }
   ],
-  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test CITI_TYP`; if a value is missing, `bash sync.sh teach CITI_TYP`. Signs in the same way as the Citi recipe. Sign-in page checked on 2026-12-01 (no account): loads and its fields are found."
+  "notes": "Starter, not verified: supports Citi online.citi.com and thankyou.com card summary views (including multiline 'Total ThankYou Points / for card ending in XXXX'). Run `bash sync.sh test CITI_TYP` or capture each card via PointWise Companion."
 }

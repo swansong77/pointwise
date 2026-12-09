@@ -119,7 +119,7 @@ export const programByCode = (code: string): ProgramRule | null => PROGRAM_RULES
 // ───────────── patterns ─────────────
 
 const NUM = '(\\d{1,3}(?:,\\d{3})+|\\d{1,9})';
-const UNSIGNED_NUM = `(?<![-$\\u2212.\\d,])${NUM}(?![\\d,]*\\.\\d)(?![\\d,])`;
+const UNSIGNED_NUM = `(?<![-$\\u2212.\\d,])${NUM}(?![\\d,]*\\.\\d)(?![\\d,])(?!\\s*[xX%])`;
 const UNIT = '(?:award\\s+)?(?:bonvoy\\s+)?(?:points?|pts|miles?|avios|aeroplan points?|skymiles)';
 const DATE = '((?:\\d{1,2}\\/\\d{1,2}\\/\\d{2,4})|(?:\\d{4}-\\d{2}-\\d{2})|(?:[A-Z][a-z]{2,8}\\.?\\s+\\d{1,2},?\\s+\\d{4}))';
 const toInt = (s: string) => Number(s.replace(/,/g, ''));
@@ -165,13 +165,20 @@ export function programLabelBalance(program: ProgramRule, body: string): number 
   for (const label of program.balanceLabels ?? []) {
     const l = escapeRe(label).replace(/ /g, '\\s+');
     // Note: '-' is only treated as a label separator when followed by whitespace (never '-220,014')
-    const after = new RegExp(`${l}\\s*(?:balance)?\\s*(?:[:]|\\bis\\b|-\\s+)?\\s*\\n?\\s*${UNSIGNED_NUM}(?![\\d,])`, 'gi');
-    const before = new RegExp(`${UNSIGNED_NUM}\\s*\\n?\\s*${l}`, 'gi');
+    const after = new RegExp(`${l}\\s*(?:balance)?\\s*(?:[:]|\\bis\\b|-\\s+)?\\s*\\n?\\s*${UNSIGNED_NUM}(?![\\d,])(?!\\s*[xX%])`, 'gi');
+    const before = new RegExp(`${UNSIGNED_NUM}(?!\\s*[xX%])\\s*\\n?\\s*${l}`, 'gi');
     for (const re of [after, before]) {
       let m: RegExpExecArray | null;
       while ((m = re.exec(body))) {
         const lead = body.slice(Math.max(0, m.index - 30), m.index);
-        if (!PROMO_NEAR.test(lead) && !PROMO_NEAR.test(m[0])) return toInt(m[1]);
+        const tail = body.slice(m.index, Math.min(body.length, m.index + m[0].length + 60));
+        if (PROMO_NEAR.test(lead) || PROMO_NEAR.test(m[0])) continue;
+        // Never treat a single card's "Total ThankYou Points for card ending in 8976\n1,947" as program-wide
+        if (/\bfor\s+(?:card|account)\s+ending\s+in\s*\d{4}/i.test(tail)) continue;
+        const val = toInt(m[1]);
+        // Skip small multiplier/promo numbers (< 100) unless explicitly preceded by "balance"
+        if (val < 100 && !/\bbalance\b/i.test(`${lead}${m[0]}`)) continue;
+        return val;
       }
     }
   }
@@ -189,14 +196,13 @@ export interface ParsedCardBalance {
 /**
  * Fallback parser for captured text blocks containing card labels + last-4 digits alongside an unsigned
  * points/miles value (without hardcoding card names). Skips currency ($), promotional lines, and negative adjustments,
- * and records any explicit reward program suffix ("ThankYou Points", "AAdvantage Miles", etc.).
+ * handles multiline "Total ThankYou® Points\nfor card ending in 8976\n1,947", and records explicit program suffixes.
  */
 export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
   const clean = text.replace(/\u00a0/g, ' ');
   const out = new Map<string, ParsedCardBalance>();
-  const noiseRe = /^(?:total|combined|all|hi|hello|welcome|mr\.?|ms\.?|mrs\.?|account|balance|available|rewards|points|miles|summary|statement|payment|minimum due)$/i;
   const cardWithPts = new RegExp(
-    `([A-Za-z][A-Za-z0-9®™℠'&/\\- ]{2,75}?)\\s*(?:\\(|,|\\s)*(?:\\*{2,}|x{2,}|•{2,}|\\.{3}|ending\\s+in)\\s*(\\d{4,5})\\)?[^$\\n]{0,90}?${UNSIGNED_NUM}\\s*((?:(?:aadvantage®?|thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|skymiles®?|mileageplus®?|rapid\\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\\s+one|bilt|wells\\s+fargo)\\s*)?(?:pts|points?|miles?))\\b`,
+    `([A-Za-z][A-Za-z0-9®™℠'&/\\- ]{2,75}?)\\s*(?:\\(|,|\\s)*(?:\\*{2,}|x{2,}|•{2,}|\\.{3}|ending\\s+in)\\s*(\\d{4,5})\\)?[^$\\n]{0,90}?${UNSIGNED_NUM}(?!\\s*[xX%])\\s*((?:(?:aadvantage®?|thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|skymiles®?|mileageplus®?|rapid\\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\\s+one|bilt|wells\\s+fargo)\\s*)?(?:pts|points?|miles?))\\b`,
     'gi',
   );
   let m: RegExpExecArray | null;
@@ -212,10 +218,31 @@ export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
     const balance = toInt(m[3]);
     if (!Number.isFinite(balance) || balance < 0) continue;
     const inferred = inferProgramCodeFromLabel(`${m[0]} ${cardName}`);
-    const existing = out.get(last4);
-    if (!existing) {
+    if (!out.has(last4)) {
       out.set(last4, {
         cardName,
+        last4,
+        balance,
+        ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : {}),
+      });
+    }
+  }
+
+  // Multiline header-first card format (e.g. "Total ThankYou® Points\nfor card ending in 8976\n\n1,947")
+  const headerCardRe = new RegExp(
+    `([^\\n]{0,80}?(?:thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|aadvantage®?|capital\\s+one|wells\\s+fargo|bilt)[^\\n]{0,40}?(?:points?|pts|miles?|rewards?))\\s*(?:\\n|\\s)+(?:for\\s+)?(?:card|account)\\s+(?:ending\\s+in|••••|\\*{2,}|x{2,}|\\.{3})\\s*(\\d{4,5})\\b[\\s\\n:–\\-]{1,24}${UNSIGNED_NUM}(?!\\s*[xX%])`,
+    'gi',
+  );
+  while ((m = headerCardRe.exec(clean))) {
+    const snippetBefore = clean.slice(Math.max(0, m.index - 20), m.index + m[0].length);
+    if (PROMO_NEAR.test(snippetBefore)) continue;
+    const last4 = m[2];
+    const balance = toInt(m[3]);
+    if (!Number.isFinite(balance) || balance < 0) continue;
+    const inferred = inferProgramCodeFromLabel(m[1]);
+    if (!out.has(last4)) {
+      out.set(last4, {
+        cardName: `Card ••${last4}`,
         last4,
         balance,
         ...(inferred.programCode ? { rewardUnit: inferred.unit, inferredProgramCode: inferred.programCode } : {}),

@@ -630,6 +630,9 @@ function AccountRow(props: {
                   </strong>
                 </span>
                 {r.calculatedBalance != null && <span className="tabular-nums">Card sum: <strong>{num(r.calculatedBalance)}</strong> {r.unit}</span>}
+                {r.verificationStatus === 'PARTIAL' && r.calculatedBalance != null && r.calculatedBalance < r.balance && (
+                  <span className="tabular-nums text-slate-600">Preserved total: <strong>{num(r.balance)}</strong> {r.unit}</span>
+                )}
                 {r.reportedBalance != null && <span className="tabular-nums">Reported total: <strong>{num(r.reportedBalance)}</strong> {r.unit}</span>}
                 {r.reconciliationDelta != null && r.reconciliationDelta !== 0 && (
                   <span className="tabular-nums text-amber-800">Diff: <strong>{signed(r.reconciliationDelta)}</strong></span>

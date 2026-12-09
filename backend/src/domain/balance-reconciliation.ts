@@ -132,6 +132,7 @@ export function validateCardIdentityCandidate(
 ): { ok: true } | { ok: false; reason: CardIdentityFailureReason } {
   const name = (rawCardName ?? '').replace(/\s+/g, ' ').trim();
   if (name.length < 3) return { ok: false, reason: 'INVALID_FORMAT' };
+  if (/^card\s+(?:••|\.\.\.|ending\s+in\s+)\d{4,5}$/i.test(name)) return { ok: true };
   if (GENERIC_NON_CARD_RE.test(name)) return { ok: false, reason: 'GENERIC_LABEL' };
 
   const hasCardKeyword = CARD_PRODUCT_KEYWORD_RE.test(name);
@@ -285,8 +286,8 @@ export function reconcileAccountBalance(params: {
   // If any active wallet card in this ecosystem has not been captured yet (or failed/is stale), mark PARTIAL
   if (captured.length < expectedCardCount || captured.length === 0 || anyStale) {
     const delta = safeReported != null ? calculatedBalance - safeReported : null;
-    // Never downgrade a verified higher portal total downward from a partial subset capture; use calculated when higher or no portal total exists.
-    const effectiveBalance = safeReported != null && safeReported > calculatedBalance ? safeReported : calculatedBalance;
+    // Never downgrade an existing higher verified total or portal total downward from a partial switcher capture.
+    const effectiveBalance = Math.max(safeReported ?? 0, calculatedBalance, safeCurrent);
     return {
       calculatedBalance,
       reportedBalance: safeReported,

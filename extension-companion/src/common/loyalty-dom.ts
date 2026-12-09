@@ -139,9 +139,9 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
   const extractFromBlock = (block: string, basePriority: number) => {
     const cleanedBlock = clean(block);
     const blockAccountId = switcherAccounts[cleanedBlock] || switcherAccounts[block];
-    // Match card title + last-4 + unsigned point/mile balance with optional reward program suffix
+    // 1. Inline card title + last-4 + unsigned point/mile balance with optional reward program suffix
     const re =
-      /([A-Za-z][A-Za-z0-9®™℠'&/|.\- ]{2,80}?)\s*(?:\(|,|\s)*(?:\.{3}|••|••••|\*{2,}|x{2,}|ending\s+in\s*|#\s*)(\d{4,5})\)?[^$\n]{0,90}?(?<![-$\u2212])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b)\s*((?:(?:aadvantage®?|thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|skymiles®?|mileageplus®?|rapid\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\s+one|bilt|wells\s+fargo)\s*)?(?:pts|points?|miles?))\b/gi;
+      /([A-Za-z][A-Za-z0-9®™℠'&/|.\- ]{2,80}?)\s*(?:\(|,|\s)*(?:\.{3}|••|••••|\*{2,}|x{2,}|ending\s+in\s*|#\s*)(\d{4,5})\)?[^$\n]{0,90}?(?<![-$\u2212])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b|\s*[xX%])\s*((?:(?:aadvantage®?|thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|skymiles®?|mileageplus®?|rapid\s+rewards®?|trueblue®?|aeroplan®?|bonvoy®?|honors®?|capital\s+one|bilt|wells\s+fargo)\s*)?(?:pts|points?|miles?))\b/gi;
     let m: RegExpExecArray | null;
     while ((m = re.exec(block))) {
       const fragment = block.slice(Math.max(0, m.index - 24), m.index + m[0].length);
@@ -170,6 +170,35 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
         });
       }
     }
+
+    // 2. Multiline / header-first Citi & portal widgets:
+    //    "Total ThankYou® Points\nfor card ending in 8976\n\n1,947"
+    const headerCardRe =
+      /([^\n]{0,80}?(?:thank\s*you®?|ultimate\s+rewards®?|membership\s+rewards®?|aadvantage®?|capital\s+one|wells\s+fargo|bilt)[^\n]{0,40}?(?:points?|pts|miles?|rewards?))\s*(?:\n|\s)+(?:for\s+)?(?:card|account)\s+(?:ending\s+in|••••|\*{2,}|x{2,}|\.{3})\s*(\d{4,5})\b[\s\n:–\-]{1,24}(?<![-$\u2212.])(\d{1,3}(?:,\d{3})+|\d{1,9})(?!\.\d{2}\b|\s*[xX%])/gi;
+    while ((m = headerCardRe.exec(block))) {
+      const fragment = block.slice(Math.max(0, m.index - 24), m.index + m[0].length);
+      if (PROMO_RE.test(fragment)) continue;
+      const last4 = m[2];
+      const balance = Number(m[3].replace(/,/g, ''));
+      if (!Number.isFinite(balance) || balance < 0) continue;
+      const inferred = inferProgramFromRewardText(m[1]);
+      const placeholderName = `Card ••${last4}`;
+      const priority = basePriority; // lower than explicit card-product matches so switcher product names win
+      const prev = cardsByLast4.get(last4);
+      if (!prev || priority > prev.priority) {
+        cardsByLast4.set(last4, {
+          priority,
+          cand: {
+            cardName: placeholderName,
+            last4,
+            balance: Math.round(balance),
+            ...(blockAccountId ? { providerAccountId: blockAccountId } : {}),
+            ...(inferred.programCode ? { rewardUnit: inferred.unit, rewardProgramLabel: inferred.label, inferredProgramCode: inferred.programCode } : {}),
+            ...(selectedCardLast4 === last4 ? { isSelectedCard: true } : {}),
+          },
+        });
+      }
+    }
   };
 
   for (const s of switcherList) extractFromBlock(s, 30);
@@ -187,7 +216,8 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
       const lineStart = mergedText.lastIndexOf('\n', m.index) + 1;
       const lineEnd = mergedText.indexOf('\n', m.index);
       const line = mergedText.slice(lineStart, lineEnd === -1 ? mergedText.length : lineEnd);
-      if (cardLineRe.test(line)) continue;
+      const near = mergedText.slice(m.index, Math.min(mergedText.length, m.index + m[0].length + 60));
+      if (cardLineRe.test(line) || /\bfor\s+(?:card|account)\s+ending\s+in\s*\d{4}/i.test(near)) continue;
       // On mixed-ecosystem pages (e.g. Citi showing both ThankYou Points and AAdvantage Miles),
       // only accept an aggregate total if the label itself names a specific rewards program.
       const isSpecificLabel = Boolean(inferProgramFromRewardText(m[0]).programCode);
@@ -256,11 +286,11 @@ export function pageRewardsExtractionScript(): RawPageExtraction {
         if (el.getAttribute('aria-selected') === 'true' && !selectedSwitcherLabel) selectedSwitcherLabel = txt;
       }
     });
-    // Exclude generic <tr> table rows so merchant/transaction rows never masquerade as card tiles
-    root.querySelectorAll('[role="listitem"], [data-testid*="card" i], [class*="card" i], li').forEach((el) => {
+    // Exclude generic <tr> table rows so merchant/transaction rows never masquerade as card tiles; include Citi/portal reward summary cards
+    root.querySelectorAll('[role="listitem"], [data-testid*="card" i], [class*="card" i], [data-testid*="thankyou" i], [class*="thankyou" i], [class*="rewards-summary" i], [class*="card-balance" i], li').forEach((el) => {
       if (isActivityContainer(el)) return;
       const txt = ((el as HTMLElement).innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (txt && txt.length <= 240 && /\d{4}/.test(txt) && /(?:pts|points?|miles?)/i.test(txt)) {
+      if (txt && txt.length <= 260 && /\d{4}/.test(txt) && /(?:pts|points?|miles?|thank\s*you)/i.test(txt)) {
         tileSnippets.push(txt);
       }
     });

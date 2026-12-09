@@ -502,6 +502,10 @@ export class LoyaltyIngestService {
       holderName: w.profile?.nickname ?? ([w.profile?.firstName, w.profile?.lastName].filter(Boolean).join(' ') || null),
     }));
 
+    const priorSubRows = await this.prisma.subAccountBalance.findMany({ where: { loyaltyAccountId: account.id } });
+    const priorByKey = new Map(priorSubRows.map((s) => [s.externalKey, s]));
+    const recentOut = (ctx.cards?.length ?? 0) > 0 && !ctx.force ? await this.pointsOut(account.id, [], ctx.now) : 0;
+
     let cardsUpdated = 0;
     for (const c of ctx.cards ?? []) {
       const cleanBalance = sanitizePoints(c.balance);
@@ -515,6 +519,23 @@ export class LoyaltyIngestService {
       if (!identityCheck.ok) {
         await log(obs, 'CARD', null, 'balance', 'REJECTED', `Rejected suspect card identity "${c.cardName}" (${identityCheck.reason}).`, undefined, `:${extKey}`);
         continue;
+      }
+      const priorSub = priorByKey.get(extKey);
+      if (priorSub && !ctx.force) {
+        const dropMsg = implausibleDrop({
+          before: priorSub.balance,
+          after: cleanBalance,
+          reliability,
+          explainedPoints: recentOut,
+        });
+        if (dropMsg) {
+          const fresh = await log(obs, 'CARD', priorSub.id, 'balance', 'CONFLICT', `Possible bad capture on ${priorSub.cardName}${priorSub.last4 ? ` ••${priorSub.last4}` : ''}: ${dropMsg}`, priorSub.balance, `:${extKey}`, priorSub.id);
+          if (fresh) {
+            count('CONFLICT');
+            result.changes.push({ field: `card:${priorSub.last4 ?? priorSub.cardName}`, from: priorSub.balance, to: cleanBalance, outcome: 'CONFLICT', reason: dropMsg });
+          }
+          continue;
+        }
       }
       const matchedCard = matchWalletCard(walletCandidates, c.cardName, c.last4, account.profileId, c.providerAccountId);
       const pending = c.pendingBalance != null ? sanitizePoints(c.pendingBalance) : null;
@@ -577,13 +598,14 @@ export class LoyaltyIngestService {
 
     const allSubRows = await this.prisma.subAccountBalance.findMany({ where: { loyaltyAccountId: account.id } });
     const memberWalletCards = earningWalletCards.filter((w) => w.profileId === account.profileId || (w.profileId == null && earningWalletCards.length === 1));
+    const activeSubCardCount = allSubRows.filter((s) => s.active && s.subType === 'CARD' && s.status !== 'ARCHIVED').length;
     const safeReported = reportedInput !== undefined ? sanitizePoints(reportedInput) : account.reportedBalance;
     const rec = reconcileAccountBalance({
       strategy: strategy === 'NONE' && allSubRows.some((s) => s.subType === 'CARD') ? 'ADDITIVE_CARDS' : strategy,
       currentBalance: account.balance,
       reportedBalance: safeReported,
       subAccounts: allSubRows,
-      expectedCardCount: memberWalletCards.length,
+      expectedCardCount: Math.max(memberWalletCards.length, activeSubCardCount),
       now: ctx.now,
     });
 
@@ -742,6 +764,25 @@ export class LoyaltyIngestService {
             data: { status: 'STALE', lastError: 'Suspect card identity: link card in Wallet or recapture.' },
           });
           flagged++;
+        }
+      }
+    }
+    // Also repair any parent additive account totals whose active card sum was overwritten by a single card read
+    if (this.prisma.loyaltyAccount?.update) {
+      const byAccount = new Map<string, typeof subs>();
+      for (const s of subs) {
+        if (!s.active || s.subType !== 'CARD' || s.status === 'ARCHIVED') continue;
+        byAccount.set(s.loyaltyAccountId, [...(byAccount.get(s.loyaltyAccountId) ?? []), s]);
+      }
+      for (const [acctId, list] of byAccount.entries()) {
+        const cardSum = list.reduce((sum, x) => sum + Math.max(0, x.balance), 0);
+        if (cardSum <= 0) continue;
+        const parent = this.prisma.loyaltyAccount.findFirst ? await this.prisma.loyaltyAccount.findFirst({ where: { id: acctId }, select: { balance: true } }) : null;
+        if (parent && parent.balance !== cardSum) {
+          await this.prisma.loyaltyAccount.update({
+            where: { id: acctId },
+            data: { balance: cardSum, calculatedBalance: cardSum, verificationStatus: 'MATCHED' },
+          });
         }
       }
     }

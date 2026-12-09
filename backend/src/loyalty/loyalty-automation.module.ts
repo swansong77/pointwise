@@ -269,7 +269,7 @@ export class LoyaltyIngestController {
     };
     const r = await this.ingest.apply({ ...ctx, sourceType: 'EXTENSION', method: 'extension', evidenceHash }, observed);
 
-    const secondaryResults: Array<{ programCode: string; accountId: string | null; cardsUpdated: number; calculatedBalance: number | null; verificationStatus: string | null; unmatched: string | null; applied: number; confirmed: number; kept: number; conflicts: number }> = [];
+    const secondaryResults: Array<{ programCode: string; accountId: string | null; cardsUpdated: number; calculatedBalance: number | null; verificationStatus: string | null; unmatched: string | null; applied: number; confirmed: number; kept: number; conflicts: number; changes: typeof r.changes }> = [];
     for (const [secCode, secCards] of secondaryGroups) {
       const secRes = await this.ingest.apply(
         {
@@ -297,6 +297,7 @@ export class LoyaltyIngestController {
         confirmed: secRes.confirmed,
         kept: secRes.kept,
         conflicts: secRes.conflicts,
+        changes: secRes.changes,
       });
     }
 
@@ -334,7 +335,7 @@ export class LoyaltyIngestController {
         unmatched: s.unmatched,
       })),
     ];
-    const pendingConflicts = [...r.changes, ...(reviewed?.changes ?? [])]
+    const pendingConflicts = [...r.changes, ...(reviewed?.changes ?? []), ...secondaryResults.flatMap((s) => s.changes)]
       .filter((c) => c.outcome === 'CONFLICT' || c.outcome === 'PENDING')
       .map((c) => ({ field: c.field, from: c.from, to: c.to, reason: c.reason }));
 
