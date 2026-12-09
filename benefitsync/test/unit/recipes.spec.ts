@@ -31,7 +31,7 @@ describe('starter issuer recipes', () => {
 
   it('the issuers with merchant offers can add them; the others read cards only', () => {
     const p = files.map((f) => parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8'))));
-    expect(p.filter((r) => r.actions?.ADD_OFFER?.page === 'offers').map((r) => r.provider).sort()).toEqual(['AMEX', 'BOA', 'CAPITAL_ONE', 'CHASE', 'CITI', 'WELLS_FARGO']);
+    expect(p.filter((r) => r.actions?.ADD_OFFER?.page === 'offers').map((r) => r.provider).sort()).toEqual(['AMEX', 'BOA', 'CAPITAL_ONE', 'CHASE', 'CITI', 'US_BANK', 'WELLS_FARGO']);
   });
 
   it('Chase is marked as forbidding automation in its terms; the others are not', () => {

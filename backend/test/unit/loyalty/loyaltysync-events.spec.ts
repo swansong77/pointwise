@@ -107,4 +107,25 @@ describe('syncResultObservations', () => {
     expect(obs(ev({ balances: null, eliteStatus: null }))).toEqual([]);
     expect(obs(ev({ balances: { primary: 5, unit: 'POINTS' } }, 'PointsUpdated'))).toEqual([]);
   });
+
+  it('extracts certificate benefits from SyncResult into CERTIFICATE observations', () => {
+    const o = obs(
+      ev({
+        providerCode: 'HYATT',
+        balances: { primary: 40000, pending: null, unit: 'POINTS' },
+        eliteStatus: null,
+        benefits: [
+          { kind: 'FREE_NIGHT', name: 'Category 1-4 Free Night ×2', expiresAt: '2027-06-30', valueCents: 25000 },
+          { kind: 'CREDIT', name: 'Statement credit (ignored here)', expiresAt: '2027-12-31', valueCents: 5000 },
+        ],
+      }),
+    );
+    expect(o.map((x: { field: string }) => x.field)).toEqual(['balance', 'certificate']);
+    const m = map({ ...(ev({}) as object), observations: o } as never);
+    expect(m.observations.find((x) => x.field === 'certificate')?.value).toMatchObject({
+      category: 'FREE_NIGHT',
+      name: 'Category 1-4 Free Night',
+      quantity: 2,
+    });
+  });
 });

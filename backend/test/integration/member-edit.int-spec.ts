@@ -16,6 +16,7 @@ beforeAll(async () => {
   app = await createApp();
   jobs = app.get(JobsService);
   notif = app.get(NotificationsService);
+  await prisma.loyaltyProgram.upsert({ where: { code: 'MAR_BONVOY' }, update: {}, create: { code: 'MAR_BONVOY', name: 'Marriott Bonvoy', kind: 'HOTEL', centsPerPoint: 0.8, policyType: 'ACTIVITY', policyMonths: 24, policySource: 'test', policyVerified: true } });
 });
 afterAll(async () => {
   await app.close();

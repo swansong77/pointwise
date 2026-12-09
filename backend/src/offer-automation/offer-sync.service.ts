@@ -184,7 +184,7 @@ export class OfferSyncService {
   // ───────────── the shared funnel ─────────────
 
   /** Applies an inventory (from a connector, the extension, an email or a paste) to the stored state of one account. */
-  async applyInventory(account: AccountFull, inv: InventoryResult, opts: { source: OfferSource; actor: 'USER' | 'SYSTEM'; run?: OfferSyncRun; now?: Date; handle?: Handle; partial?: boolean }) {
+  async applyInventory(account: AccountFull, inv: InventoryResult, opts: { source: OfferSource; actor: 'USER' | 'SYSTEM'; run?: OfferSyncRun; now?: Date; handle?: Handle; partial?: boolean; cardScope?: string }) {
     const now = opts.now ?? new Date();
     const userId = account.userId;
     const out = { added: 0, updated: 0, removed: 0, expired: 0, enrolled: 0, errors: 0, redeemed: 0, unchanged: 0, warnings: [] as string[], idempotent: false, newHighValue: 0, autoEnrolled: 0 };
@@ -193,16 +193,29 @@ export class OfferSyncService {
     if (!opts.partial && last && last.hash === hash) {
       out.idempotent = true;
       out.unchanged = inv.items.length;
-      await this.prisma.offerSnapshotItem.updateMany({ where: { accountId: account.id, status: { in: ['AVAILABLE', 'ENROLLED'] } }, data: { lastSeenAt: now } });
+      await this.prisma.offerSnapshotItem.updateMany({ where: { accountId: account.id, ...(opts.cardScope !== undefined ? { cardKey: opts.cardScope } : {}), status: { in: ['AVAILABLE', 'ENROLLED'] } }, data: { lastSeenAt: now } });
       return out;
     }
-    const rows = await this.prisma.offerSnapshotItem.findMany({ where: { accountId: account.id } });
+    const cardOf = (cardKey: string, lastFour?: string | null) => this.resolveCard(account, cardKey, inv.cards, lastFour);
+    if (opts.cardScope && inv.items.length) {
+      const extIds = inv.items.map((i) => i.externalId);
+      const [unassigned, existingScoped] = await Promise.all([
+        this.prisma.offerSnapshotItem.findMany({ where: { accountId: account.id, cardKey: '', externalId: { in: extIds } }, select: { id: true, externalId: true } }),
+        this.prisma.offerSnapshotItem.findMany({ where: { accountId: account.id, cardKey: opts.cardScope, externalId: { in: extIds } }, select: { externalId: true } }),
+      ]);
+      const taken = new Set(existingScoped.map((e) => e.externalId));
+      const walletCardId = cardOf(opts.cardScope);
+      for (const u of unassigned) {
+        if (taken.has(u.externalId)) continue;
+        await this.prisma.offerSnapshotItem.update({ where: { id: u.id }, data: { cardKey: opts.cardScope, walletCardId } });
+      }
+    }
+    const rows = await this.prisma.offerSnapshotItem.findMany({ where: { accountId: account.id, ...(opts.cardScope !== undefined ? { cardKey: opts.cardScope } : {}) } });
     const stored: StoredItem[] = rows.map((r) => this.toStored(r));
-    const diff = diffInventory(stored, inv.items, now, { partial: opts.partial });
+    const diff = diffInventory(stored, inv.items, now, { partial: opts.partial, cardScope: opts.cardScope });
     out.warnings.push(...diff.warnings);
     const byId = new Map(rows.map((r) => [r.id, r]));
     const merchants = await this.merchants();
-    const cardOf = (cardKey: string, lastFour?: string | null) => this.resolveCard(account, cardKey, inv.cards, lastFour);
     const policy = await this.policy(userId);
     const rules = await this.rules(userId);
     const smart = await this.smartContext(userId, policy.filter, rules, now);
@@ -218,7 +231,7 @@ export class OfferSyncService {
       const row = await this.prisma.offerSnapshotItem.create({
         data: {
           userId, accountId: account.id, cardKey: item.cardKey, walletCardId, externalId: item.externalId, merchantText: item.merchantText, merchantId: isTrusted(res) ? res.merchantId : null, title: item.title, category: item.category ?? null,
-          offerType: item.offerType, valueCents: item.valueCents, percent: item.percent, points: item.points, minSpendCents: item.minSpendCents, endsAt: item.endsAt,
+          offerType: item.offerType, valueCents: item.valueCents, percent: item.percent, points: item.points, minSpendCents: item.minSpendCents, terms: item.terms?.slice(0, 600) ?? null, endsAt: item.endsAt,
           status: item.enrolled ? 'ENROLLED' : 'AVAILABLE', enrolledAt: item.enrolled ? now : null, decision: item.enrolled ? 'ENROLLED' : decision.state, score: decision.score.overall, scoreDetail: { ...decision.score } as unknown as Prisma.InputJsonValue,
           decisionReason: item.enrolled ? 'Already added on the issuer\'s site.' : decision.reason, ruleId: decision.ruleId, contentHash: contentHash(item), firstSeenAt: now, lastSeenAt: now,
         },
@@ -237,7 +250,7 @@ export class OfferSyncService {
     out.newHighValue = highValue.length;
 
     for (const u of diff.updated) {
-      await this.prisma.offerSnapshotItem.update({ where: { id: u.stored.id }, data: { merchantText: u.next.merchantText, title: u.next.title, offerType: u.next.offerType, valueCents: u.next.valueCents, percent: u.next.percent, points: u.next.points, minSpendCents: u.next.minSpendCents, endsAt: u.next.endsAt, contentHash: contentHash(u.next), lastSeenAt: now, ...(u.next.enrolled && u.stored.status === 'AVAILABLE' ? { status: 'ENROLLED' as const, enrolledAt: now, decision: 'ENROLLED' as const } : {}) } });
+      await this.prisma.offerSnapshotItem.update({ where: { id: u.stored.id }, data: { merchantText: u.next.merchantText, title: u.next.title, offerType: u.next.offerType, valueCents: u.next.valueCents, percent: u.next.percent, points: u.next.points, minSpendCents: u.next.minSpendCents, ...(u.next.terms ? { terms: u.next.terms.slice(0, 600) } : {}), endsAt: u.next.endsAt, contentHash: contentHash(u.next), lastSeenAt: now, ...(u.next.enrolled && u.stored.status === 'AVAILABLE' ? { status: 'ENROLLED' as const, enrolledAt: now, decision: 'ENROLLED' as const } : {}) } });
       out.updated++;
       await this.event(userId, 'UPDATED', opts.actor, { itemId: u.stored.id, accountId: account.id, changes: u.changes, runId: opts.run?.id });
     }
@@ -267,7 +280,7 @@ export class OfferSyncService {
     }
     for (const s of diff.reappeared) {
       const next = inv.items.find((i) => i.cardKey === s.cardKey && i.externalId === s.externalId)!;
-      await this.prisma.offerSnapshotItem.update({ where: { id: s.id }, data: { status: next.enrolled ? 'ENROLLED' : 'AVAILABLE', removedAt: null, valueCents: next.valueCents, percent: next.percent, points: next.points, minSpendCents: next.minSpendCents, endsAt: next.endsAt, title: next.title, contentHash: contentHash(next), lastSeenAt: now } });
+      await this.prisma.offerSnapshotItem.update({ where: { id: s.id }, data: { status: next.enrolled ? 'ENROLLED' : 'AVAILABLE', removedAt: null, valueCents: next.valueCents, percent: next.percent, points: next.points, minSpendCents: next.minSpendCents, ...(next.terms ? { terms: next.terms.slice(0, 600) } : {}), endsAt: next.endsAt, title: next.title, contentHash: contentHash(next), lastSeenAt: now } });
       await this.event(userId, 'UPDATED', opts.actor, { itemId: s.id, accountId: account.id, note: 'the offer is shown again' });
       out.updated++;
     }
@@ -299,7 +312,7 @@ export class OfferSyncService {
   }
 
   private toStored(r: Prisma.OfferSnapshotItemGetPayload<object>): StoredItem {
-    return { id: r.id, status: r.status, contentHash: r.contentHash, externalId: r.externalId, cardKey: r.cardKey, merchantText: r.merchantText, title: r.title, category: r.category, offerType: r.offerType, valueCents: r.valueCents, percent: r.percent === null ? null : Number(r.percent), points: r.points, minSpendCents: r.minSpendCents, endsAt: r.endsAt, enrolled: r.status === 'ENROLLED' };
+    return { id: r.id, status: r.status, contentHash: r.contentHash, externalId: r.externalId, cardKey: r.cardKey, merchantText: r.merchantText, title: r.title, category: r.category, offerType: r.offerType, valueCents: r.valueCents, percent: r.percent === null ? null : Number(r.percent), points: r.points, minSpendCents: r.minSpendCents, terms: r.terms ?? null, endsAt: r.endsAt, enrolled: r.status === 'ENROLLED' };
   }
 
   /** Maps the issuer's own card key to one of the member's wallet cards on this account (by id, then last four). */

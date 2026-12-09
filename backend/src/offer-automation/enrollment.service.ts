@@ -160,14 +160,15 @@ export class EnrollmentService {
   }
 
   /** The member added the offer on the issuer's own site and tells PointWise; recorded like any other enrollment. */
-  async markEnrolled(userId: string, itemId: string, via: 'MANUAL' | 'EXTENSION' = 'MANUAL') {
+  async markEnrolled(userId: string, itemId: string, via: 'MANUAL' | 'EXTENSION' = 'MANUAL', opts?: { mode?: EnrollmentMode; result?: 'SUCCESS' | 'ALREADY_ADDED' }) {
     const item = await this.prisma.offerSnapshotItem.findFirst({ where: { id: itemId, userId } });
     if (!item) throw new NotFoundException('Offer not found');
     if (item.status === 'ENROLLED') return { itemId, result: 'ALREADY_ADDED' as const };
-    await this.prisma.offerSnapshotItem.update({ where: { id: itemId }, data: { status: 'ENROLLED', enrolledAt: new Date(), decision: 'ENROLLED', decisionReason: via === 'EXTENSION' ? 'Added from your browser.' : 'You marked it added.' } });
+    const result = opts?.result ?? 'SUCCESS';
+    await this.prisma.offerSnapshotItem.update({ where: { id: itemId }, data: { status: 'ENROLLED', enrolledAt: new Date(), decision: 'ENROLLED', decisionReason: result === 'ALREADY_ADDED' ? 'Already added on the issuer\'s site.' : via === 'EXTENSION' ? 'Added from your browser.' : 'You marked it added.' } });
     await this.ensureUserOffer(itemId, { by: 'USER', source: via === 'EXTENSION' ? 'EXTENSION' : 'USER_ENTERED' });
-    await this.record(userId, item, 'RECOMMEND', 'USER', 'SUCCESS', { via });
-    return { itemId, result: 'SUCCESS' as const };
+    await this.record(userId, item, opts?.mode ?? 'RECOMMEND', 'USER', result, { via });
+    return { itemId, result };
   }
 
   async ignore(userId: string, itemIds: string[], reason?: string) {

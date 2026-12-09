@@ -54,6 +54,9 @@ export class LoyaltySyncClient {
   createLink(memberId: string, provider: string, tier: string) {
     return this.call<{ link: LsLinkView; connectUrl: string }>('POST', '/v1/links', { memberId, provider, tier });
   }
+  setCredential(linkId: string, username: string, password: string) {
+    return this.call<{ stored: boolean }>('PUT', `/v1/links/${linkId}/credential`, { username, password });
+  }
   link(id: string) {
     return this.call<LsLinkView>('GET', `/v1/links/${id}`);
   }

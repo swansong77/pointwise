@@ -1,8 +1,9 @@
 import { openPrompts, recordLivePrompt, relayCode } from '../common/sync-prompts';
-import { BadRequestException, Injectable, Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional, UnauthorizedException } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { LsEvent, mapLoyaltySyncEvent, syncResultObservations } from '../domain/loyaltysync-events';
 import { isFor, verifySyncSignature } from '../domain/sync-events';
+import { LoyaltyCredentialsService } from '../loyalty/loyalty-credentials.service';
 import { LoyaltyIngestService } from '../loyalty/loyalty-ingest.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { LoyaltyService } from '../loyalty/loyalty.service';
@@ -32,6 +33,7 @@ export class LoyaltySyncService {
     private readonly ingest: LoyaltyIngestService,
     private readonly notifications: NotificationsService,
     private readonly loyalty: LoyaltyService,
+    @Optional() private readonly credentials?: LoyaltyCredentialsService,
   ) {}
 
   async status(userId: string) {
@@ -81,12 +83,23 @@ export class LoyaltySyncService {
     const h = await this.client.household(userId, 'PointWise household');
     const m = await this.client.member(h.id, profile.id, profile.nickname, REL.has(profile.relationship) ? profile.relationship : 'OTHER');
     const r = await this.client.createLink(m.id, dto.provider, dto.tier);
+    let credentialHandedOff = false;
+    if (dto.tier === 'AGENT' && accountId && this.credentials) {
+      const cred = await this.credentials.use(userId, accountId, 'pointwise-sync').catch(() => null);
+      if (cred) {
+        const res = await this.client.setCredential(r.link.id, cred.login, cred.password).catch((e) => {
+          this.log.warn(`credential handoff failed for link ${r.link.id}: ${(e as Error).message}`);
+          return null;
+        });
+        credentialHandedOff = !!res?.stored;
+      }
+    }
     await this.prisma.loyaltySyncLink.upsert({
       where: { userId_remoteLinkId: { userId, remoteLinkId: r.link.id } },
       create: { userId, profileId: profile.id, loyaltyAccountId: accountId, remoteMemberId: m.id, remoteLinkId: r.link.id, provider: r.link.provider, tier: r.link.tier, status: r.link.status },
       update: { loyaltyAccountId: accountId ?? undefined, status: r.link.status },
     });
-    return { connectUrl: r.connectUrl, loyaltyAccountId: accountId };
+    return { connectUrl: r.connectUrl, loyaltyAccountId: accountId, credentialHandedOff };
   }
 
   /**

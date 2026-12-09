@@ -342,7 +342,7 @@ export class OfferAutomationService {
       const externalId = createHash('sha1').update([normalizeMerchant(p.merchantText), p.offerType, p.valueCents, p.percent ?? '', p.points ?? '', p.minSpendCents ?? '', end].join('|')).digest('hex').slice(0, 20);
       if (seen.has(externalId)) continue;
       seen.add(externalId);
-      out.push({ externalId, cardKey, merchantText: p.merchantText, title: p.raw.slice(0, 140), category: null, offerType: p.offerType, valueCents: p.valueCents, percent: p.percent, points: p.points, minSpendCents: p.minSpendCents, endsAt: p.endsAt, enrolled: /\b(added|enrolled|activated)\b/i.test(p.raw) });
+      out.push({ externalId, cardKey, merchantText: p.merchantText, title: p.raw.slice(0, 140), category: null, offerType: p.offerType, valueCents: p.valueCents, percent: p.percent, points: p.points, minSpendCents: p.minSpendCents, terms: p.raw.slice(0, 600), endsAt: p.endsAt, enrolled: /\b(added|enrolled|activated)\b/i.test(p.raw) });
     }
     return out;
   }
@@ -362,7 +362,7 @@ export class OfferAutomationService {
       const externalId = createHash('sha1').update(['page', ...key].join('|')).digest('hex').slice(0, 20);
       if (seen.has(externalId)) continue;
       seen.add(externalId);
-      items.push({ externalId, cardKey, merchantText: p.merchantText, title: p.raw.slice(0, 140), category: null, offerType: p.offerType, valueCents: p.valueCents, percent: p.percent, points: p.points, minSpendCents: p.minSpendCents, endsAt: p.endsAt, enrolled: p.enrolled });
+      items.push({ externalId, cardKey, merchantText: p.merchantText, title: p.raw.slice(0, 140), category: null, offerType: p.offerType, valueCents: p.valueCents, percent: p.percent, points: p.points, minSpendCents: p.minSpendCents, terms: p.terms ?? p.raw.slice(0, 600), endsAt: p.endsAt, enrolled: p.enrolled });
     }
     return { items, diagnostics, enrolled: offers.filter((o) => o.enrolled).length };
   }
@@ -390,10 +390,14 @@ export class OfferAutomationService {
     // the catalog knows the bank's other names (Amex = American Express), whatever the stored row lists
     const cat = issuerForName(issuerName);
     const names = cat ? [cat.name, ...cat.aliases] : [issuerName];
-    const issuer = await this.prisma.issuer.findFirst({ where: { OR: [...names.map((n) => ({ name: { equals: n, mode: 'insensitive' as const } })), { aliases: { hasSome: names } }] }, select: { id: true, name: true } });
-    if (!issuer) throw new NotFoundException(`PointWise does not list ${issuerName} as an issuer yet.`);
-    const found = await this.prisma.offerAccount.findFirst({ where: { userId, issuerId: issuer.id, ...ofMember, connectorKind: { in: ['EXTENSION', 'MANUAL', 'EMAIL'] } }, orderBy: [{ connectorKind: 'asc' }, { createdAt: 'asc' }], select: { id: true, connectorKind: true } });
-    const cards = await this.prisma.walletCard.findMany({ where: { wallet: { userId }, ...ofMember, status: { not: 'CLOSED' }, closedAt: null, card: { issuerId: issuer.id } }, select: { id: true } });
+    const issuers = await this.prisma.issuer.findMany({ where: { OR: [...names.map((n) => ({ name: { equals: n, mode: 'insensitive' as const } })), { aliases: { hasSome: names } }] }, select: { id: true, name: true } });
+    if (!issuers.length) throw new NotFoundException(`PointWise does not list ${issuerName} as an issuer yet.`);
+    const issuerIds = issuers.map((i) => i.id);
+    const cards = await this.prisma.walletCard.findMany({ where: { wallet: { userId }, ...ofMember, status: { not: 'CLOSED' }, closedAt: null, card: { issuerId: { in: issuerIds } } }, select: { id: true, card: { select: { issuerId: true } } } });
+    const issuer = issuers.find((i) => cards.some((c) => c.card.issuerId === i.id))
+      ?? (cat ? issuers.find((i) => i.name.toLowerCase() === cat.name.toLowerCase()) : undefined)
+      ?? issuers[0];
+    const found = await this.prisma.offerAccount.findFirst({ where: { userId, issuerId: { in: issuerIds }, ...ofMember, connectorKind: { in: ['EXTENSION', 'MANUAL', 'EMAIL'] } }, orderBy: [{ connectorKind: 'asc' }, { createdAt: 'asc' }], select: { id: true, connectorKind: true } });
     if (found) {
       // a card the member added since the account was made is covered too (so the page's digits can pick it)
       if (found.connectorKind === 'EXTENSION' && cards.length) await this.prisma.offerAccountCard.createMany({ data: cards.map((c) => ({ accountId: found.id, walletCardId: c.id })), skipDuplicates: true });
@@ -412,7 +416,12 @@ export class OfferAutomationService {
     const primary = await this.prisma.profile.findFirst({ where: { userId, isPrimary: true }, select: { id: true } });
     const owner = (c: (typeof cards)[number]) => c.profileId ?? primary?.id ?? null;
     const me = account.profileId ?? primary?.id ?? null;
-    const shown = cards.filter((c) => found.some((f) => c.lastFour!.endsWith(f.digits.slice(-4)) || f.digits.endsWith(c.lastFour!.slice(-4))));
+    const shown = cards.filter((c) => found.some((f) => {
+      const a = c.lastFour!.replace(/\D/g, '');
+      const b = f.digits.replace(/\D/g, '');
+      if (a.length >= 5 && b.length >= 5) return a.slice(-5) === b.slice(-5);
+      return a.slice(-4) === b.slice(-4);
+    }));
     if (!shown.length || shown.some((c) => owner(c) === me)) return null;
     const others = [...new Set(shown.map(owner))];
     if (others.length !== 1 || !others[0]) return null;
@@ -427,7 +436,14 @@ export class OfferAutomationService {
     // the offers heading); one card on the account: that one; else the offers stay with the bank
     const cards = account.cards.map((c) => ({ id: c.walletCardId, lastFour: c.walletCard.lastFour }));
     const sent = dto.lastFour?.replace(/\D/g, '') ?? '';
-    const byDigits = (d: string) => cards.filter((c) => !!c.lastFour && (c.lastFour.endsWith(d.slice(-4)) || d.endsWith(c.lastFour.slice(-4))));
+    const byDigits = (d: string) => {
+      const clean = d.replace(/\D/g, '');
+      if (clean.length >= 5) {
+        const exact5 = cards.filter((c) => !!c.lastFour && c.lastFour.replace(/\D/g, '').slice(-5) === clean.slice(-5));
+        if (exact5.length) return exact5;
+      }
+      return cards.filter((c) => !!c.lastFour && (c.lastFour.endsWith(clean.slice(-4)) || clean.endsWith(c.lastFour.slice(-4))));
+    };
     let cardKey = '';
     if (sent) cardKey = byDigits(sent).length === 1 ? byDigits(sent)[0].id : '';
     else if (via === 'EXTENSION') {
@@ -455,10 +471,10 @@ export class OfferAutomationService {
     const hint = diagnostics ? offersHint(diagnostics, items.length, { issuerName: cat?.name ?? account.issuer.name, pageUrl: cat?.offersUrl ?? account.issuer.offersUrl, pagePath: dto.pagePath }) : null;
     const diag = diagnostics ? { sections: diagnostics.sections, blocks: diagnostics.blocks, crossSells: diagnostics.crossSells, unread: diagnostics.unread, creditsPage: diagnostics.creditsPage, textLength: diagnostics.textLength, hint } : null;
     if (items.length === 0) return { accepted: false, accountId: account.id, reason: hint ?? 'No offers were recognised on this page.', found: 0, diagnostics: diag, toAdd: [] as Array<{ externalId: string; cardKey: string }> };
-    const result = await this.sync.applyInventory(account, { items, cards: [] }, { source: via, actor: via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', partial: via === 'EMAIL' });
+    const result = await this.sync.applyInventory(account, { items, cards: [] }, { source: via, actor: via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', partial: via === 'EMAIL', ...(via === 'EMAIL' ? {} : { cardScope: cardKey }) });
     await this.prisma.offerAccount.update({ where: { id: account.id }, data: { lastSyncAt: capturedAt(dto.capturedAt), syncHealth: 'HEALTHY', lastError: null } });
     await this.sync.event(userId, 'SYNC', via === 'USER_ENTERED' ? 'USER' : 'SYSTEM', { action: 'snapshot', accountId: account.id, via, found: items.length, pageHash: dto.pageHash ?? null });
-    return { accepted: true, accountId: account.id, found: items.length, enrolled: enrolledCount || items.filter((i) => i.enrolled).length, crossSells: diagnostics?.crossSells ?? 0, cardMatched: !!cardKey, cardLastFour: cards.find((c) => c.id === cardKey)?.lastFour?.slice(-5) ?? null, diagnostics: diag, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id) };
+    return { accepted: true, accountId: account.id, found: items.length, enrolled: enrolledCount || items.filter((i) => i.enrolled).length, crossSells: diagnostics?.crossSells ?? 0, cardKey: cardKey || null, cardMatched: !!cardKey, cardLastFour: cards.find((c) => c.id === cardKey)?.lastFour?.slice(-5) ?? null, diagnostics: diag, added: result.added, updated: result.updated, removed: result.removed, expired: result.expired, unchanged: result.unchanged, idempotent: result.idempotent, warnings: result.warnings, toAdd: await this.queueFor(userId, account.id, cardKey || undefined) };
   }
 
   /**
@@ -473,10 +489,25 @@ export class OfferAutomationService {
     return `offer email read: ${r.found} offer(s), ${r.added} new`;
   }
 
-  /** Offers approved for the extension to add in the member's own browser. */
-  async queueFor(userId: string, accountId: string) {
-    const rows = await this.prisma.offerSnapshotItem.findMany({ where: { userId, accountId, status: 'AVAILABLE', decision: 'APPROVED' }, select: { externalId: true, cardKey: true, merchantText: true } });
-    return rows;
+  /** Offers approved for the extension to add in the member's own browser, optionally scoped to one wallet card. */
+  async queueFor(userId: string, accountId: string, cardKey?: string) {
+    const rows = await this.prisma.offerSnapshotItem.findMany({
+      where: { userId, accountId, status: 'AVAILABLE', decision: 'APPROVED', ...(cardKey ? { cardKey } : {}) },
+      select: { externalId: true, cardKey: true, walletCardId: true, merchantText: true, title: true, terms: true, minSpendCents: true, valueCents: true },
+    });
+    const wcIds = [...new Set(rows.map((r) => r.walletCardId).filter((x): x is string => !!x))];
+    const wcRows = wcIds.length ? await this.prisma.walletCard.findMany({ where: { id: { in: wcIds } }, select: { id: true, lastFour: true } }) : [];
+    const lastFourOf = new Map(wcRows.map((w) => [w.id, w.lastFour?.slice(-5) ?? null]));
+    return rows.map((r) => ({
+      externalId: r.externalId,
+      cardKey: r.cardKey,
+      merchantText: r.merchantText,
+      title: r.title,
+      terms: r.terms ?? null,
+      minSpendCents: r.minSpendCents ?? null,
+      valueCents: r.valueCents,
+      cardLastFour: r.walletCardId ? (lastFourOf.get(r.walletCardId) ?? null) : null,
+    }));
   }
 
   /** The extension reports what happened after the member clicked Enroll selected. */
@@ -496,8 +527,8 @@ export class OfferAutomationService {
         out.push({ externalId: r.externalId, result: 'FAILURE' });
         continue;
       }
-      await this.enrollment.markEnrolled(userId, item.id, 'EXTENSION');
-      out.push({ externalId: r.externalId, result: r.outcome });
+      const marked = await this.enrollment.markEnrolled(userId, item.id, 'EXTENSION', { mode: 'BULK_APPROVAL', result: r.outcome });
+      out.push({ externalId: r.externalId, result: marked.result });
     }
     return { results: out };
   }

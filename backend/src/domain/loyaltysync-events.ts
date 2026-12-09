@@ -83,7 +83,12 @@ export function mapLoyaltySyncEvent(e: LsEvent): MappedEvent {
  */
 export function syncResultObservations(e: LsEvent): LsEvent['observations'] {
   if (e.type !== 'SyncResult') return [];
-  const d = e.detail as { providerCode?: string; balances?: { primary?: number; pending?: number | null; unit?: string } | null; eliteStatus?: { tier?: string; expiresAt?: string | null } | null };
+  const d = e.detail as {
+    providerCode?: string;
+    balances?: { primary?: number; pending?: number | null; unit?: string } | null;
+    eliteStatus?: { tier?: string; expiresAt?: string | null } | null;
+    benefits?: Array<{ kind?: string; name?: string; expiresAt?: string | null; valueCents?: number | null }> | null;
+  };
   const provider = d.providerCode ?? e.subject?.provider ?? '';
   const at = { provider, rule: 'syncresult', ruleConfidence: 95, observedAt: e.occurredAt };
   const out: LsEvent['observations'] = [];
@@ -96,6 +101,26 @@ export function syncResultObservations(e: LsEvent): LsEvent['observations'] {
   if (st?.tier) {
     out.push({ ...at, entity: 'ACCOUNT', field: 'statusLevel', value: st.tier });
     out.push({ ...at, entity: 'STATUS', field: 'status', value: { level: st.tier, expiresAt: st.expiresAt ?? null } });
+  }
+  for (const item of d.benefits ?? []) {
+    if (!item?.name) continue;
+    const cat = CERT[item.kind ?? ''] ?? (item.kind === 'CERTIFICATE' ? 'OTHER' : null);
+    if (!cat) continue;
+    const qtyMatch = /\s+[x×](\d+)$/i.exec(item.name);
+    const name = (qtyMatch ? item.name.slice(0, qtyMatch.index) : item.name).trim();
+    const quantity = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : 1;
+    out.push({
+      ...at,
+      entity: 'CERTIFICATE',
+      field: 'certificate',
+      value: {
+        category: cat,
+        name,
+        expiresAt: item.expiresAt ?? null,
+        quantity,
+        ...(typeof item.valueCents === 'number' ? { valueCents: item.valueCents } : {}),
+      },
+    });
   }
   return out;
 }

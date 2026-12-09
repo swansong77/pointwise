@@ -31,6 +31,7 @@ import { CashbackService } from "../cashback/cashback.service";
 import { CashbackReadService } from "../cashback/cashback-read.service";
 import { LoyaltySyncService } from '../loyaltysync/loyaltysync.service';
 import { BenefitSyncService } from '../benefitsync/benefitsync.service';
+import { CertificateMintService } from "../loyalty/certificate-mint.service";
 import { BoardService } from "../copilot/board.service";
 import { SyncStatusService } from "../sync-status/sync-status.service";
 
@@ -160,6 +161,7 @@ export class JobsService {
     @Optional() private readonly loyaltySync?: LoyaltySyncService,
     @Optional() private readonly benefitSync?: BenefitSyncService,
     @Optional() private readonly syncStatus?: SyncStatusService,
+    @Optional() private readonly certMint?: CertificateMintService,
   ) {}
 
   async run(
@@ -217,6 +219,7 @@ export class JobsService {
         created = (await this.offerJobs?.scanOpportunities(now)) ?? 0;
         break;
       case "scan-loyalty-expirations":
+        await this.certMint?.mintAll(now).catch(() => 0);
         created = (await this.loyaltyJobs?.scanExpirations(now)) ?? 0;
         break;
       case "refresh-loyalty":
@@ -539,6 +542,7 @@ export class JobsService {
    * Users without a preferences row get the defaults (in-app + email on).
    */
   async scanBenefitExpirations(now: Date): Promise<number> {
+    await this.certMint?.mintAll(now).catch(() => 0);
     const rows = await this.prisma.userBenefit.findMany({
       where: {
         enabled: true,

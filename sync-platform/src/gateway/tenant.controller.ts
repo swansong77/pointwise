@@ -11,6 +11,7 @@ import { PrismaService } from '../prisma.service';
 import { SyncService } from '../sync/sync.service';
 import { ApiKeyGuard, Scopes } from '../tenancy/auth.guard';
 import { signToken } from '../tenancy/keys';
+import { FILL_SIGN_IN } from '../runner/runner.service';
 import { TenancyService } from '../tenancy/tenancy.service';
 import { SECRET_VAULT, SecretVault } from '../vault/vault';
 import { AuditService } from '../audit/audit.service';
@@ -143,6 +144,31 @@ export class TenantController {
     // the last run that did something: refused presses ("not now") are runs too, and could push it out of the ten
     const lastAttempt = await this.prisma.syncRun.findFirst({ where: { linkId: id, status: { notIn: ['SKIPPED', 'NEEDS_APPROVAL'] } }, orderBy: { startedAt: 'desc' }, select });
     return { ...this.linkView(l), runs, lastAttempt };
+  }
+
+  /**
+   * ADR-036 pre-seeded credential handoff: stores an encrypted credential in this sync service's vault on behalf of a
+   * newly created AGENT link, while keeping member consent on `/connect/:token` mandatory before syncing starts.
+   */
+  @Put('links/:id/credential')
+  @Scopes('connect:write')
+  @HttpCode(200)
+  async setCredential(@R() req: Req, @Param('id') id: string, @Body() body: unknown) {
+    const tenantId = tenantOf(req);
+    const l = await this.link(tenantId, id);
+    if (l.tier !== 'AGENT') throw new BadRequestException('Only AGENT links accept credentials');
+    const b = parse(z.object({ username: z.string().min(1).max(200), password: z.string().min(1).max(400) }), body);
+    const refs = { ...((l.vaultRefs ?? {}) as Record<string, string>) };
+    if (refs.credential) await this.vault.delete(tenantId, { ref: refs.credential }).catch(() => undefined);
+    const saved = await this.vault.put(tenantId, 'credential', JSON.stringify({ username: b.username, password: b.password }));
+    refs.credential = saved.ref;
+    const perms = [...l.permissions.filter((x) => x !== FILL_SIGN_IN), FILL_SIGN_IN];
+    await this.prisma.providerLink.update({
+      where: { id },
+      data: { username: b.username, vaultRefs: refs, permissions: perms },
+    });
+    await this.audit.log({ tenantId, actor: 'tenant', action: 'SECRET_WRITE', provider: l.provider, linkId: id, outcome: 'CREDENTIAL_HANDOFF' });
+    return { stored: true };
   }
 
   /**

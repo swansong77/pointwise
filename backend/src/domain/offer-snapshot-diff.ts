@@ -25,6 +25,7 @@ export interface InvItem {
   percent: number | null;
   points: number | null;
   minSpendCents: number | null;
+  terms?: string | null;
   endsAt: Date | null;
   enrolled: boolean;
 }
@@ -99,10 +100,11 @@ const ACTIVE: ItemStatus[] = ['AVAILABLE', 'ENROLLED'];
  * not in the inventory stay as they are. Duplicate external ids in the inventory keep the first. A partial inventory
  * (an email that mentions only some offers) never removes, expires or redeems anything by absence.
  */
-export function diffInventory(stored: StoredItem[], incoming: InvItem[], now: Date, opts: { partial?: boolean } = {}): DiffResult {
+export function diffInventory(stored: StoredItem[], incoming: InvItem[], now: Date, opts: { partial?: boolean; cardScope?: string } = {}): DiffResult {
+  const scopedStored = opts.cardScope !== undefined ? stored.filter((s) => s.cardKey === opts.cardScope) : stored;
   const seen = new Map<string, InvItem>();
   for (const i of incoming) if (!seen.has(itemKey(i))) seen.set(itemKey(i), i);
-  const prev = new Map(stored.map((s) => [itemKey(s), s]));
+  const prev = new Map(scopedStored.map((s) => [itemKey(s), s]));
   const res: DiffResult = { added: [], updated: [], unchanged: [], removed: [], expired: [], redeemed: [], newlyEnrolled: [], reappeared: [], suspicious: false, warnings: [] };
 
   for (const [key, next] of seen) {
@@ -128,7 +130,7 @@ export function diffInventory(stored: StoredItem[], incoming: InvItem[], now: Da
     else res.unchanged.push(old);
   }
 
-  const activePrev = stored.filter((s) => ACTIVE.includes(s.status));
+  const activePrev = scopedStored.filter((s) => ACTIVE.includes(s.status));
   const missing = opts.partial ? [] : activePrev.filter((s) => !seen.has(itemKey(s)));
   const shrank = !opts.partial && activePrev.length >= SHRINK_GUARD_MIN_PREVIOUS && seen.size < activePrev.length * (1 - SHRINK_GUARD);
   for (const s of missing) {

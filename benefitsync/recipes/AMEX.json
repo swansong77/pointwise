@@ -34,7 +34,7 @@
             "selector": ":scope",
             "parse": "text",
             "optional": false,
-            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4})"
+            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4,5})"
           },
           "product": {
             "selector": "h2, h3, [class*=\"card-name\" i], [data-testid*=\"card-name\" i]",
@@ -45,7 +45,7 @@
             "selector": ":scope",
             "parse": "text",
             "optional": true,
-            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4})"
+            "regex": "(?:ending in|\\.\\.\\.|-)\\s*(\\d{4,5})"
           }
         }
       }
@@ -88,6 +88,18 @@
             "parse": "money",
             "optional": true,
             "regex": "spend \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
+          },
+          "percentBp": {
+            "selector": ":scope",
+            "parse": "percent",
+            "optional": true,
+            "regex": "(\\d+(?:\\.\\d+)?%)\\s*(?:back|cash\\s*back|statement credit)"
+          },
+          "capCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "up to \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
           },
           "expiresAt": {
             "selector": ":scope",

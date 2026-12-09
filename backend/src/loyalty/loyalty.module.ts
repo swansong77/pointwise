@@ -14,6 +14,7 @@ import { CatalogQuery, ConfirmChangesDto, CredentialDto, DashboardQuery, Program
 import { watchOutcome } from '../domain/sync-schedule';
 import { LoyaltyCatalogService } from './loyalty-catalog.service';
 import { LoyaltyCredentialsService } from './loyalty-credentials.service';
+import { CertificateMintService } from './certificate-mint.service';
 import { AccountEventDto, AwardTripDto, BonusRecordDto, CashbackBalanceDto, RedemptionPlanDto, CertificateDto, CertificateQuery, CreateAccountDto, MembershipDto, ProgramCreditDto, ProgramCreditQuery, RedemptionCheckDto, StatusDto, UpdateAccountDto, UpdateCertificateDto, UpdateMembershipDto, UpdateProgramCreditDto, UpdateStatusDto } from './loyalty.dto';
 import { CreditInfo, LoyaltyService } from './loyalty.service';
 import { LoyaltyIngestModule } from './loyalty-ingest.service';
@@ -384,7 +385,7 @@ export class LoyaltyJobsService {
 export { certState };
 
 /** Providers only (no controllers): shared by the API, the worker and the AI tools. */
-@Module({ imports: [NotificationsModule, LoyaltyIngestModule], providers: [LoyaltyService, LoyaltyJobsService, LoyaltyCatalogService, LoyaltyCredentialsService], exports: [LoyaltyService, LoyaltyJobsService, LoyaltyCatalogService, LoyaltyCredentialsService, LoyaltyIngestModule] })
+@Module({ imports: [NotificationsModule, LoyaltyIngestModule], providers: [LoyaltyService, LoyaltyJobsService, LoyaltyCatalogService, LoyaltyCredentialsService, CertificateMintService], exports: [LoyaltyService, LoyaltyJobsService, LoyaltyCatalogService, LoyaltyCredentialsService, CertificateMintService, LoyaltyIngestModule] })
 export class LoyaltyCoreModule {}
 
 @Module({ imports: [LoyaltyCoreModule, BenefitAuditModule], controllers: [LoyaltyController, LoyaltyAdminController] })

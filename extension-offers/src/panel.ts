@@ -13,7 +13,7 @@
  */
 import { cleanAutoSettings } from './common/visit.js';
 import { esc, isPlainHttp, normalizeServer, sha256Hex, tokenLooksValid, trimText, type AddRequest, type IssuerInfo } from './capture.js';
-import { activeServer, askAccess, bankOrigins, chromeApi, currentTab, fetchInTab, loadSaved, logActivity, postFile, postJson, pressAdd, readPage, serverOrigins, statementLinks, type ActivityEntry, type Tab } from './actions.js';
+import { activeServer, askAccess, bankOrigins, chromeApi, currentTab, fetchInTab, getJson, loadSaved, logActivity, postFile, postJson, pressAdd, readPage, serverOrigins, statementLinks, type ActivityEntry, type Tab } from './actions.js';
 import { cardsOf, fetchContext, memberLabel, pickMember, type CardsContext, type HouseholdMember } from './household.js';
 import { ISSUERS } from './issuers.generated.js';
 import { cleanServers } from './common/servers.js';
@@ -165,8 +165,19 @@ const credits = new Map<string, CreditsHeld>();
 const offersSeen = new Map<string, OffersHeld>();
 /** the card the member chose for credits and offers on this bank (per member and bank); none = from the page */
 const cardFor = new Map<string, string>();
+interface QueueItem {
+  externalId: string;
+  cardKey: string;
+  merchantText: string;
+  title?: string;
+  terms?: string | null;
+  minSpendCents?: number | null;
+  valueCents?: number;
+  cardLastFour?: string | null;
+}
+
 let links: RankedLink[] | null = null;
-let queue: Array<{ externalId: string; cardKey: string; merchantText: string }> = [];
+let queue: QueueItem[] = [];
 let offerAccountId: string | null = null;
 let lastPreview: StatementPreview | null = null;
 
@@ -184,6 +195,8 @@ async function load() {
   autoImport = s.autoImport;
   activity = s.activity;
   watch = s.watch;
+  cardFor.clear();
+  for (const [ck, cv] of Object.entries(s.cardFor ?? {})) if (typeof cv === 'string' && cv) cardFor.set(ck, cv);
   member = pickMember(household?.members, s.memberId);
   renderMembers();
   await onTabChange();
@@ -307,7 +320,7 @@ function renderBank() {
     <div class="card"><div class="section-title">Offers</div>
       ${of ? `<p class="small ${of.ok ? '' : 'warn-text'}">${esc(of.message)}</p>${of.ok ? '' : diagHtml(of.diagnostics ?? null, of.facts)}` : ''}
       <div class="row-actions"><button class="secondary" data-action="offers">Read offers on this page</button>${i.offersUrl ? `<button class="secondary" data-action="open" data-url="${esc(i.offersUrl)}">Open offers page</button>` : ''}</div>
-      ${queue.length ? `<p class="small">Approved in PointWise: ${esc(queue.map((q) => q.merchantText).join(', '))}</p><button class="primary" data-action="enroll">Enroll selected (${queue.length})</button>` : ''}
+      ${queue.length ? `<ul class="list">${queue.map((q) => `<li><div class="main"><div class="name">${esc(q.merchantText)}${q.cardLastFour ? ` <span class="nw">…${esc(q.cardLastFour)}</span>` : ''}</div>${q.terms || q.title || q.minSpendCents ? `<div class="meta" title="${esc(q.terms ?? q.title ?? '')}">${esc((q.terms ?? q.title ?? '').slice(0, 90))}${q.minSpendCents ? ` · min ${esc(money(q.minSpendCents))}` : ''}</div>` : ''}</div></li>`).join('')}</ul><button class="primary" data-action="enroll">Enroll selected (${queue.length})</button>` : ''}
     </div>`;
 }
 
@@ -723,16 +736,29 @@ async function readOffers() {
   render();
 }
 
+async function refreshQueue() {
+  if (!server || !offerAccountId) return;
+  const chosenKey = cardFor.get(key()) ?? '';
+  const qs = new URLSearchParams({ accountId: offerAccountId, ...(chosenKey ? { cardKey: chosenKey } : {}) });
+  const r = await getJson<{ toAdd: QueueItem[] }>(server, token, `offer-automation/extension/queue?${qs.toString()}`);
+  if (r.ok) {
+    queue = r.body.toAdd ?? [];
+    render();
+  }
+}
+
 async function enroll() {
   const i = issuerOf();
   if (!i || !tab?.id || !queue.length || !offerAccountId || !(await bankAccess(i))) return;
   say('Adding the offers you approved…');
-  const results = await pressAdd(tab.id, queue.map((q): AddRequest => ({ externalId: q.externalId, cardKey: q.cardKey, merchantText: q.merchantText })));
+  const chosenLastFour = cardsOf(household, member, i.code).find((c) => c.walletCardId === cardFor.get(key()))?.lastFour ?? null;
+  const results = await pressAdd(tab.id, queue.map((q): AddRequest => ({ externalId: q.externalId, cardKey: q.cardKey, merchantText: q.merchantText, cardLastFour: q.cardLastFour ?? chosenLastFour })));
   const r = await postJson(server!, token, 'offer-automation/extension/enroll-results', { accountId: offerAccountId, results });
   const ok = results.filter((x) => x.outcome !== 'FAILURE').length;
   const msg = r.ok ? `${ok} of ${results.length} added. PointWise confirms it the next time you read this page.` : 'The offers were pressed but PointWise could not be told. Read the page again.';
   void note({ issuer: i, kind: 'offers', outcome: 'ENROLLED', message: `${i.name}: ${msg}` });
-  queue = [];
+  const doneKeys = new Set(results.filter((x) => x.outcome !== 'FAILURE').map((x) => `${x.cardKey}|${x.externalId}`));
+  queue = queue.filter((q) => !doneKeys.has(`${q.cardKey}|${q.externalId}`));
   say(msg, r.ok && ok === results.length ? 'ok' : 'info');
   render();
 }
@@ -898,6 +924,8 @@ $('view-bank').addEventListener('change', (e) => {
   if (t.id === 'card-for') {
     if (t.value) cardFor.set(key(), t.value);
     else cardFor.delete(key());
+    void chromeApi().storage.local.set({ cardFor: Object.fromEntries(cardFor) });
+    void refreshQueue();
     return;
   }
   if (t.id === 'file' && t.files?.[0]) void dropFile(t.files[0]);

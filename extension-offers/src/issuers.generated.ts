@@ -144,7 +144,7 @@ export const ISSUERS: IssuerInfo[] = [
       "U.S. Bancorp"
     ],
     "creditsUrl": "https://onlinebanking.usbank.com/digital/servicing/customer-dashboard",
-    "offersUrl": null,
+    "offersUrl": "https://onlinebanking.usbank.com/digital/servicing/offers",
     "statementsUrl": "https://onlinebanking.usbank.com/digital/servicing/customer-dashboard",
     "termsNote": "U.S. Bank's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
     "scripted": true,

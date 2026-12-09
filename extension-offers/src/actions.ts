@@ -50,10 +50,12 @@ export interface Saved {
   activity: ActivityEntry[];
   watch: Watch | null;
   caught: Caught | null;
+  /** persisted per-(member, issuer) active card choice */
+  cardFor: Record<string, string>;
 }
 
 export async function loadSaved(): Promise<Saved & Record<string, unknown>> {
-  const s = await chromeApi().storage.local.get(['server', 'servers', 'token', 'household', 'memberId', 'acked', 'autoImport', 'activity', 'watch', 'caught', 'notice']);
+  const s = await chromeApi().storage.local.get(['server', 'servers', 'token', 'household', 'memberId', 'acked', 'autoImport', 'activity', 'watch', 'caught', 'notice', 'cardFor']);
   return {
     ...s,
     servers: serversFrom(s),
@@ -65,6 +67,7 @@ export async function loadSaved(): Promise<Saved & Record<string, unknown>> {
     activity: Array.isArray(s.activity) ? (s.activity as ActivityEntry[]) : [],
     watch: (s.watch as Watch | undefined) ?? null,
     caught: (s.caught as Caught | undefined) ?? null,
+    cardFor: s.cardFor && typeof s.cardFor === 'object' ? (s.cardFor as Record<string, string>) : {},
   };
 }
 
@@ -123,8 +126,18 @@ export async function fetchInTab(tabId: number, url: string): Promise<FetchedFil
 }
 
 export async function pressAdd(tabId: number, requests: AddRequest[]): Promise<AddResult[]> {
-  const [res] = await chromeApi().scripting.executeScript({ target: { tabId }, func: pageAddScript as never, args: [requests] });
-  return (res?.result as AddResult[] | undefined) ?? [];
+  const frames = await chromeApi().scripting.executeScript({ target: { tabId, allFrames: true }, func: pageAddScript as never, args: [requests] });
+  const lists = frames.map((f) => f.result as AddResult[] | undefined).filter((x): x is AddResult[] => Array.isArray(x) && x.length > 0);
+  if (!lists.length) return [];
+  const rank = (r: AddResult) => (r.outcome === 'SUCCESS' ? 3 : r.outcome === 'ALREADY_ADDED' ? 2 : r.message && !r.message.includes('not found') ? 1 : 0);
+  return requests.map((req, idx) => {
+    let best: AddResult = { externalId: req.externalId, cardKey: req.cardKey, outcome: 'FAILURE', message: 'The offer was not found on this page.' };
+    for (const list of lists) {
+      const cand = list[idx];
+      if (cand && rank(cand) > rank(best)) best = cand;
+    }
+    return best;
+  });
 }
 
 export type ApiResult<T> = { ok: true; body: T } | { ok: false; status: number; message: string };
@@ -134,6 +147,15 @@ async function answer<T>(r: Response): Promise<ApiResult<T>> {
   if (r.status === 401) return { ok: false, status: 401, message: 'PointWise did not accept the token. Create a new one in PointWise → Offers → Automation → Browser Extension.' };
   if (!r.ok) return { ok: false, status: r.status, message: (Array.isArray(body.message) ? body.message.join('; ') : body.message) ?? `PointWise answered ${r.status}.` };
   return { ok: true, body };
+}
+
+export async function getJson<T>(server: string, token: string, path: string): Promise<ApiResult<T>> {
+  if (!tokenLooksValid(token)) return { ok: false, status: 0, message: 'Paste the extension token from PointWise (it starts with pw_pat_) in Settings.' };
+  try {
+    return await answer<T>(await fetch(`${server}/api/v1/${path}`, { method: 'GET', headers: { authorization: `Bearer ${token}` } }));
+  } catch {
+    return { ok: false, status: 0, message: 'Could not reach your PointWise server.' };
+  }
 }
 
 export async function postJson<T>(server: string, token: string, path: string, payload: unknown): Promise<ApiResult<T>> {

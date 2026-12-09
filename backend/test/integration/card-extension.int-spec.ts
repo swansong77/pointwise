@@ -370,7 +370,7 @@ describe("TC-CEX-CHASE: a bank without a credit tracker page", () => {
   let dashpass: string;
   const manual = (body: object) => api(app).post(`${V}/card-extension/benefits/manual`).set(bearer(ext)).send(body);
   beforeAll(async () => {
-    const chase = await prisma.issuer.findUniqueOrThrow({ where: { name: "Chase" } });
+    const chase = await prisma.issuer.upsert({ where: { name: "Chase" }, update: {}, create: { name: "Chase", aliases: ["Chase Bank", "JPMorgan Chase"], kind: "BANK", enforcesFive24: true } });
     const currency = await prisma.rewardCurrency.findFirstOrThrow();
     const mk = async (name: string) => (await prisma.creditCard.create({ data: { slug: `fixture-chase-${randomBytes(4).toString("hex")}`, name, issuerId: chase.id, network: "VISA", currencyId: currency.id, ownerId: userId, isActive: false } })).id;
     const wallet = await prisma.wallet.findUniqueOrThrow({ where: { userId } });

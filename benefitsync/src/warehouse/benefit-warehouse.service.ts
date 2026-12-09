@@ -6,6 +6,7 @@ import { Injectable } from '@nestjs/common';
 import { BenefitDefinition, BenefitInstance, CardAccount, OfferProgram, OfferState, Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { BenefitObservation, Observation, Schedule, Tier } from '../core/types';
+import { normalizeProductCode } from '../core/catalog';
 import { matchDefinition } from '../engine/matching';
 import { nextOfferState } from '../engine/offers';
 import { periodFor, valueFor } from '../engine/periods';
@@ -56,14 +57,23 @@ export class BenefitWarehouse {
   }
 
   private async cardFor(tx: Tx, ctx: SinkContext, provider: string, cardKey: string | null | undefined, last4?: string | null): Promise<CardAccount | null> {
-    if (cardKey) return tx.cardAccount.findUnique({ where: { memberId_externalKey: { memberId: ctx.memberId, externalKey: cardKey } } });
-    const cards = await tx.cardAccount.findMany({ where: { memberId: ctx.memberId } });
-    if (last4) {
-      const hit = cards.filter((c) => c.last4 && (c.last4.endsWith(last4) || last4.endsWith(c.last4)));
-      if (hit.length === 1) return hit[0];
+    if (cardKey && cardKey !== 'primary') {
+      const exact = await tx.cardAccount.findUnique({ where: { memberId_externalKey: { memberId: ctx.memberId, externalKey: cardKey } } });
+      if (exact) return exact;
     }
-    const sameIssuer = cards.filter((c) => c.issuer === provider);
-    return sameIssuer.length === 1 ? sameIssuer[0] : null;
+    const cards = await tx.cardAccount.findMany({ where: { memberId: ctx.memberId } });
+    const l4 = last4 ?? (/^\d{4,5}$/.test(cardKey ?? '') ? cardKey : null);
+    if (l4) {
+      const issuerHits = cards.filter((c) => c.issuer === provider && c.last4 && (c.last4.endsWith(l4) || l4.endsWith(c.last4)));
+      if (issuerHits.length === 1) return issuerHits[0];
+      const anyHits = cards.filter((c) => c.last4 && (c.last4.endsWith(l4) || l4.endsWith(c.last4)));
+      if (anyHits.length === 1) return anyHits[0];
+    }
+    if (!cardKey || cardKey === 'primary') {
+      const sameIssuer = cards.filter((c) => c.issuer === provider);
+      return sameIssuer.length === 1 ? sameIssuer[0] : null;
+    }
+    return null;
   }
 
   async apply(ctx: SinkContext, all: Observation[]): Promise<ApplyResult> {
@@ -88,11 +98,12 @@ export class BenefitWarehouse {
 
     if (o.entity === 'CARD') {
       const v = o.value;
+      const product = normalizeProductCode(o.provider, v.product);
       const existing = await tx.cardAccount.findUnique({ where: { memberId_externalKey: { memberId: ctx.memberId, externalKey: v.key } } });
       const card = await tx.cardAccount.upsert({
         where: { memberId_externalKey: { memberId: ctx.memberId, externalKey: v.key } },
-        create: { tenantId: ctx.tenantId, memberId: ctx.memberId, issuer: o.provider, product: v.product, externalKey: v.key, last4: v.last4 ?? null, anniversary: v.anniversary ?? null, linkId: ctx.linkId },
-        update: { product: v.product, last4: v.last4 ?? undefined, anniversary: v.anniversary ?? undefined, linkId: ctx.linkId ?? undefined },
+        create: { tenantId: ctx.tenantId, memberId: ctx.memberId, issuer: o.provider, product, externalKey: v.key, last4: v.last4 ?? null, anniversary: v.anniversary ?? null, linkId: ctx.linkId },
+        update: { product, last4: v.last4 ?? undefined, anniversary: v.anniversary ?? undefined, linkId: ctx.linkId ?? undefined },
       });
       if (!existing) changes++;
       await this.ensureInstances(tx, card, ctx.now);

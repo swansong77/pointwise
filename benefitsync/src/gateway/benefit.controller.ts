@@ -4,7 +4,7 @@
  */
 import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Req as R, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
-import { DEFINITIONS } from '../core/catalog';
+import { DEFINITIONS, normalizeProductCode } from '../core/catalog';
 import { emailRecord } from '../platform/connectors/email/mailbox.connector';
 import { CardView, optimize } from '../engine/optimize';
 import { recommend } from '../engine/recommend';
@@ -64,11 +64,12 @@ export class BenefitController {
     const tenantId = tenantOf(req);
     await this.member(tenantId, id);
     const b = parse(z.object({ issuer: z.string().min(2).max(40), product: z.string().min(2).max(60), last4: z.string().regex(/^\d{4,5}$/).optional(), anniversary: z.coerce.date().optional(), externalKey: z.string().max(120).optional() }), body);
-    const externalKey = b.externalKey ?? `manual:${b.product}:${b.last4 ?? 'x'}`;
+    const product = normalizeProductCode(b.issuer, b.product);
+    const externalKey = b.externalKey ?? `manual:${product}:${b.last4 ?? 'x'}`;
     const card = await this.prisma.cardAccount.upsert({
       where: { memberId_externalKey: { memberId: id, externalKey } },
-      create: { tenantId, memberId: id, issuer: b.issuer.toUpperCase(), product: b.product.toUpperCase(), externalKey, last4: b.last4 ?? null, anniversary: b.anniversary ?? null },
-      update: { product: b.product.toUpperCase(), last4: b.last4 ?? undefined, anniversary: b.anniversary ?? undefined },
+      create: { tenantId, memberId: id, issuer: b.issuer.toUpperCase(), product, externalKey, last4: b.last4 ?? null, anniversary: b.anniversary ?? null },
+      update: { product, last4: b.last4 ?? undefined, anniversary: b.anniversary ?? undefined },
     });
     const { instances } = await this.prisma.$transaction((tx) => this.warehouse.ensureInstances(tx, card, new Date()));
     return { card, benefits: instances.map(instanceDetail) };

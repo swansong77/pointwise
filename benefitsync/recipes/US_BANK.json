@@ -48,7 +48,89 @@
           }
         }
       }
+    },
+    {
+      "name": "offers",
+      "url": "https://onlinebanking.usbank.com/digital/servicing/offers",
+      "record": "OFFER",
+      "optional": true,
+      "constants": {
+        "cardKey": "primary"
+      },
+      "list": {
+        "item": "[data-testid*=\"offer\" i], [class*=\"deal\" i], [data-offer-id]",
+        "fields": {
+          "externalKey": {
+            "selector": ":scope",
+            "parse": "text",
+            "optional": false,
+            "attr": "data-offer-id"
+          },
+          "merchant": {
+            "selector": "h3, [class*=\"merchant\" i], [data-testid*=\"merchant\" i]",
+            "parse": "text",
+            "optional": false
+          },
+          "title": {
+            "selector": "p, [class*=\"offer-title\" i]",
+            "parse": "text",
+            "optional": true
+          },
+          "rewardCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "\\$(\\d[\\d,]*(?:\\.\\d{2})?) back"
+          },
+          "spendCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "spend \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
+          },
+          "percentBp": {
+            "selector": ":scope",
+            "parse": "percent",
+            "optional": true,
+            "regex": "(\\d+(?:\\.\\d+)?%)\\s*(?:back|cash\\s*back)"
+          },
+          "capCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "up to \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
+          },
+          "expiresAt": {
+            "selector": ":scope",
+            "parse": "date",
+            "optional": true,
+            "regex": "(?:expires?|ends)\\s*:?\\s*(\\S+ \\d{1,2},? \\d{4}|\\d{1,2}/\\d{1,2}/\\d{2,4})"
+          },
+          "state": {
+            "selector": "button",
+            "parse": "text",
+            "optional": false,
+            "map": {
+              "added": "ADDED",
+              "enrolled": "ADDED",
+              "activated": "ADDED",
+              "add": "AVAILABLE",
+              "enroll": "AVAILABLE",
+              "activate": "AVAILABLE",
+              "used": "USED",
+              "redeemed": "USED",
+              "expired": "EXPIRED"
+            }
+          }
+        }
+      }
     }
   ],
-  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test US_BANK`; if a value is missing, `bash sync.sh teach US_BANK`. Sign-in page checked on 2026-12-01 (no account): loads and its fields are found."
+  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test US_BANK`; if a value is missing, `bash sync.sh teach US_BANK`. Sign-in page checked on 2026-12-01 (no account): loads and its fields are found.",
+  "actions": {
+    "ADD_OFFER": {
+      "page": "offers",
+      "button": "button:has-text(\"Activate\"), button:has-text(\"Add\")"
+    }
+  }
 }

@@ -140,8 +140,8 @@ export class OfferExtensionController {
   @Post('snapshot') async snapshot(@Req() req: Request, @Body() dto: IngestSnapshotDto) {
     return this.svc.ingestSnapshot(await this.user(req), dto, 'EXTENSION');
   }
-  @Get('queue') async queue(@Req() req: Request, @Query('accountId', ParseUUIDPipe) accountId: string) {
-    return { toAdd: await this.svc.queueFor(await this.user(req), accountId) };
+  @Get('queue') async queue(@Req() req: Request, @Query('accountId', ParseUUIDPipe) accountId: string, @Query('cardKey') cardKey?: string) {
+    return { toAdd: await this.svc.queueFor(await this.user(req), accountId, cardKey || undefined) };
   }
   @Post('enroll-results') async results(@Req() req: Request, @Body() dto: EnrollResultsDto) {
     return this.svc.enrollResults(await this.user(req), dto);

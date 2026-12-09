@@ -229,6 +229,7 @@ export interface AddRequest {
   externalId: string;
   cardKey: string;
   merchantText: string;
+  cardLastFour?: string | null;
 }
 
 export interface AddResult {
@@ -239,39 +240,84 @@ export interface AddResult {
 }
 
 /**
- * Runs inside the page: for each approved offer, finds the offer block that names the merchant and presses the button
- * whose text is Add (or Add to Card). Never touches anything else. Self-contained, so it can be injected.
+ * Runs inside the page (every frame): for each approved offer, verifies the active card matches `cardLastFour` when
+ * specified, finds the offer block (including open shadow roots and multi-issuer button labels) and clicks Add/Enroll/Activate/Select.
+ * Never touches anything else. Self-contained, so it can be injected.
  */
 export function pageAddScript(requests: AddRequest[]): AddResult[] {
   const results: AddResult[] = [];
-  const buttons = Array.from(document.querySelectorAll<HTMLElement>('button, [role=button], a'));
-  const label = (b: HTMLElement) => (b.innerText || b.textContent || '').trim().toLowerCase();
+  const buttons: HTMLElement[] = [];
+  const collectButtons = (root: Document | ShadowRoot | Element) => {
+    root.querySelectorAll('button, [role="button"], a').forEach((el) => {
+      if (el instanceof HTMLElement) buttons.push(el);
+    });
+    root.querySelectorAll('*').forEach((el) => {
+      const sr = (el as HTMLElement).shadowRoot;
+      if (sr) collectButtons(sr);
+    });
+  };
+  collectButtons(document);
+
+  const label = (b: HTMLElement) =>
+    [b.innerText || b.textContent || '', b.getAttribute('aria-label') || '', b.getAttribute('title') || '']
+      .map((s) => s.replace(/\s+/g, ' ').trim().toLowerCase())
+      .find(Boolean) ?? '';
+  const isAddedLabel = (l: string) => /\b(added|enrolled|activated|selected|saved)\b/.test(l) || /^✓/.test(l);
+  const isActionLabel = (l: string, merchantLower: string) => {
+    if (isAddedLabel(l)) return true;
+    if (l === '+' || l === 'add +' || /^(add|add to card|add offer|enroll|activate|select)(\b|$)/.test(l)) return true;
+    return /^(add|enroll|activate|select)\b/.test(l) && (!merchantLower || l.includes(merchantLower) || l.includes('offer') || l.includes('deal') || l.includes('card'));
+  };
+  const hostOrParent = (el: HTMLElement): HTMLElement | null => {
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode();
+    return root && 'host' in root && (root as ShadowRoot).host instanceof HTMLElement ? ((root as ShadowRoot).host as HTMLElement) : null;
+  };
+  // Best-effort active card detection in this frame (dropdown or selected card header)
+  const activeDigits: string[] = [];
+  const selText = Array.from(document.querySelectorAll('select, [aria-selected="true"], [class*="selected-card" i], [data-testid*="selected-card" i]'))
+    .map((el) => (el instanceof HTMLSelectElement ? el.selectedOptions?.[0]?.textContent : el.textContent) ?? '')
+    .join(' ');
+  const tailRe = /(?:ending\s+in|\.\.\.|…|\*{2,4}|[-xX•])\s*(\d{4,5})\b/g;
+  for (const m of selText.matchAll(tailRe)) activeDigits.push(m[1]);
+  const digitMatches = (a: string, b: string) => {
+    const ca = a.replace(/\D/g, '');
+    const cb = b.replace(/\D/g, '');
+    if (!ca || !cb) return false;
+    if (ca.length >= 5 && cb.length >= 5) return ca.slice(-5) === cb.slice(-5);
+    return ca.slice(-4) === cb.slice(-4);
+  };
+
   for (const r of requests) {
     const base = { externalId: r.externalId, cardKey: r.cardKey };
+    if (r.cardLastFour && activeDigits.length && !activeDigits.some((d) => digitMatches(d, r.cardLastFour!))) {
+      results.push({ ...base, outcome: 'FAILURE', message: `Switch to card …${r.cardLastFour} before adding this offer.` });
+      continue;
+    }
     const name = r.merchantText.trim().toLowerCase();
     if (!name) {
       results.push({ ...base, outcome: 'FAILURE', message: 'No merchant name to look for.' });
       continue;
     }
-    const isAddLabel = (l: string) => l === 'add' || l === 'add to card' || l === 'add offer' || l === 'added' || l === 'enrolled';
-    // a button belongs to the offer when the smallest block around it that names the merchant holds only that one button
+    // A button belongs to the offer when the smallest block around it that names the merchant holds only that one action button
     const candidates = buttons.filter((b) => {
-      if (!isAddLabel(label(b))) return false;
+      if (!isActionLabel(label(b), name)) return false;
       let block: HTMLElement | null = b;
-      for (let depth = 0; depth < 6 && block !== null; depth++) {
+      for (let depth = 0; depth < 8 && block !== null; depth++) {
         const t = (block.innerText || block.textContent || '').toLowerCase();
         if (t.includes(name)) {
-          if (t.length >= 600) return false;
+          if (t.length >= 1500) return false;
           const found: HTMLElement = block;
-          return buttons.filter((x) => isAddLabel(label(x)) && found.contains(x)).length === 1;
+          const inside = buttons.filter((x) => isActionLabel(label(x), name) && (found.contains(x) || x.getRootNode() === found.shadowRoot));
+          return inside.length === 1;
         }
-        block = block.parentElement;
+        block = hostOrParent(block);
       }
       return false;
     });
     if (candidates.length === 0) results.push({ ...base, outcome: 'FAILURE', message: 'The offer was not found on this page.' });
     else if (candidates.length > 1) results.push({ ...base, outcome: 'FAILURE', message: 'More than one match; add this one yourself.' });
-    else if (['added', 'enrolled'].includes(label(candidates[0]))) results.push({ ...base, outcome: 'ALREADY_ADDED' });
+    else if (isAddedLabel(label(candidates[0]))) results.push({ ...base, outcome: 'ALREADY_ADDED' });
     else {
       candidates[0].click();
       results.push({ ...base, outcome: 'SUCCESS' });

@@ -1,5 +1,6 @@
 import { ScanService } from '../../src/events/scan.service';
 import { BenefitWarehouse } from '../../src/warehouse/benefit-warehouse.service';
+import { normalizeProductCode } from '../../src/core/catalog';
 
 describe('BenefitSync rollover & tracker/credit reconciliation', () => {
   it('ScanService marks prior-period instances EXPIRED and emits BenefitReset even when ensureInstances returned empty created', async () => {
@@ -65,5 +66,47 @@ describe('BenefitSync rollover & tracker/credit reconciliation', () => {
     );
 
     expect(tx.benefitInstance.update).toHaveBeenCalledWith(expect.objectContaining({ data: { usedCents: 1500, status: 'PARTIAL' } }));
+  });
+
+  it('normalizes scraped display card names to canonical product codes and resolves cardKey "primary" via last4 or single same-issuer card', async () => {
+    expect(normalizeProductCode('AMEX', 'The Platinum Card®')).toBe('AMEX_PLATINUM');
+    expect(normalizeProductCode('AMEX', 'Marriott Bonvoy Brilliant')).toBe('MARRIOTT_BRILLIANT');
+    expect(normalizeProductCode('AMEX', 'Hilton Honors Aspire')).toBe('HILTON_ASPIRE');
+    expect(normalizeProductCode('CHASE', 'Sapphire Reserve')).toBe('CHASE_SAPPHIRE_RESERVE');
+
+    const now = new Date('2026-12-05T12:00:00Z');
+    const card = { id: 'c1', tenantId: 't1', memberId: 'm1', issuer: 'AMEX', product: 'AMEX_PLATINUM', externalKey: 'manual:AMEX_PLATINUM:1001', last4: '1001', anniversary: null };
+    const tx = {
+      cardAccount: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([card]),
+        upsert: jest.fn().mockResolvedValue(card),
+      },
+      benefitDefinition: { findMany: jest.fn().mockResolvedValue([]) },
+      benefitInstance: { findMany: jest.fn().mockResolvedValue([]) },
+      merchantOffer: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({ id: 'o1', externalKey: 'off-1', program: 'AMEX_OFFERS', merchant: 'Delta', title: '$50 back', spendCents: 20000, rewardCents: 5000, percentBp: null, capCents: null, expiresAt: null, state: 'AVAILABLE' }),
+      },
+      offerEnrollmentRequest: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    };
+    const prisma = { $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)) };
+    const outbox = { enqueue: jest.fn().mockResolvedValue(true) };
+
+    const warehouse = new BenefitWarehouse(prisma as never, outbox as never);
+    await warehouse.apply(
+      { tenantId: 't1', memberId: 'm1', linkId: null, tier: 'AGENT', reliability: 85, now },
+      [
+        { provider: 'AMEX', entity: 'CARD', field: 'card', value: { key: '1001', product: 'The Platinum Card®', last4: '1001' }, rule: 'test', ruleConfidence: 95, observedAt: now },
+        { provider: 'AMEX', entity: 'OFFER', field: 'offer', value: { cardKey: 'primary', program: 'AMEX_OFFERS', externalKey: 'off-1', merchant: 'Delta', title: '$50 back', spendCents: 20000, rewardCents: 5000, state: 'AVAILABLE' }, rule: 'test', ruleConfidence: 95, observedAt: now },
+      ],
+    );
+
+    expect(tx.cardAccount.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ product: 'AMEX_PLATINUM' }),
+    }));
+    expect(tx.merchantOffer.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ cardId: 'c1', externalKey: 'off-1' }),
+    }));
   });
 });

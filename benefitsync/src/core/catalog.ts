@@ -114,4 +114,36 @@ export const EARN: Record<string, { cpp: number; rates: Record<string, number> }
 };
 
 /** Which programs each issuer's offers come from. */
-export const OFFER_PROGRAM_OF: Record<string, string> = { AMEX: 'AMEX_OFFERS', CHASE: 'CHASE_OFFERS', CITI: 'CITI_MERCHANT_OFFERS', BOA: 'BANKAMERIDEALS', CAPITAL_ONE: 'CAPITAL_ONE_OFFERS', WELLS_FARGO: 'WELLS_FARGO_DEALS', MOCK_ISSUER_API: 'OTHER', MOCK_ISSUER_WEB: 'OTHER' };
+export const OFFER_PROGRAM_OF: Record<string, string> = {
+  AMEX: 'AMEX_OFFERS',
+  CHASE: 'CHASE_OFFERS',
+  CITI: 'CITI_MERCHANT_OFFERS',
+  BOA: 'BANKAMERIDEALS',
+  CAPITAL_ONE: 'CAPITAL_ONE_OFFERS',
+  WELLS_FARGO: 'WELLS_FARGO_DEALS',
+  US_BANK: 'OTHER',
+  MOCK_ISSUER_API: 'OTHER',
+  MOCK_ISSUER_WEB: 'OTHER',
+};
+
+const PRODUCT_ALIASES: Array<[RegExp, string]> = [
+  [/\bplatinum\b.*\b(card|amex|american express)?\b|american express.*\bplatinum\b|^amex_platinum$/i, 'AMEX_PLATINUM'],
+  [/\bgold\b.*\b(card|amex|american express)?\b|american express.*\bgold\b|^amex_gold$/i, 'AMEX_GOLD'],
+  [/hilton.*\baspire\b|^hilton_aspire$/i, 'HILTON_ASPIRE'],
+  [/marriott.*\bbrilliant\b|^marriott_brilliant$/i, 'MARRIOTT_BRILLIANT'],
+  [/sapphire\s+reserve|^chase_sapphire_reserve$/i, 'CHASE_SAPPHIRE_RESERVE'],
+  [/strata\s+elite|^citi_strata_elite$/i, 'CITI_STRATA_ELITE'],
+  [/venture\s*x\b|^capital_one_venture_x$/i, 'CAPITAL_ONE_VENTURE_X'],
+  [/mock\s+gold|^mock_gold$/i, 'MOCK_GOLD'],
+];
+
+/** Maps scraped card display names or variant keys to canonical catalog product codes (so BenefitDefinition lookups match). */
+export function normalizeProductCode(issuer: string, product: string): string {
+  const clean = product.replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim();
+  for (const [re, code] of PRODUCT_ALIASES) {
+    if (re.test(clean)) return code;
+  }
+  const upper = clean.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  if (!upper) return issuer.toUpperCase();
+  return upper;
+}

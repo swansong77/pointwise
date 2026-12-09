@@ -89,6 +89,18 @@
             "optional": true,
             "regex": "spend \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
           },
+          "percentBp": {
+            "selector": ":scope",
+            "parse": "percent",
+            "optional": true,
+            "regex": "(\\d+(?:\\.\\d+)?%)\\s*(?:back|cash\\s*back)"
+          },
+          "capCents": {
+            "selector": ":scope",
+            "parse": "money",
+            "optional": true,
+            "regex": "up to \\$(\\d[\\d,]*(?:\\.\\d{2})?)"
+          },
           "expiresAt": {
             "selector": ":scope",
             "parse": "date",

@@ -1,7 +1,7 @@
 # PointWise V2 — Weekly Sprint Status Tracker
 
 > **Branch:** `pointwise-v2` (branched from `main` at `8461927`)  
-> **Updated:** 2026-12-08
+> **Updated:** 2026-12-09
 
 ---
 
@@ -30,9 +30,16 @@
 | **Unified Sync Hub (`OPP-11`)** | Done | Added `frontend/src/components/connections-hub.tsx` mounted at `/settings/connections` (with `/settings/integrations` alias & `live-prompts.tsx` check) + `frontend/test/connections-hub.test.tsx` |
 | **Accounts Light-Theme Alignment (`OPP-41`)** | Verified N/A | Audited `tailwind.config.ts` & `globals.css`: app is globally `color-scheme: light` and `accounts-dashboard.tsx` already matches |
 
-## Week 3 — Offer Execution (`QUEUED`)
-- Amex & Chase multi-card offer automation + pre-enroll terms capture (`OPP-04`, `OPP-06`), `cardKey: "primary"` fix, catalog normalization, `US_BANK.json` offers (`OPP-08`).
-- Complete `ADR-036` credential handoff (`OPP-31`) and `UserBenefit` -> `LoyaltyCertificate` auto-minting (`OPP-13`).
+## Week 3 — Offer Execution, Handoff & Certificates (`COMPLETED on pointwise-v2`)
+
+| Item | Status | Verification & Concrete Files |
+|---|---|---|
+| **BenefitSync Multi-Card `cardKey` & Product Codes (`OPP-04`, `OPP-08`)** | Done | Updated `benefitsync/src/core/catalog.ts` (`US_BANK`, `normalizeProductCode`), `benefit-warehouse.service.ts` (`cardKey: "primary"` fallback + `normalizeProductCode`), `benefit.controller.ts`, `US_BANK.json` (`offers` + `ADD_OFFER`), `AMEX.json` (`\d{4,5}`), optional `percentBp`/`capCents` in all 7 bank offer recipes, `benefitsync/test/unit/warehouse-scan.spec.ts` & `recipes.spec.ts` |
+| **Prisma Migration (`20270121000000_week3_offers_certs`)** | Done | Added `OfferSnapshotItem.terms` (`VarChar(600)`) and `LoyaltyCertificate.userBenefitId`, `periodKey`, `walletCardId` (`@@unique([userBenefitId, periodKey])`); synced `database/schema.prisma` (`make prisma-sync`, `make prisma-check`) and deployed locally |
+| **Backend Multi-Card Offer Sync & Enrollment (`OPP-04`, `OPP-06`)** | Done | Added `cardScope` filtering + unassigned `cardKey: ''` reconciliation in `offer-snapshot-diff.ts` & `offer-sync.service.ts`, 4–5 digit matching + `terms` capture in `offer-page.ts` & `offer-automation.service.ts`, card-scoped `queueFor`, truthful `enrollResults`/`markEnrolled` recording, updated `benefitsync.service.ts` `productOf()`, regenerated `issuer-sites.generated.ts` & `issuer-catalog.spec.ts` |
+| **Extension Multi-Card, Chase Cardlytics & Terms (`OPP-04`, `OPP-06`, `OPP-08`)** | Done | Updated `extension-offers/src/capture.ts` (`pageAddScript` active-card check, multi-issuer button matching, open `shadowRoot` traversal), `actions.ts` (`allFrames: true` + `getJson`), `panel.ts` (persistent `cardFor`, `refreshQueue`, terms preview), rebuilt `extension-offers/dist` via `build.sh` |
+| **ADR-036 Credential Handoff (`OPP-31`)** | Done | Added `PUT /v1/links/:id/credential` in `sync-platform/src/gateway/tenant.controller.ts` & pre-seeded `vaultRefs.credential` consent UX in `connect.controller.ts` (`make sync-copy`, `make sync-check`); wired `LoyaltyCredentialsService.use(..., 'pointwise-sync')` into `LoyaltySyncService.connect()` + `loyaltysync-handoff.spec.ts` |
+| **Certificate Auto-Minting & `SyncResult` Certificates (`OPP-13`)** | Done | Created `backend/src/loyalty/certificate-mint.service.ts` (`CertificateMintService`), wired into `BenefitsService` (`benefits.ts`), `LoyaltyCoreModule`, and `JobsService`; extended `syncResultObservations()` (`loyaltysync-events.ts`) for `detail.benefits` certificates + `certificate-mint.spec.ts` & `loyaltysync-events.spec.ts` |
 
 ## Week 4 — Revenue Activation & Companion (`QUEUED`)
 - Stripe/LemonSqueezy Pro billing (`OPP-02`), referral loop (`OPP-34`), and card/portal affiliates (`OPP-03`, `OPP-07`).

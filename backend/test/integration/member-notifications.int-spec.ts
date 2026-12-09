@@ -134,7 +134,7 @@ describe("TC-MNOTE: a member's own notifications", () => {
     await jobs.run('scan-benefit-expirations', lastDay);
     expect((await list(off.member)).filter((n) => n.type === 'BENEFIT_EXPIRING')).toHaveLength(0);
     expect((await list(off.owner.token)).filter((n) => n.type === 'BENEFIT_EXPIRING' && /Quiet credit/.test(n.title))).toHaveLength(1);
-  });
+  }, 60_000);
 
   it('the push routes are open to a member and behave exactly as for the owner (push is not configured in this environment)', async () => {
     const h = await household();

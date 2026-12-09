@@ -10,6 +10,7 @@ import {
   Injectable,
   Module,
   NotFoundException,
+  Optional,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -47,6 +48,8 @@ import {
 } from "@prisma/client";
 import { AuthUser, CurrentUser } from "../common/decorators";
 import { PrismaService } from "../common/prisma.service";
+import { CertificateMintService } from "../loyalty/certificate-mint.service";
+import { LoyaltyCoreModule } from "../loyalty/loyalty.module";
 import {
   annualValueCents,
   benefitYearSummary,
@@ -265,7 +268,10 @@ export type BenefitView = ReturnType<typeof benefitView>;
 
 @Injectable()
 export class BenefitsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly certMint?: CertificateMintService,
+  ) {}
 
   catalog(cardId?: string) {
     return this.prisma.benefit.findMany({
@@ -412,6 +418,9 @@ export class BenefitsService {
         },
         include: userBenefitInclude,
       });
+      if (created.kind === "CERTIFICATE" && created.enabled) {
+        await this.certMint?.mintForBenefit(created.id).catch(() => 0);
+      }
       return benefitView(created, new Date());
     } catch (e) {
       if ((e as { code?: string }).code === "P2002")
@@ -434,9 +443,9 @@ export class BenefitsService {
     if (!wc) throw new NotFoundException("Wallet card not found");
     if (wc.wallet.userId !== userId)
       throw new ForbiddenException("Not your card");
-    return {
-      added: await BenefitsService.copyTemplates(this.prisma, wc.id, wc.cardId),
-    };
+    const added = await BenefitsService.copyTemplates(this.prisma, wc.id, wc.cardId);
+    if (added > 0) await this.certMint?.mintForWalletCard(wc.id).catch(() => 0);
+    return { added };
   }
 
   static async copyTemplates(
@@ -607,6 +616,7 @@ export class BenefitsController {
 }
 
 @Module({
+  imports: [LoyaltyCoreModule],
   controllers: [BenefitsController],
   providers: [BenefitsService],
   exports: [BenefitsService],

@@ -24,8 +24,20 @@ import { topUpCents } from '../domain/benefitsync-events';
 
 const REL = new Set(['SELF', 'SPOUSE', 'CHILD', 'PARENT', 'BUSINESS_PARTNER']);
 /** BenefitSync issuer codes → PointWise issuer names (the offer account belongs to one). */
-const ISSUER_NAME: Record<string, string> = { AMEX: 'American Express', CHASE: 'Chase', CITI: 'Citi', CAPITAL_ONE: 'Capital One', BOA: 'Bank of America', WELLS_FARGO: 'Wells Fargo', MOCK_ISSUER_WEB: 'Mock Bank', MOCK_ISSUER_API: 'Mock Bank' };
-const productOf = (slug: string) => slug.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+const ISSUER_NAME: Record<string, string> = { AMEX: 'American Express', CHASE: 'Chase', CITI: 'Citi', CAPITAL_ONE: 'Capital One', BOA: 'Bank of America', WELLS_FARGO: 'Wells Fargo', US_BANK: 'U.S. Bank', MOCK_ISSUER_WEB: 'Mock Bank', MOCK_ISSUER_API: 'Mock Bank' };
+const PRODUCT_SLUG_ALIASES: Array<[RegExp, string]> = [
+  [/hilton.*aspire/i, 'HILTON_ASPIRE'],
+  [/marriott.*brilliant/i, 'MARRIOTT_BRILLIANT'],
+  [/amex.*platinum|platinum.*amex|the-platinum-card/i, 'AMEX_PLATINUM'],
+  [/amex.*gold|gold.*amex/i, 'AMEX_GOLD'],
+  [/sapphire.*reserve/i, 'CHASE_SAPPHIRE_RESERVE'],
+  [/strata.*elite/i, 'CITI_STRATA_ELITE'],
+  [/venture.*x\b/i, 'CAPITAL_ONE_VENTURE_X'],
+];
+const productOf = (slug: string) => {
+  for (const [re, code] of PRODUCT_SLUG_ALIASES) if (re.test(slug)) return code;
+  return slug.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+};
 
 @Injectable()
 export class BenefitSyncService {

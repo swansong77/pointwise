@@ -2537,9 +2537,14 @@ model LoyaltyCertificate {
   verification        LoyaltyVerification @default(UNVERIFIED)
   /// structured rules parsed from the restriction text
   conditions          Json?
+  userBenefitId       String?
+  periodKey           String?             @db.VarChar(32)
+  walletCardId        String?
   externalKey         String?
 
+  @@unique([userBenefitId, periodKey])
   @@index([userId, status])
+  @@index([userId, walletCardId])
   @@index([expiresAt])
 }
 
@@ -2879,6 +2884,7 @@ model OfferSnapshotItem {
   percent        Decimal?            @db.Decimal(5, 2)
   points         Int?
   minSpendCents  Int?
+  terms          String?             @db.VarChar(600)
   endsAt         DateTime?
   status         OfferItemStatus     @default(AVAILABLE)
   decision       OfferDecisionState  @default(NEW)

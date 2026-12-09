@@ -24,6 +24,8 @@ export interface PageOffer extends ParsedOffer {
   maxTotalCents: number | null;
   /** false when the page showed only the merchant and expiry (collapsed "Added to Card" items) */
   termsShown: boolean;
+  /** masked raw offer terms text preserved for display & review */
+  terms: string | null;
 }
 
 export interface OfferDiagnostics {
@@ -160,6 +162,7 @@ export function parseOfferPage(text: string, opts: { issuerCode?: string | null;
       maxRedemptions: redemptions ? Number(redemptions[1]) : null,
       maxTotalCents: total ? Math.round(Number(total[1].replace(/,/g, '')) * 100) : null,
       termsShown: reward,
+      terms: terms.length ? maskLine(termsText).slice(0, 600) : null,
     });
   };
 
@@ -196,7 +199,7 @@ export function parseOfferPage(text: string, opts: { issuerCode?: string | null;
       if (one && one.merchantText && !one.issues.some((x) => x !== 'no expiry date') && !PRODUCT.test(l)) {
         flush();
         blocks++;
-        emit({ ...one, merchantText: cleanMerchant(one.merchantText), raw: maskLine(one.raw), enrolled: sectionKind(section, hints) === 'added', section, maxRedemptions: null, maxTotalCents: null, termsShown: true });
+        emit({ ...one, merchantText: cleanMerchant(one.merchantText), raw: maskLine(one.raw), enrolled: sectionKind(section, hints) === 'added', section, maxRedemptions: null, maxTotalCents: null, termsShown: true, terms: maskLine(one.raw).slice(0, 600) });
         continue;
       }
     }

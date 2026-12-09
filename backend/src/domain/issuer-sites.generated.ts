@@ -458,7 +458,7 @@ export const ISSUER_SITES: IssuerSite[] = [
       "usbank.com"
     ],
     "creditsUrl": "https://onlinebanking.usbank.com/digital/servicing/customer-dashboard",
-    "offersUrl": null,
+    "offersUrl": "https://onlinebanking.usbank.com/digital/servicing/offers",
     "termsNote": "U.S. Bank's terms were not reviewed for automated access. Banks often restrict it and may lock an account they think is automated. Turning this on is your decision, for your own account.",
     "prohibited": false,
     "method": "agent"

@@ -45,8 +45,8 @@ describe("issuer catalog (Cards extension)", () => {
     for (const s of ISSUER_SITES.filter((x) => x.prohibited || x.method === "manual")) expect(issuerByCode(s.code)?.scripted).toBe(false);
   });
 
-  it("offers pages come from the recipes (six banks); statements pages fall back to the account page", () => {
-    expect(ISSUER_CATALOG.filter((i) => i.offersUrl).map((i) => i.code).sort()).toEqual(["AMEX", "BOA", "CAPITAL_ONE", "CHASE", "CITI", "WELLS_FARGO"]);
+  it("offers pages come from the recipes (seven banks); statements pages fall back to the account page", () => {
+    expect(ISSUER_CATALOG.filter((i) => i.offersUrl).map((i) => i.code).sort()).toEqual(["AMEX", "BOA", "CAPITAL_ONE", "CHASE", "CITI", "US_BANK", "WELLS_FARGO"]);
     expect(issuerByCode("AMEX")?.statementsUrl).toMatch(/^https:\/\/global\.americanexpress\.com\//);
     expect(issuerByCode("PNC")?.statementsUrl).toBe(issuerByCode("PNC")?.creditsUrl);
     for (const i of ISSUER_CATALOG) for (const u of [i.creditsUrl, i.offersUrl, i.statementsUrl].filter(Boolean)) expect(u).toMatch(/^https:\/\//);

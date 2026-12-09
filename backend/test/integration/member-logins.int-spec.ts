@@ -22,6 +22,7 @@ const cardId = async (slug: string) => (await prisma.creditCard.findUniqueOrThro
 
 beforeAll(async () => {
   app = await createApp();
+  await prisma.loyaltyProgram.upsert({ where: { code: 'T_AIR' }, update: {}, create: { code: 'T_AIR', name: 'Test Air Miles', kind: 'AIRLINE', centsPerPoint: 1.5, policyType: 'ACTIVITY', policyMonths: 18, resetConditions: ['EARN', 'CARD_SPEND', 'TRANSFER'], policySource: 'test', policyVerified: true } });
 });
 afterAll(async () => {
   await app.close();

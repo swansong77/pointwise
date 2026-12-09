@@ -110,6 +110,16 @@ describe('offer snapshot diff', () => {
     expect(r.suspicious).toBe(false);
   });
 
+  it('scopes missing-offer diff to cardScope so syncing card A preserves card B offers', () => {
+    const storedA = stored({ id: 'a1', cardKey: 'card-a', externalId: 'ex-a' });
+    const storedB = stored({ id: 'b1', cardKey: 'card-b', externalId: 'ex-b' });
+    const r = diffInventory([storedA, storedB], [inv({ cardKey: 'card-a', externalId: 'ex-a2' })], NOW, { cardScope: 'card-a' });
+    expect(r.added.map((x) => x.externalId)).toEqual(['ex-a2']);
+    expect(r.removed.map((x) => x.id)).toEqual(['a1']);
+    expect(r.redeemed).toEqual([]);
+    expect(r.expired).toEqual([]);
+  });
+
   it('maps issuer sender domains', () => {
     expect(issuerNameForDomain('welcome.aexp.com')).toBe('American Express');
     expect(issuerNameForDomain('email.CHASE.com')).toBe('Chase');
