@@ -654,6 +654,102 @@
    "page": "https://commons.wikimedia.org/wiki/File:Global_Entry_Logo_Negative.svg",
    "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. The US government Global Entry logo (colour-reversed version, with its tagline). Artwork only; the mark stays the owner's trademark.",
    "retrieved": "2026-11-26"
+  },
+  {
+   "key": "amc-theatres",
+   "asset": "assets/amc-theatres.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:AMC_Theatres_logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "regal",
+   "asset": "assets/regal.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Regal_Cinemas_logo_2018.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "national-car",
+   "asset": "assets/national-car.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:National-Car-Rental-Logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "cathay-pacific",
+   "asset": "assets/cathay-pacific.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Cathay_Pacific_Ltd._logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "korean-air",
+   "asset": "assets/korean-air.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Korean_Air_logo_(Hangul).svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "dunkin",
+   "asset": "assets/dunkin.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Dunkin'_logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "kohls",
+   "asset": "assets/kohls.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Kohl's_logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "ulta-beauty",
+   "asset": "assets/ulta-beauty.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Ulta_Beauty_logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "panera-bread",
+   "asset": "assets/panera-bread.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Panera_Bread_wordmark.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "caesars",
+   "asset": "assets/caesars.png",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Caesars_logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. The SVG uses an element the cleaner refuses (<pattern>), so it was rasterized to a transparent PNG unchanged. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "ibotta",
+   "asset": "assets/ibotta.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:Ibotta_logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
+  },
+  {
+   "key": "retailmenot",
+   "asset": "assets/retailmenot.svg",
+   "source": "wikimedia-commons",
+   "page": "https://commons.wikimedia.org/wiki/File:RetailMeNot_logo.svg",
+   "licence": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+   "retrieved": "2026-12-09"
   }
  ],
  "skipped": [
@@ -672,6 +768,14 @@
   [
    "penfed",
    "No file on Commons."
+  ],
+  [
+   "sonesta",
+   "No free-licence file on Wikimedia Commons; monogram fallback used."
+  ],
+  [
+   "mgm-resorts",
+   "No free-licence file on Wikimedia Commons; monogram fallback used."
   ]
      ]
 }

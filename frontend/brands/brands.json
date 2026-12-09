@@ -62,6 +62,9 @@
   "simple": "discover",
   "aliases": [
    "discover bank"
+  ],
+  "codes": [
+   "DISCOVER_CB"
   ]
  },
  {
@@ -86,10 +89,12 @@
   "kind": "ISSUER",
   "aliases": [
    "capital one miles",
+   "capital one shopping",
    "capitalone"
   ],
   "codes": [
-   "C1_MILES"
+   "C1_MILES",
+   "CAPONE_SHOPPING"
   ]
  },
  {
@@ -362,6 +367,10 @@
   "simple": "lufthansa",
   "aliases": [
    "miles and more"
+  ],
+  "codes": [
+   "LH_MILESMORE",
+   "MILES_AND_MORE"
   ]
  },
  {
@@ -371,6 +380,9 @@
   "simple": "turkishairlines",
   "aliases": [
    "miles and smiles"
+  ],
+  "codes": [
+   "TK_MILESSMILES"
   ]
  },
  {
@@ -667,7 +679,11 @@
   "name": "Best Buy",
   "kind": "MERCHANT",
   "aliases": [
-   "bestbuy"
+   "bestbuy",
+   "my best buy"
+  ],
+  "codes": [
+   "BESTBUY_MYBBY"
   ]
  },
  {
@@ -720,7 +736,8 @@
   "simple": "starbucks",
   "aliases": [],
   "codes": [
-   "SBUX_REWARDS"
+   "SBUX_REWARDS",
+   "STARBUCKS"
   ]
  },
  {
@@ -736,7 +753,12 @@
   "key": "chipotle",
   "name": "Chipotle",
   "kind": "MERCHANT",
-  "aliases": []
+  "aliases": [
+   "chipotle rewards"
+  ],
+  "codes": [
+   "CHIPOTLE_REWARDS"
+  ]
  },
  {
   "key": "walgreens",
@@ -780,7 +802,8 @@
   "simple": "shell",
   "aliases": [],
   "codes": [
-   "SHELL_FUEL"
+   "SHELL_FUEL",
+   "FUEL_REWARDS"
   ]
  },
  {
@@ -851,7 +874,13 @@
   "key": "nordstrom",
   "name": "Nordstrom",
   "kind": "MERCHANT",
-  "aliases": []
+  "aliases": [
+   "nordy club",
+   "the nordy club"
+  ],
+  "codes": [
+   "NORDY_CLUB"
+  ]
  },
  {
   "key": "staples",
@@ -871,7 +900,12 @@
   "key": "sephora",
   "name": "Sephora",
   "kind": "MERCHANT",
-  "aliases": []
+  "aliases": [
+   "beauty insider"
+  ],
+  "codes": [
+   "SEPHORA_BI"
+  ]
  },
  {
   "key": "hertz",
@@ -879,7 +913,8 @@
   "kind": "MERCHANT",
   "aliases": [],
   "codes": [
-   "HERTZ_GOLD"
+   "HERTZ_GOLD",
+   "HERTZ"
   ]
  },
  {
@@ -902,6 +937,9 @@
    "enterprise rent a car",
    "national car rental",
    "alamo"
+  ],
+  "codes": [
+   "ENTERPRISE_PLUS"
   ]
  },
  {
@@ -1387,6 +1425,9 @@
   "aliases": [
    "spirit",
    "free spirit"
+  ],
+  "codes": [
+   "NK_FREESPIRIT"
   ]
  },
  {
@@ -1396,6 +1437,9 @@
   "simple": "iberia",
   "aliases": [
    "iberia plus"
+  ],
+  "codes": [
+   "IB_CLUB"
   ]
  },
  {
@@ -1528,7 +1572,8 @@
    "national emerald club"
   ],
   "codes": [
-   "NATIONAL_EC"
+   "NATIONAL_EC",
+   "NATIONAL"
   ]
  },
  {
@@ -1551,6 +1596,148 @@
   ],
   "codes": [
    "REGAL_CROWN"
+  ]
+ },
+ {
+  "key": "cathay-pacific",
+  "name": "Cathay Pacific",
+  "kind": "AIRLINE",
+  "aliases": [
+   "cathay",
+   "asia miles",
+   "cathay asia miles"
+  ],
+  "codes": [
+   "CX_ASIAMILES"
+  ]
+ },
+ {
+  "key": "korean-air",
+  "name": "Korean Air",
+  "kind": "AIRLINE",
+  "aliases": [
+   "korean air skypass",
+   "skypass"
+  ],
+  "codes": [
+   "KE_SKYPASS"
+  ]
+ },
+ {
+  "key": "sonesta",
+  "name": "Sonesta Hotels",
+  "kind": "HOTEL",
+  "aliases": [
+   "sonesta",
+   "sonesta travel pass"
+  ],
+  "codes": [
+   "SONESTA_TRAVELPASS"
+  ]
+ },
+ {
+  "key": "samsung",
+  "name": "Samsung",
+  "kind": "MERCHANT",
+  "simple": "samsung",
+  "aliases": [
+   "samsung rewards"
+  ],
+  "codes": [
+   "SAMSUNG_REWARDS"
+  ]
+ },
+ {
+  "key": "dunkin",
+  "name": "Dunkin'",
+  "kind": "MERCHANT",
+  "aliases": [
+   "dunkin",
+   "dunkin donuts",
+   "dunkin rewards"
+  ],
+  "codes": [
+   "DUNKIN_REWARDS"
+  ]
+ },
+ {
+  "key": "kohls",
+  "name": "Kohl's",
+  "kind": "MERCHANT",
+  "aliases": [
+   "kohls",
+   "kohls rewards",
+   "kohl s rewards"
+  ],
+  "codes": [
+   "KOHLS_REWARDS"
+  ]
+ },
+ {
+  "key": "ulta-beauty",
+  "name": "Ulta Beauty",
+  "kind": "MERCHANT",
+  "aliases": [
+   "ulta",
+   "ulta beauty rewards"
+  ],
+  "codes": [
+   "ULTA_REWARDS"
+  ]
+ },
+ {
+  "key": "panera-bread",
+  "name": "Panera Bread",
+  "kind": "MERCHANT",
+  "aliases": [
+   "panera",
+   "mypanera",
+   "my panera"
+  ],
+  "codes": [
+   "PANERA_MYPANERA"
+  ]
+ },
+ {
+  "key": "caesars",
+  "name": "Caesars Rewards",
+  "kind": "MERCHANT",
+  "aliases": [
+   "caesars",
+   "caesars entertainment"
+  ],
+  "codes": [
+   "CAESARS_REWARDS"
+  ]
+ },
+ {
+  "key": "mgm-resorts",
+  "name": "MGM Rewards",
+  "kind": "MERCHANT",
+  "aliases": [
+   "mgm",
+   "mgm resorts"
+  ],
+  "codes": [
+   "MGM_REWARDS"
+  ]
+ },
+ {
+  "key": "ibotta",
+  "name": "Ibotta",
+  "kind": "SHOPPING",
+  "aliases": [],
+  "codes": [
+   "IBOTTA"
+  ]
+ },
+ {
+  "key": "retailmenot",
+  "name": "RetailMeNot",
+  "kind": "SHOPPING",
+  "aliases": [],
+  "codes": [
+   "RETAILMENOT"
   ]
  }
 ]

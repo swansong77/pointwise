@@ -138,8 +138,18 @@
       "kind": "ENTERTAINMENT"
     },
     {
+      "code": "AMEX_MR",
+      "name": "American Express Membership Rewards",
+      "kind": "BANK"
+    },
+    {
       "code": "AS_MILEAGEPLAN",
       "name": "Alaska Mileage Plan",
+      "kind": "AIRLINE"
+    },
+    {
+      "code": "AV_LIFEMILES",
+      "name": "Avianca LifeMiles",
       "kind": "AIRLINE"
     },
     {
@@ -158,6 +168,21 @@
       "kind": "AIRLINE"
     },
     {
+      "code": "BESTBUY_MYBBY",
+      "name": "My Best Buy",
+      "kind": "OTHER"
+    },
+    {
+      "code": "BILT_POINTS",
+      "name": "Bilt Rewards",
+      "kind": "BANK"
+    },
+    {
+      "code": "BOA_POINTS",
+      "name": "Bank of America Rewards",
+      "kind": "BANK"
+    },
+    {
       "code": "BPME_REWARDS",
       "name": "BPme Rewards",
       "kind": "GAS"
@@ -168,14 +193,44 @@
       "kind": "HOTEL"
     },
     {
+      "code": "C1_MILES",
+      "name": "Capital One Miles",
+      "kind": "BANK"
+    },
+    {
+      "code": "CAESARS_REWARDS",
+      "name": "Caesars Rewards",
+      "kind": "OTHER"
+    },
+    {
+      "code": "CAPONE_SHOPPING",
+      "name": "Capital One Shopping",
+      "kind": "OTHER"
+    },
+    {
       "code": "CASINO_PROGRAM",
       "name": "Casino rewards (other)",
       "kind": "CASINO"
     },
     {
+      "code": "CHASE_UR",
+      "name": "Chase Ultimate Rewards",
+      "kind": "BANK"
+    },
+    {
+      "code": "CHIPOTLE_REWARDS",
+      "name": "Chipotle Rewards",
+      "kind": "OTHER"
+    },
+    {
       "code": "CHOICE_PRIV",
       "name": "Choice Privileges",
       "kind": "HOTEL"
+    },
+    {
+      "code": "CITI_TYP",
+      "name": "Citi ThankYou Rewards",
+      "kind": "BANK"
     },
     {
       "code": "CRUISE_PROGRAM",
@@ -188,9 +243,19 @@
       "kind": "MERCHANT"
     },
     {
+      "code": "CX_ASIAMILES",
+      "name": "Cathay Asia Miles",
+      "kind": "AIRLINE"
+    },
+    {
       "code": "DINING_PROGRAM",
       "name": "Dining rewards program (other)",
       "kind": "DINING"
+    },
+    {
+      "code": "DISCOVER_CB",
+      "name": "Discover Cashback Bonus",
+      "kind": "BANK"
     },
     {
       "code": "DL_SKYMILES",
@@ -198,9 +263,19 @@
       "kind": "AIRLINE"
     },
     {
+      "code": "DUNKIN_REWARDS",
+      "name": "Dunkin' Rewards",
+      "kind": "OTHER"
+    },
+    {
       "code": "EK_SKYWARDS",
       "name": "Emirates Skywards",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "ENTERPRISE_PLUS",
+      "name": "Enterprise Plus",
+      "kind": "OTHER"
     },
     {
       "code": "ENTERTAINMENT_PROGRAM",
@@ -213,6 +288,16 @@
       "kind": "AIRLINE"
     },
     {
+      "code": "F9_FRONTIER",
+      "name": "Frontier Miles",
+      "kind": "AIRLINE"
+    },
+    {
+      "code": "FUEL_REWARDS",
+      "name": "Shell Fuel Rewards",
+      "kind": "OTHER"
+    },
+    {
       "code": "GAS_PROGRAM",
       "name": "Gas rewards (other)",
       "kind": "GAS"
@@ -221,6 +306,11 @@
       "code": "HA_HAWAIIANMILES",
       "name": "HawaiianMiles",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "HERTZ",
+      "name": "Hertz Gold Plus Rewards",
+      "kind": "OTHER"
     },
     {
       "code": "HERTZ_GOLD",
@@ -233,14 +323,39 @@
       "kind": "HOTEL"
     },
     {
+      "code": "IB_CLUB",
+      "name": "Iberia Club",
+      "kind": "AIRLINE"
+    },
+    {
+      "code": "IBOTTA",
+      "name": "Ibotta",
+      "kind": "OTHER"
+    },
+    {
       "code": "IHG_ONE",
       "name": "IHG One Rewards",
       "kind": "HOTEL"
     },
     {
+      "code": "KE_SKYPASS",
+      "name": "Korean Air SKYPASS",
+      "kind": "AIRLINE"
+    },
+    {
+      "code": "KOHLS_REWARDS",
+      "name": "Kohl's Rewards",
+      "kind": "OTHER"
+    },
+    {
       "code": "KROGER_REWARDS",
       "name": "Kroger Rewards",
       "kind": "MERCHANT"
+    },
+    {
+      "code": "LH_MILESMORE",
+      "name": "Lufthansa Miles & More",
+      "kind": "AIRLINE"
     },
     {
       "code": "MAR_BONVOY",
@@ -253,9 +368,44 @@
       "kind": "MERCHANT"
     },
     {
+      "code": "MGM_REWARDS",
+      "name": "MGM Rewards",
+      "kind": "OTHER"
+    },
+    {
+      "code": "NATIONAL",
+      "name": "National Emerald Club",
+      "kind": "OTHER"
+    },
+    {
       "code": "NATIONAL_EC",
       "name": "National Emerald Club",
       "kind": "RENTAL_CAR"
+    },
+    {
+      "code": "NFCU_POINTS",
+      "name": "Navy Federal Rewards",
+      "kind": "BANK"
+    },
+    {
+      "code": "NH_ANA",
+      "name": "ANA Mileage Club",
+      "kind": "AIRLINE"
+    },
+    {
+      "code": "NK_FREESPIRIT",
+      "name": "Spirit Free Spirit",
+      "kind": "AIRLINE"
+    },
+    {
+      "code": "NORDY_CLUB",
+      "name": "Nordstrom Nordy Club",
+      "kind": "OTHER"
+    },
+    {
+      "code": "PANERA_MYPANERA",
+      "name": "MyPanera",
+      "kind": "OTHER"
     },
     {
       "code": "PAYPAL_REWARDS",
@@ -263,9 +413,19 @@
       "kind": "MERCHANT"
     },
     {
+      "code": "PENFED_POINTS",
+      "name": "PenFed Rewards",
+      "kind": "BANK"
+    },
+    {
       "code": "QR_PRIVILEGE",
       "name": "Qatar Privilege Club",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "RADISSON_REWARDS",
+      "name": "Radisson Rewards",
+      "kind": "HOTEL"
     },
     {
       "code": "RAKUTEN",
@@ -288,9 +448,24 @@
       "kind": "RETAIL"
     },
     {
+      "code": "RETAILMENOT",
+      "name": "RetailMeNot",
+      "kind": "OTHER"
+    },
+    {
+      "code": "SAMSUNG_REWARDS",
+      "name": "Samsung Rewards",
+      "kind": "OTHER"
+    },
+    {
       "code": "SBUX_REWARDS",
       "name": "Starbucks Rewards",
       "kind": "MERCHANT"
+    },
+    {
+      "code": "SEPHORA_BI",
+      "name": "Sephora Beauty Insider",
+      "kind": "OTHER"
     },
     {
       "code": "SHELL_FUEL",
@@ -303,9 +478,19 @@
       "kind": "SHOPPING"
     },
     {
+      "code": "SONESTA_TRAVELPASS",
+      "name": "Sonesta Travel Pass",
+      "kind": "HOTEL"
+    },
+    {
       "code": "SQ_KRISFLYER",
       "name": "Singapore KrisFlyer",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "STARBUCKS",
+      "name": "Starbucks Rewards",
+      "kind": "OTHER"
     },
     {
       "code": "TARGET_CIRCLE",
@@ -313,9 +498,29 @@
       "kind": "MERCHANT"
     },
     {
+      "code": "TK_MILESSMILES",
+      "name": "Turkish Airlines Miles&Smiles",
+      "kind": "AIRLINE"
+    },
+    {
+      "code": "TOPCASHBACK",
+      "name": "TopCashback",
+      "kind": "OTHER"
+    },
+    {
       "code": "UA_MILEAGEPLUS",
       "name": "United MileagePlus",
       "kind": "AIRLINE"
+    },
+    {
+      "code": "ULTA_REWARDS",
+      "name": "Ulta Beauty Rewards",
+      "kind": "OTHER"
+    },
+    {
+      "code": "USB_REWARDS",
+      "name": "US Bank Rewards",
+      "kind": "BANK"
     },
     {
       "code": "VS_FLYINGCLUB",
@@ -331,6 +536,11 @@
       "code": "WALMART_REWARDS",
       "name": "Walmart Rewards",
       "kind": "MERCHANT"
+    },
+    {
+      "code": "WF_REWARDS",
+      "name": "Wells Fargo Rewards",
+      "kind": "BANK"
     },
     {
       "code": "WN_RAPIDREWARDS",

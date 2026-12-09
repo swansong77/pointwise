@@ -5,7 +5,7 @@
     "title": "American Express",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "chase": {
     "file": "chase.svg",
@@ -13,7 +13,7 @@
     "title": "Chase",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "bank-of-america": {
     "file": "bank-of-america.svg",
@@ -21,7 +21,7 @@
     "title": "Bank of America",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "wells-fargo": {
     "file": "wells-fargo.svg",
@@ -29,7 +29,7 @@
     "title": "Wells Fargo",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "discover": {
     "file": "discover.svg",
@@ -37,7 +37,7 @@
     "title": "Discover",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "visa": {
     "file": "visa.svg",
@@ -45,7 +45,7 @@
     "title": "Visa",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "mastercard": {
     "file": "mastercard.svg",
@@ -53,7 +53,7 @@
     "title": "MasterCard",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "american-airlines": {
     "file": "american-airlines.svg",
@@ -61,7 +61,7 @@
     "title": "American Airlines",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "united": {
     "file": "united.svg",
@@ -69,7 +69,7 @@
     "title": "United Airlines",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "delta": {
     "file": "delta.svg",
@@ -77,7 +77,7 @@
     "title": "Delta",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "southwest": {
     "file": "southwest.svg",
@@ -85,7 +85,7 @@
     "title": "Southwest Airlines",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "jetblue": {
     "file": "jetblue.svg",
@@ -93,7 +93,7 @@
     "title": "JetBlue",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "air-canada": {
     "file": "air-canada.svg",
@@ -101,7 +101,7 @@
     "title": "Air Canada",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "british-airways": {
     "file": "british-airways.svg",
@@ -109,7 +109,7 @@
     "title": "British Airways",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "virgin-atlantic": {
     "file": "virgin-atlantic.svg",
@@ -117,7 +117,7 @@
     "title": "Virgin Atlantic",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "flying-blue": {
     "file": "flying-blue.svg",
@@ -125,7 +125,7 @@
     "title": "Air France",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "singapore-airlines": {
     "file": "singapore-airlines.svg",
@@ -133,7 +133,7 @@
     "title": "Singapore Airlines",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "qatar-airways": {
     "file": "qatar-airways.svg",
@@ -141,7 +141,7 @@
     "title": "Qatar Airways",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "emirates": {
     "file": "emirates.svg",
@@ -149,7 +149,7 @@
     "title": "Emirates",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "etihad": {
     "file": "etihad.svg",
@@ -157,7 +157,7 @@
     "title": "Etihad Airways",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "lufthansa": {
     "file": "lufthansa.svg",
@@ -165,7 +165,7 @@
     "title": "Lufthansa",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "turkish-airlines": {
     "file": "turkish-airlines.svg",
@@ -173,7 +173,7 @@
     "title": "Turkish Airlines",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "qantas": {
     "file": "qantas.svg",
@@ -181,7 +181,7 @@
     "title": "Qantas",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "ana": {
     "file": "ana.svg",
@@ -189,7 +189,7 @@
     "title": "ANA",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "japan-airlines": {
     "file": "japan-airlines.svg",
@@ -197,7 +197,7 @@
     "title": "Japan Airlines",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "aeromexico": {
     "file": "aeromexico.svg",
@@ -205,7 +205,7 @@
     "title": "Aeroméxico",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "marriott": {
     "file": "marriott.svg",
@@ -213,7 +213,7 @@
     "title": "Marriott",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "hilton": {
     "file": "hilton.svg",
@@ -221,7 +221,7 @@
     "title": "Hilton",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "airbnb": {
     "file": "airbnb.svg",
@@ -229,7 +229,7 @@
     "title": "Airbnb",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "expedia": {
     "file": "expedia.svg",
@@ -237,7 +237,7 @@
     "title": "Expedia",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "rakuten": {
     "file": "rakuten.svg",
@@ -245,7 +245,7 @@
     "title": "Rakuten",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "paypal": {
     "file": "paypal.svg",
@@ -253,7 +253,7 @@
     "title": "PayPal",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "uber": {
     "file": "uber.svg",
@@ -261,7 +261,7 @@
     "title": "Uber",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "lyft": {
     "file": "lyft.svg",
@@ -269,7 +269,7 @@
     "title": "Lyft",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "doordash": {
     "file": "doordash.svg",
@@ -277,7 +277,7 @@
     "title": "DoorDash",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "instacart": {
     "file": "instacart.svg",
@@ -285,7 +285,7 @@
     "title": "Instacart",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "target": {
     "file": "target.svg",
@@ -293,7 +293,7 @@
     "title": "Target",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "apple": {
     "file": "apple.svg",
@@ -301,7 +301,7 @@
     "title": "Apple",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "google": {
     "file": "google.svg",
@@ -309,7 +309,7 @@
     "title": "Google",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "netflix": {
     "file": "netflix.svg",
@@ -317,7 +317,7 @@
     "title": "Netflix",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "spotify": {
     "file": "spotify.svg",
@@ -325,7 +325,7 @@
     "title": "Spotify",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "starbucks": {
     "file": "starbucks.svg",
@@ -333,7 +333,7 @@
     "title": "Starbucks",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "mcdonalds": {
     "file": "mcdonalds.svg",
@@ -341,7 +341,7 @@
     "title": "McDonald's",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "shell": {
     "file": "shell.svg",
@@ -349,7 +349,7 @@
     "title": "Shell",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "verizon": {
     "file": "verizon.svg",
@@ -357,7 +357,7 @@
     "title": "Verizon",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "peloton": {
     "file": "peloton.svg",
@@ -365,7 +365,7 @@
     "title": "Peloton",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "macys": {
     "file": "macys.svg",
@@ -373,7 +373,7 @@
     "title": "Macy's",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "gmail": {
     "file": "gmail.svg",
@@ -381,7 +381,7 @@
     "title": "Gmail",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "anthropic": {
     "file": "anthropic.svg",
@@ -389,7 +389,7 @@
     "title": "Anthropic",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "gemini": {
     "file": "gemini.svg",
@@ -397,7 +397,7 @@
     "title": "Google Gemini",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "ollama": {
     "file": "ollama.svg",
@@ -405,7 +405,7 @@
     "title": "Ollama",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "openrouter": {
     "file": "openrouter.svg",
@@ -413,7 +413,7 @@
     "title": "OpenRouter",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "barclays": {
     "file": "barclays.svg",
@@ -421,7 +421,7 @@
     "title": "Barclays",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "goldman-sachs": {
     "file": "goldman-sachs.svg",
@@ -429,7 +429,7 @@
     "title": "Goldman Sachs",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "robinhood": {
     "file": "robinhood.svg",
@@ -437,7 +437,7 @@
     "title": "Robinhood",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "iberia": {
     "file": "iberia.svg",
@@ -445,7 +445,7 @@
     "title": "Iberia",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "avianca": {
     "file": "avianca.svg",
@@ -453,7 +453,7 @@
     "title": "avianca",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "norwegian": {
     "file": "norwegian.svg",
@@ -461,7 +461,7 @@
     "title": "Norwegian",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
   },
   "air-india": {
     "file": "air-india.svg",
@@ -469,7 +469,15 @@
     "title": "Air India",
     "source": "simple-icons",
     "license": "CC0-1.0",
-    "version": "16.38.1"
+    "version": "16.40.0"
+  },
+  "samsung": {
+    "file": "samsung.svg",
+    "hex": "#1428A0",
+    "title": "Samsung",
+    "source": "simple-icons",
+    "license": "CC0-1.0",
+    "version": "16.40.0"
   },
   "capital-one": {
     "file": "capital-one.svg",
@@ -1225,5 +1233,113 @@
     "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. The US government Global Entry logo (colour-reversed version, with its tagline). Artwork only; the mark stays the owner's trademark.",
     "url": "https://commons.wikimedia.org/wiki/File:Global_Entry_Logo_Negative.svg",
     "retrieved": "2026-11-26"
+  },
+  "amc-theatres": {
+    "file": "amc-theatres.svg",
+    "hex": null,
+    "title": "AMC Theatres",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:AMC_Theatres_logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "regal": {
+    "file": "regal.svg",
+    "hex": null,
+    "title": "Regal Cinemas",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Regal_Cinemas_logo_2018.svg",
+    "retrieved": "2026-12-09"
+  },
+  "national-car": {
+    "file": "national-car.svg",
+    "hex": null,
+    "title": "National Car Rental",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:National-Car-Rental-Logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "cathay-pacific": {
+    "file": "cathay-pacific.svg",
+    "hex": null,
+    "title": "Cathay Pacific",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Cathay_Pacific_Ltd._logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "korean-air": {
+    "file": "korean-air.svg",
+    "hex": null,
+    "title": "Korean Air",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Korean_Air_logo_(Hangul).svg",
+    "retrieved": "2026-12-09"
+  },
+  "dunkin": {
+    "file": "dunkin.svg",
+    "hex": null,
+    "title": "Dunkin'",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Dunkin'_logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "kohls": {
+    "file": "kohls.svg",
+    "hex": null,
+    "title": "Kohl's",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Kohl's_logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "ulta-beauty": {
+    "file": "ulta-beauty.svg",
+    "hex": null,
+    "title": "Ulta Beauty",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Ulta_Beauty_logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "panera-bread": {
+    "file": "panera-bread.svg",
+    "hex": null,
+    "title": "Panera Bread",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Panera_Bread_wordmark.svg",
+    "retrieved": "2026-12-09"
+  },
+  "caesars": {
+    "file": "caesars.png",
+    "hex": null,
+    "title": "Caesars Rewards",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. The SVG uses an element the cleaner refuses (<pattern>), so it was rasterized to a transparent PNG unchanged. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Caesars_logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "ibotta": {
+    "file": "ibotta.svg",
+    "hex": null,
+    "title": "Ibotta",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:Ibotta_logo.svg",
+    "retrieved": "2026-12-09"
+  },
+  "retailmenot": {
+    "file": "retailmenot.svg",
+    "hex": null,
+    "title": "RetailMeNot",
+    "source": "wikimedia-commons",
+    "license": "Commons licence metadata: \"Public domain\"; restriction tag: none stated. Artwork only; the mark stays the owner's trademark.",
+    "url": "https://commons.wikimedia.org/wiki/File:RetailMeNot_logo.svg",
+    "retrieved": "2026-12-09"
   }
 }
