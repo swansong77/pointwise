@@ -28,7 +28,7 @@ export async function takeSharedFiles(now = Date.now()): Promise<SharedFiles> {
         continue;
       }
       const name = decodeURIComponent(res.headers.get('X-File-Name') ?? 'statement');
-      out.files.push(new File([await res.blob()], name, { type: res.headers.get('Content-Type') ?? '' }));
+      out.files.push(new File([await res.arrayBuffer()], name, { type: res.headers.get('Content-Type') ?? '' }));
     }
   } catch {
     /* storage unavailable */

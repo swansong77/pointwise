@@ -107,8 +107,10 @@ export interface MerchantDashboard {
   daysToNextExpiry: number | null;
 }
 
-/** "Nov 2026" from "2026-11" */
+/** "Nov ’26" from "2026-11" (deterministic across macOS and Linux ICU builds). */
 export function monthLabel(ym: string): string {
   const [y, m] = ym.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+  const mon = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  const yy = String(y).slice(-2).padStart(2, '0');
+  return `${mon} ’${yy}`;
 }
