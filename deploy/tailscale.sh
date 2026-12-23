@@ -30,6 +30,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -f "$PW_ENV_FILE" ] || die "No settings file ($PW_ENV_FILE). Install first: bash deploy/install.sh --tailscale"
+use_folder_env
 check_docker
 KEYS="PW_PUBLIC_URL PW_SITE_ADDRESS PW_BIND_PREFIX PW_HTTP_PORT PW_HTTPS_PORT VAPID_SUBJECT PW_CADDYFILE PW_TAILSCALE_HOST"
 

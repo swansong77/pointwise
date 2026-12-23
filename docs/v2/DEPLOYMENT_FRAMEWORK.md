@@ -43,10 +43,16 @@ DEPLOY_BRANCH=pointwise-v2 ./deploy.sh      # Env-var override
 ./deploy.sh --branch develop --env staging  # Explicit branch + environment
 ```
 
+> **Updated 2026-12-23.** One folder is one environment. A folder is production unless its settings file says
+> `PW_ENVIRONMENT=<name>`; a staging or preview deploy is refused there. Production takes `main`, a branch merged into it, the
+> branch its `.env` names in `PW_DEPLOY_BRANCH`, or anything with `--allow-unmerged`. Where the older text below differs, this and
+> `deploy/tests/test-branch-safety.sh` hold.
+
 ### Branch Resolution Priority Order
 1. **Explicit CLI parameter:** Positional `<branch>` argument or `--branch <name>`.
 2. **Environment variable:** `DEPLOY_BRANCH`.
-3. **Default branch:** `main`.
+3. **Settings file:** `PW_DEPLOY_BRANCH`.
+4. **Default branch:** `main` (refused when the folder is on another branch, so a server is never switched by accident).
 
 ### Deterministic Environment, Compose Project & DB Derivation (`deploy/lib.sh`)
 
@@ -58,7 +64,8 @@ DEPLOY_BRANCH=pointwise-v2 ./deploy.sh      # Env-var override
 | `feature/<name>` | `preview-<slug>` | `pointwise-preview-<slug>` | `pointwise_preview_<slug>`, ... |
 
 - For `prod` (`main`), every default matches existing production installations byte-for-byte (`pointwise-prod`, `pointwise`/`loyaltysync`/`benefitsync`, `.env`).
-- Env file resolution for non-prod environments checks `.env.<env>`, `deploy/env/<env>.env`, and falls back to `PW_ENV_FILE` / `.env` when explicitly isolated per workspace directory.
+- A non-prod environment uses a `.env` with `PW_ENVIRONMENT`, `.env.<env>` or `deploy/env/<env>.env`; never production's `.env`.
+- Images are named `pointwise/<service>:<env>`. Branches other than `feature/<name>`, and names over 40 characters, get a checksum so two never share an environment.
 
 ---
 
@@ -78,7 +85,7 @@ flowchart LR
 ```
 
 1. **Schema & Sync Parity:** `deploy/check-migrations.sh` runs `npx prisma validate` across `backend`, `loyaltysync`, and `benefitsync` plus `diff -u backend/prisma/schema.prisma database/schema.prisma` before building or pulling containers.
-2. **Pre-Deploy Migration Status & Drift Detection:** When Postgres is reachable, runs `npx prisma migrate status` and rejects deployments if a migration previously failed (`Following migration have failed`) or if the database has applied migrations absent from the checked-out branch (`not found in migrations directory` — preventing accidental downgrade onto a mutated DB).
+2. **Pre-Deploy Migration Status & Drift Detection:** When Postgres is reachable, compares `_prisma_migrations` of all three databases with the checked-out migrations (`prisma migrate status` calls a database that is ahead "up to date") and rejects deployments if a migration previously failed (`Following migration have failed`) or if the database has applied migrations absent from the checked-out branch (`not found in migrations directory` — preventing accidental downgrade onto a mutated DB).
 3. **Destructive Change Warnings:** Scans newly pending `.sql` migrations for `DROP TABLE`, `DROP COLUMN`, or `TRUNCATE` and prints a loud pre-deploy warning requiring a verified backup (`BACKUP_PASSPHRASE`).
 4. **Hardened Container Bootstrapping (`backend/docker/entrypoint.sh` & `backend/scripts/ensure-db.js`):** Ensures isolated `PW_DB_NAME` exists before running `prisma validate` and `prisma migrate deploy`.
 
@@ -104,7 +111,7 @@ Every deploy records `.pointwise-commit` (previous SHA), `.pw-previous-branch` (
 1. **Application Rollback (Automatic on Unhealthy Start):** `deploy/deploy.sh` restores `:rollback` tags across `backend`, `frontend`, `loyaltysync`, `benefitsync` (`--no-deps` / `up -d`) and verifies health.
 2. **Migration Rollback:**
    - **Forward-fix preferred** in production.
-   - If an irreversible or breaking migration ran before health failure, restore the pre-deploy encrypted snapshot created automatically at `./backups/<timestamp>.pwbackup` via `bash deploy/restore.sh backups/<file>` (tested end-to-end with `bash docker/migrate/rehearse.sh`).
+   - If an irreversible or breaking migration ran before health failure, restore the pre-deploy encrypted snapshot created automatically at `./backups/<timestamp>.pwbackup` via `bash deploy/restore.sh --target <env> backups/<file>` (tested end-to-end with `bash docker/migrate/rehearse.sh`).
 3. **Configuration Rollback:** Because `.env` files are never overwritten by git pulls and live outside `git archive`, restoring `.pointwise-commit` / checking out the prior commit restores Compose and app config immediately.
 
 ---

@@ -23,9 +23,18 @@ pw_compose() {
     -f "$PW_COMPOSE_FILE" "$@"
 }
 
-# ── branch-aware environment resolution ────────────────────────────────────────
+# ── branches and environments ──────────────────────────────────────────────────
+# One folder holds one environment: its code, its settings file, its Docker project, its databases and its image names.
+# A folder is production unless its settings file says PW_ENVIRONMENT=<name> (docs/v2/DEPLOYMENT_FRAMEWORK.md).
+
+# Only plain names: a branch ends up in shell commands here, over SSH and in CI.
+valid_branch_name() {
+  printf '%s' "${1:-}" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' || return 1
+  case "$1" in *..*|*//*|*/|*.|*.lock|*/.*) return 1 ;; esac
+}
 
 # Branch resolution priority: 1) CLI argument, 2) DEPLOY_BRANCH env var, 3) main.
+# (deploy.sh asks the settings file's PW_DEPLOY_BRANCH before falling back to main.)
 resolve_deploy_branch() {
   local cli="${1:-}"
   if [ -n "$cli" ]; then
@@ -37,17 +46,28 @@ resolve_deploy_branch() {
   fi
 }
 
+# A short name for a branch. feature/<name> gives <name>; any branch whose name does not survive that (other prefixes, capitals,
+# more than 40 characters) gets a checksum, so two branches never share an environment.
 sanitize_slug() {
-  local s
-  s="$(printf '%s' "${1:-}" | sed -E 's#^origin/##; s#^refs/heads/##; s#^feature/##' | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//' | cut -c1-40 | sed -E 's/-+$//')"
-  [ -n "$s" ] || s="branch"
-  printf '%s' "$s"
+  local full s
+  full="$(printf '%s' "${1:-}" | sed -E 's#^origin/##; s#^refs/heads/##')"
+  s="$(printf '%s' "$full" | sed -E 's#^feature/##' | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')"
+  if [ "$full" != "feature/$s" ] || [ "${#s}" -gt 40 ]; then
+    s="$(printf '%s' "$s" | cut -c1-31 | sed -E 's/-+$//')-$(printf '%08x' "$(printf '%s' "$full" | cksum | cut -d' ' -f1)")"
+  fi
+  printf '%s' "${s#-}"
 }
 
 resolve_env_name() {
-  local branch="${1:-main}" explicit="${2:-}"
+  local branch="${1:-main}" explicit="${2:-}" e
   if [ -n "$explicit" ]; then
-    printf '%s' "$(printf '%s' "$explicit" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//')"
+    e="$(printf '%s' "$explicit" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//')"
+    case "$e" in
+      "") die "Not an environment name: $explicit" ;;
+      production) e=prod ;;
+    esac
+    [ "${#e}" -le 48 ] || die "The environment name is too long (48 characters at most): $e"
+    printf '%s' "$e"
     return 0
   fi
   case "$branch" in
@@ -58,33 +78,68 @@ resolve_env_name() {
   esac
 }
 
-# Derives isolated Compose project, Postgres DB names, and env file path for any environment while keeping
-# prod (`main`) 100% backward-compatible with existing single-server setups.
+# The environment this folder (or an explicitly chosen settings file) belongs to; "" when it has no settings yet.
+folder_env() {
+  local dir="${PW_DEPLOY_DIR:-$PW_ROOT}" own
+  if [ -f "$dir/.pw-production" ]; then printf 'prod'; return 0; fi
+  own="$(env_get PW_ENVIRONMENT)"
+  if [ -n "$own" ]; then resolve_env_name "" "$own"
+  elif [ -f "$PW_ENV_FILE" ] && [ "$(basename "$PW_ENV_FILE")" = .env ]; then printf 'prod'
+  fi
+}
+
+# Sets the Compose project, database names, image names and settings file of an environment. A value already in the environment
+# wins, then the settings file, then the default. prod keeps the names existing servers have.
 configure_env_isolation() {
-  local branch="${1:-main}" explicit_env="${2:-}" env_file_explicit="${3:-0}"
+  local branch="${1:-main}" explicit_env="${2:-}" env_file_explicit="${3:-0}" suffix="" project=pointwise-prod svc var
   PW_BRANCH="$branch"
   PW_ENV_NAME="$(resolve_env_name "$branch" "$explicit_env")"
-  if [ "$PW_ENV_NAME" = "prod" ]; then
-    COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-pointwise-prod}"
-    PW_DB_NAME="${PW_DB_NAME:-pointwise}"
-    LS_DB_NAME="${LS_DB_NAME:-loyaltysync}"
-    BS_DB_NAME="${BS_DB_NAME:-benefitsync}"
-  else
-    local db_suffix
-    db_suffix="$(printf '%s' "$PW_ENV_NAME" | tr '-' '_' | cut -c1-32)"
-    COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-pointwise-${PW_ENV_NAME}}"
-    PW_DB_NAME="${PW_DB_NAME:-pointwise_${db_suffix}}"
-    LS_DB_NAME="${LS_DB_NAME:-loyaltysync_${db_suffix}}"
-    BS_DB_NAME="${BS_DB_NAME:-benefitsync_${db_suffix}}"
-    if [ "$env_file_explicit" != "1" ]; then
-      if [ -f "$PW_ROOT/.env.$PW_ENV_NAME" ]; then
-        PW_ENV_FILE="$PW_ROOT/.env.$PW_ENV_NAME"
-      elif [ -f "$PW_ROOT/deploy/env/$PW_ENV_NAME.env" ]; then
-        PW_ENV_FILE="$PW_ROOT/deploy/env/$PW_ENV_NAME.env"
-      fi
+  if [ "$PW_ENV_NAME" != "prod" ]; then
+    suffix="_$(printf '%s' "$PW_ENV_NAME" | tr '-' '_')"
+    project="pointwise-${PW_ENV_NAME}"
+    if [ "$env_file_explicit" != "1" ] && [ "$(env_get PW_ENVIRONMENT)" = "" ]; then
+      # never production's .env: without a file of its own the deploy stops
+      if [ -f "$PW_ROOT/deploy/env/$PW_ENV_NAME.env" ]; then PW_ENV_FILE="$PW_ROOT/deploy/env/$PW_ENV_NAME.env"
+      else PW_ENV_FILE="$PW_ROOT/.env.$PW_ENV_NAME"; fi
     fi
   fi
+  setting() { local v="${!1:-}"; [ -n "$v" ] || v="$(env_get "$1")"; printf '%s' "${v:-$2}"; }
+  COMPOSE_PROJECT_NAME="$(setting COMPOSE_PROJECT_NAME "$project")"
+  PW_DB_NAME="$(setting PW_DB_NAME "pointwise$suffix")"
+  LS_DB_NAME="$(setting LS_DB_NAME "loyaltysync$suffix")"
+  BS_DB_NAME="$(setting BS_DB_NAME "benefitsync$suffix")"
+  # images built here are named after the environment, so building a preview cannot replace what production restarts with
+  for svc in backend frontend loyaltysync benefitsync; do
+    var="$(image_var "$svc")"
+    export "$var=$(setting "$var" "pointwise/$svc:$PW_ENV_NAME")"
+  done
   export PW_BRANCH PW_ENV_NAME COMPOSE_PROJECT_NAME PW_ENV_FILE PW_DB_NAME LS_DB_NAME BS_DB_NAME
+}
+
+# backend → PW_BACKEND_IMAGE
+image_var() { printf 'PW_%s_IMAGE' "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"; }
+
+# For the scripts that work on what is installed here (backup, restore, administrators, address): this folder's environment.
+# With a name, stops unless this folder is that environment.
+use_folder_env() {
+  local want="${1:-}" have f found=""
+  if [ ! -f "$PW_ENV_FILE" ]; then
+    # a preview folder may keep its settings as .env.<name>
+    for f in "$PW_ROOT"/.env.staging "$PW_ROOT"/.env.preview-*; do
+      [ -f "$f" ] || continue
+      [ -z "$found" ] || die "This folder has several settings files; choose one with PW_ENV_FILE=..."
+      found="$f"
+    done
+    [ -n "$found" ] || die "No settings file at $PW_ENV_FILE. Run deploy/install.sh first."
+    PW_ENV_FILE="$found"
+  fi
+  have="$(folder_env)"
+  [ -n "$have" ] || case "$(basename "$PW_ENV_FILE")" in .env.staging|.env.preview-*) have="$(basename "$PW_ENV_FILE")"; have="${have#.env.}" ;; *) have=prod ;; esac
+  if [ -n "$want" ]; then
+    want="$(resolve_env_name "" "$want")"
+    [ "$want" = "$have" ] || die "This folder ($PW_ROOT) is '$have', not '$want'. Run this in the folder of '$want'."
+  fi
+  configure_env_isolation "$(env_get PW_DEPLOY_BRANCH)" "$have" 1
 }
 
 # the value of KEY in the settings file ("" when absent); quotes are removed. Always succeeds, so X="$(env_get KEY)" is safe

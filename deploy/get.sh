@@ -129,8 +129,11 @@ has --yes || has --help || ARGS+=(--yes)
 
 say "Starting the installer"
 cd "$PW_DIR"
+# a server installed from another branch keeps following it
+PW_DEPLOY_BRANCH=""; [ "$PW_BRANCH" = main ] || PW_DEPLOY_BRANCH="$PW_BRANCH"
+export PW_DEPLOY_BRANCH
 if [ "$OWNER" = "root" ]; then
   exec bash deploy/install.sh "${ARGS[@]}"
 fi
 # -g docker: the docker group applies at once, without signing out and in again
-exec sudo -u "$OWNER" -g docker -- env PW_ADMIN_PASSWORD="${PW_ADMIN_PASSWORD:-}" PW_PUBLIC_URL="${PW_PUBLIC_URL:-}" bash deploy/install.sh "${ARGS[@]}"
+exec sudo -u "$OWNER" -g docker -- env PW_ADMIN_PASSWORD="${PW_ADMIN_PASSWORD:-}" PW_PUBLIC_URL="${PW_PUBLIC_URL:-}" PW_DEPLOY_BRANCH="$PW_DEPLOY_BRANCH" bash deploy/install.sh "${ARGS[@]}"
