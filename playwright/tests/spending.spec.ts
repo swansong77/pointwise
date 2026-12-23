@@ -25,7 +25,7 @@ test.describe('Spending & automatic benefit tracking', () => {
     await page.goto('/spending');
     const imp = page.getByTestId('statement-import');
     await imp.getByLabel('Card').selectOption({ label: 'Contoso Gold' });
-    await imp.getByLabel('Statement file (PDF or CSV)').setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(STATEMENT) });
+    await imp.getByLabel('Statement file (PDF, CSV, OFX or QFX)').setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(STATEMENT) });
     await imp.getByRole('button', { name: 'Preview' }).click();
     const preview = page.getByTestId('statement-preview');
     await expect(preview.getByRole('status')).toContainText('4 transactions (4 new');
@@ -79,7 +79,7 @@ test.describe('Spending & automatic benefit tracking', () => {
     await page.goto('/spending');
     const imp = page.getByTestId('statement-import');
     await imp.getByLabel('Card').selectOption({ label: 'Contoso Gold' });
-    await imp.getByLabel('Statement file (PDF or CSV)').setInputFiles({ name: 'statement.pdf', mimeType: 'application/pdf', buffer: pdf });
+    await imp.getByLabel('Statement file (PDF, CSV, OFX or QFX)').setInputFiles({ name: 'statement.pdf', mimeType: 'application/pdf', buffer: pdf });
     await imp.getByRole('button', { name: 'Preview' }).click();
     const preview = page.getByTestId('statement-preview');
     await expect(preview.getByRole('status')).toContainText('PDF statement (closing');

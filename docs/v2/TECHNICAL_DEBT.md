@@ -21,7 +21,7 @@
 
 ### P1 — Recipe Verification & Horizontal Scaling
 1. **Unverified Starter Bank & Loyalty Recipes (`loyaltysync/recipes/*.json`, `benefitsync/recipes/*.json`):**
-   - Starter recipes have `"verified": false` and need live credentialed validation in `sync-runner` (`LOCAL`) & extension sessions (`OPP-24`).
+   - Starter recipes have `"verified": false` and need live credentialed validation in `sync-runner` (`LOCAL`) & extension sessions (`OPP-24`). Selectors, tiers and fallbacks were completed on 2026-12-23 (`docs/sync-provider-review.md`); only a member's own sign-in can verify them.
 2. **No ESLint Static Analysis:**
    - `Makefile` `lint` runs `tsc --noEmit`, `sync-check`, and `prisma-check` only — add ESLint rules for floating promises & React hooks.
 3. **Remaining Process-Local Maps (`OPP-26`):**

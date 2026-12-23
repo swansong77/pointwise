@@ -343,7 +343,9 @@ describe("TC-CEX-AMEX: real Amex page layouts (Credit Earned, Completed Benefits
   });
 
   it("the offers page gives 4 offers on the card and 5 to add, on the Platinum, with no product banners", async () => {
-    const r = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "American Express", householdMemberId: me, text: AMEX_OFFERS }).expect(201)).body;
+    // the captured page is from 2026: its offers end next year here, so the test does not expire with them
+    const offersPage = AMEX_OFFERS.replace(/(Expires \d{1,2}\/\d{1,2}\/)\d{2}/g, `$1${String(new Date().getUTCFullYear() + 1).slice(2)}`);
+    const r = (await api(app).post(`${V}/offer-automation/extension/snapshot`).set(bearer(ext)).send({ issuer: "American Express", householdMemberId: me, text: offersPage }).expect(201)).body;
     expect(r).toMatchObject({ accepted: true, found: 9, enrolled: 4, cardMatched: true });
     expect(r.crossSells).toBeGreaterThanOrEqual(5);
     const offers = await prisma.offerSnapshotItem.findMany({ where: { accountId: r.accountId, merchantText: { in: ["Ooma - Internet Phone Service", "Nordstrom", "Teleflora"] } }, select: { merchantText: true, cardKey: true, status: true, valueCents: true } });

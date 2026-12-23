@@ -73,7 +73,7 @@ export const RECIPE_SITES: RecipeSite[] = [
     "hosts": [
       "alaskaair.com"
     ],
-    "accountUrl": "https://www.alaskaair.com/account/overview",
+    "accountUrl": "https://www.alaskaair.com/atmosrewards/account/overview",
     "prohibited": false,
     "method": "agent"
   },
@@ -340,7 +340,7 @@ export const RECIPE_SITES: RecipeSite[] = [
       "hawaiianairlines.com",
       "alaskaair.com"
     ],
-    "accountUrl": "https://www.hawaiianairlines.com/my-account",
+    "accountUrl": "https://www.alaskaair.com/atmosrewards/account/overview",
     "prohibited": false,
     "method": "agent"
   },
@@ -530,7 +530,7 @@ export const RECIPE_SITES: RecipeSite[] = [
     "hosts": [
       "rakuten.com"
     ],
-    "accountUrl": "https://www.rakuten.com/account/activity",
+    "accountUrl": "https://www.rakuten.com/account",
     "prohibited": false,
     "method": "agent"
   },

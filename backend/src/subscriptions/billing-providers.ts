@@ -39,16 +39,23 @@ export function verifyLemonSqueezySignature(rawBody: Buffer, header: string | un
 
 export function mapStripeStatus(status: string | undefined): SubscriptionStatus {
   if (status === 'trialing') return 'TRIALING';
-  if (status === 'past_due' || status === 'unpaid' || status === 'incomplete') return 'PAST_DUE';
+  if (status === 'past_due' || status === 'unpaid' || status === 'incomplete' || status === 'paused') return 'PAST_DUE';
   if (status === 'canceled' || status === 'incomplete_expired') return 'CANCELED';
   return 'ACTIVE';
 }
 
 export function mapLemonStatus(status: string | undefined): SubscriptionStatus {
   if (status === 'on_trial') return 'TRIALING';
-  if (status === 'past_due' || status === 'unpaid') return 'PAST_DUE';
+  if (status === 'past_due' || status === 'unpaid' || status === 'paused') return 'PAST_DUE';
   if (status === 'cancelled' || status === 'expired') return 'CANCELED';
   return 'ACTIVE';
+}
+
+/** When the paid period ends: newer Stripe API versions keep it on the subscription's items instead of the subscription. */
+export function stripePeriodEnd(sub: Record<string, unknown>): Date | null {
+  const items = (sub.items as { data?: Array<{ current_period_end?: unknown }> } | undefined)?.data ?? [];
+  const secs = [sub.current_period_end, ...items.map((i) => i.current_period_end)].filter((x): x is number => typeof x === 'number');
+  return secs.length ? new Date(Math.max(...secs) * 1000) : null;
 }
 
 export function parseInterval(raw: unknown): BillingInterval | null {

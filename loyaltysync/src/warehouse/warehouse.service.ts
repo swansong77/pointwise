@@ -96,11 +96,15 @@ export class WarehouseService {
 
     const subObs = rest.filter((o) => o.entity === 'SUB_ACCOUNT' && o.field === 'cardBalance');
     const emittedSubs: Array<{ externalKey: string; subType: string; label: string; last4: string | null; balance: number; pendingBalance: number | null; status: string; observedAt: string }> = [];
+    // cards read again with the same balances are not a change: no new snapshot, no event
+    let subsChanged = false;
     for (const so of subObs) {
       const v = so.value as { externalKey: string; subType: string; label: string; last4: string | null; balance: number; pendingBalance?: number | null; status?: string };
       if (!Number.isFinite(v.balance) || v.balance < 0) continue;
       const cleanBal = Math.round(v.balance);
       const cleanPend = typeof v.pendingBalance === 'number' && v.pendingBalance >= 0 ? Math.round(v.pendingBalance) : null;
+      const had = await tx.subAccountSnapshot.findUnique({ where: { accountId_externalKey: { accountId: acct.id, externalKey: v.externalKey } } });
+      if (!had || had.balance !== cleanBal || (had.pendingBalance ?? null) !== cleanPend || had.label !== v.label || had.status !== (v.status ?? 'ACTIVE')) subsChanged = true;
       await tx.subAccountSnapshot.upsert({
         where: { accountId_externalKey: { accountId: acct.id, externalKey: v.externalKey } },
         create: {
@@ -142,7 +146,7 @@ export class WarehouseService {
           : undefined;
 
     const balObs = rest.filter((o) => o.entity === 'ACCOUNT' && ['balance', 'pendingBalance', 'expiresAt'].includes(o.field));
-    if (effectiveBalance !== undefined && (effectiveBalance !== acct.balance || (pending ?? null) !== (acct.pendingBalance ?? null) || emittedSubs.length > 0)) {
+    if (effectiveBalance !== undefined && (effectiveBalance !== acct.balance || (pending ?? null) !== (acct.pendingBalance ?? null) || subsChanged)) {
       data.balance = effectiveBalance;
       data.pendingBalance = pending ?? null;
       data.estimatedValueCents = estimateValueCents(provider, effectiveBalance);

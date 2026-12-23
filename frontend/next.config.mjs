@@ -16,7 +16,8 @@ const nextConfig = {
   // every page renders per request (CSP nonce); keep <title> and other metadata in <head> instead of streaming it into the body
   htmlLimitedBots: /.*/,
   // statement uploads: the API proxy defaults to 10 MB per request (the app also sends big drops in batches)
-  experimental: { middlewareClientMaxBodySize: '64mb' },
+  // and gives up after 30 s, which a backup or restore of a large system needs longer than
+  experimental: { middlewareClientMaxBodySize: '64mb', proxyTimeout: 15 * 60_000 },
   // Same-origin API proxy: the browser calls /api/v1/*; Next forwards to the NestJS service.
   async rewrites() {
     return [

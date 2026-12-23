@@ -4,7 +4,7 @@ import { join } from 'path';
 import { mockSiteRecipe, onPublicAddress } from '../../src/connectors/agent/mock-site.recipe';
 import { LOYALTY_RECORDS } from '../../src/connectors/standard';
 import { PROVIDERS } from '../../src/core/providers';
-import { parseRecipe, recordsFromPage } from '../../src/platform/connectors/agent/recipe';
+import { chooseText, parseRecipe, parseValue, recordsFromPage } from '../../src/platform/connectors/agent/recipe';
 
 const DIR = join(__dirname, '..', '..', 'recipes');
 const files = readdirSync(DIR).filter((f) => f.endsWith('.json'));
@@ -38,6 +38,49 @@ describe('starter recipes', () => {
     // with no CAPTCHA (checked 2026-11-30)
     expect(r.defaultEngine).toBe(r.provider === 'RAKUTEN' ? 'HEADLESS' : 'LOCAL');
     expect(r.pages[0].name).toBe('balance');
+  });
+
+  const all = files.map((f) => parseRecipe(JSON.parse(readFileSync(join(DIR, f), 'utf8'))));
+
+  it.each(all.map((r) => [r.provider, r] as const))('%s reads its value from the page text when no element is recognised', (_code, r) => {
+    const read = (field: string, text: string) => {
+      const f = r.pages[0].fields![field];
+      const raw = chooseText([], f, text);
+      return raw === null ? null : parseValue(raw, f);
+    };
+    const [p] = r.pages;
+    if (p.record === 'CASHBACK' || p.fields!.balance?.parse === 'money') {
+      const field = p.record === 'CASHBACK' ? 'balanceCents' : 'balance';
+      expect(read(field, 'Hi Alex! Available rewards: $12.50 See all')).toBe(1250);
+      expect(read(field, 'Get $200 back when you spend $1,000')).toBeNull();
+    } else {
+      expect(read('balance', 'Hi Alex! Available points 12,345 Redeem')).toBe(12345);
+      expect(read('balance', 'You have 8,250 miles')).toBe(8250);
+      expect(read('balance', 'Card ending in 1234 · 40,100 points available')).toBe(40100);
+      // promotions, prices and years are not the member's balance
+      for (const x of ['Earn 60,000 bonus points', 'Earn 50,000 points available to new members', 'Available balance $1,234.56', 'Your points 2026 guide', 'Available points 10% off']) expect(read('balance', x)).toBeNull();
+      expect(read('expiresAt', 'Your points expire on Dec 31, 2028.')).toBe('2028-12-31');
+    }
+  });
+
+  it.each(all.filter((r) => r.pages.some((p) => p.record === 'STATUS')).map((r) => [r.provider, r] as const))('%s knows its own tiers', (_code, r) => {
+    const f = r.pages.find((p) => p.record === 'STATUS')!.fields!.level;
+    expect(new Set(f.oneOf).size).toBe(f.oneOf!.length);
+    for (const tier of f.oneOf!) {
+      expect(parseValue(tier, f)).toBe(tier);
+      const raw = chooseText([], f, `Welcome. Your status: ${tier}. 5 nights to go`);
+      expect(raw && parseValue(raw, f)).toBe(tier);
+    }
+    if (f.oneOf!.length > 2) expect(chooseText(f.oneOf!, f, '')).toBeNull(); // a tier table
+  });
+
+  it('certificate pages keep the certificate name and its date', () => {
+    const now = new Date('2026-12-01T00:00:00Z');
+    const mar = all.find((r) => r.provider === 'MAR_BONVOY')!.pages.find((p) => p.record === 'CERTIFICATE')!;
+    const text = '1 Free Night Award (up to 35,000 points) Expires Mar 1, 2027';
+    const out = recordsFromPage(mar, { items: [{ name: text, expiresAt: text }] }, now);
+    expect(out.records.map((x) => x.data)).toEqual([{ category: 'FREE_NIGHT', name: 'Free Night Award', expiresAt: '2027-03-01' }]);
+    expect(LOYALTY_RECORDS.validate(out.records, now).rejected).toEqual([]);
   });
 
   it('records a recipe produces pass LoyaltySync validation', () => {

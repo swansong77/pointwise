@@ -118,35 +118,32 @@ export class AffiliatesService {
     if (!site) throw new NotFoundException('Cash-back site not found');
     const status = dto.status ?? 'CONFIRMED';
     const userShareCents = Math.round((dto.grossCommissionCents * site.boostShareBps) / 10_000);
-    const earning = await this.prisma.boostEarning.create({
-      data: {
-        userId: click.userId,
-        siteId: site.id,
-        clickId: click.id,
-        subId: click.subId,
-        grossCommissionCents: dto.grossCommissionCents,
-        userShareCents,
-        status,
-        confirmedAt: status === 'CONFIRMED' || status === 'PAID' ? now : null,
-      },
-    });
-    if ((status === 'CONFIRMED' || status === 'PAID') && userShareCents > 0) {
-      const acct = await this.prisma.userCashbackAccount.findFirst({
-        where: { userId: click.userId, siteId: site.id },
-        orderBy: { createdAt: 'asc' },
-      });
-      if (acct) {
-        await this.prisma.userCashbackAccount.update({
-          where: { id: acct.id },
-          data: {
-            balanceCents: { increment: userShareCents },
-            lifetimeCents: { increment: userShareCents },
-            balanceUpdatedAt: now,
-          },
-        });
+    const settled = status === 'CONFIRMED' || status === 'PAID';
+    return this.prisma.$transaction(async (tx) => {
+      // one commission per click; the lock makes a repeated report wait for the first one instead of paying twice
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${click.subId}))`;
+      const before = await tx.boostEarning.findFirst({ where: { subId: click.subId } });
+      const wasSettled = before?.status === 'CONFIRMED' || before?.status === 'PAID';
+      if (before && wasSettled) {
+        // already on the member's balance: only the step to PAID is still open
+        if (status !== 'PAID' || before.status === 'PAID') return before;
+        return tx.boostEarning.update({ where: { id: before.id }, data: { status } });
       }
-    }
-    return earning;
+      const data = { grossCommissionCents: dto.grossCommissionCents, userShareCents, status, confirmedAt: settled ? now : null };
+      const earning = before
+        ? await tx.boostEarning.update({ where: { id: before.id }, data })
+        : await tx.boostEarning.create({ data: { userId: click.userId!, siteId: site.id, clickId: click.id, subId: click.subId, ...data } });
+      if (settled && userShareCents > 0) {
+        const acct = await tx.userCashbackAccount.findFirst({ where: { userId: click.userId!, siteId: site.id }, orderBy: { createdAt: 'asc' } });
+        if (acct) {
+          await tx.userCashbackAccount.update({
+            where: { id: acct.id },
+            data: { balanceCents: { increment: userShareCents }, lifetimeCents: { increment: userShareCents }, balanceUpdatedAt: now },
+          });
+        }
+      }
+      return earning;
+    });
   }
 
   async userBoostSummary(userId: string) {

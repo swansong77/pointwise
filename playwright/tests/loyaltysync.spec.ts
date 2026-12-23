@@ -20,7 +20,7 @@ test.describe('LoyaltySync integrations', () => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
     await page.goto('/settings/integrations');
-    await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Connections & Sync Hub' })).toBeVisible();
     await expect(page.getByTestId('stub-page')).toHaveCount(0);
     await expect(page.getByTestId('loyaltysync-off').or(page.getByTestId('loyaltysync-connect'))).toBeVisible();
     await noSeriousA11y(page);
@@ -145,7 +145,7 @@ test.describe('LoyaltySync integrations', () => {
     const u = await apiRegister(request);
     const auth = { Authorization: `Bearer ${u.token}` };
     const st = await (await request.get(`${API}/api/v1/integrations/loyaltysync`, { headers: auth })).json();
-    const off = (st.connectors ?? []).filter((c: { enabled?: boolean }) => c.enabled === false);
+    const off = (st.connectors ?? []).filter((c: { enabled?: boolean; recipe?: { method?: string } | null }) => c.enabled === false && !['extension', 'manual'].includes(c.recipe?.method ?? '')); // those are never automated and are listed apart
     test.skip(!st.enabled || !off.length, 'no starter recipes on this LoyaltySync');
     await uiLogin(page, u.email);
     await page.goto('/settings/integrations');

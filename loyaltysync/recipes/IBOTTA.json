@@ -30,7 +30,10 @@
         "balanceCents": {
           "selector": "[data-testid*=\"balance\" i], [class*=\"cash-back-balance\" i], [class*=\"cashback-balance\" i], [class*=\"earnings\" i], [class*=\"balance\" i]",
           "parse": "money",
-          "optional": false
+          "optional": false,
+          "pageText": [
+            "(?:(?:available|current|your)\\s+(?:[^\\s\\d$]+\\s+){0,2}?(?:cash ?back|cash|earnings|rewards?|payable)(?:\\s+balance)?|(?:cash ?back|cash|earnings|rewards?|payable)\\s+(?:balance|available))\\s*(?:is|:)?\\s*\\$\\s?\\d[\\d,]*(?:\\.\\d{2})?"
+          ]
         },
         "pendingCents": {
           "selector": "[data-testid*=\"pending\" i], [class*=\"pending\" i]",
@@ -40,5 +43,5 @@
       }
     }
   ],
-  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test IBOTTA`; if a value is missing, `bash sync.sh teach IBOTTA`. Its sign-in page showed a CAPTCHA on 2026-12-01: you complete it in the window."
+  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test IBOTTA`; if a value is missing, `bash sync.sh teach IBOTTA`. Its sign-in page showed a CAPTCHA on 2026-12-01: you complete it in the window. Signed out, the account address answered \"not found\" on 2026-12-23: PointWise Sync then reads the page the sign-in leads to."
 }

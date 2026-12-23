@@ -31,7 +31,10 @@
         "balanceCents": {
           "selector": "[data-testid*=\"balance\" i], [class*=\"cash-back-balance\" i], [class*=\"cashback-balance\" i], [class*=\"earnings\" i], [class*=\"balance\" i]",
           "parse": "money",
-          "optional": false
+          "optional": false,
+          "pageText": [
+            "(?:(?:available|current|your)\\s+(?:[^\\s\\d$]+\\s+){0,2}?(?:cash ?back|cash|earnings|rewards?|payable)(?:\\s+balance)?|(?:cash ?back|cash|earnings|rewards?|payable)\\s+(?:balance|available))\\s*(?:is|:)?\\s*\\$\\s?\\d[\\d,]*(?:\\.\\d{2})?"
+          ]
         },
         "pendingCents": {
           "selector": "[data-testid*=\"pending\" i], [class*=\"pending\" i]",

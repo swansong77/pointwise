@@ -25,6 +25,8 @@ export interface BrowserSession {
   visible?(selector: string): Promise<boolean>;
   /** the first match's text (or attribute); null when absent */
   read(spec: ReadSpec): Promise<string | null>;
+  /** every match's text (or attribute), visible ones first, up to a limit; defaults to the first match */
+  readAll?(spec: ReadSpec): Promise<string[]>;
   /** one map per element matching `item`, each field read inside that element */
   readList(item: string, fields: Record<string, ReadSpec>): Promise<Array<Record<string, string | null>>>;
   /** clicks `button` inside the `item` element whose `keySpec` value equals `key` */
@@ -107,6 +109,26 @@ export class PlaywrightSession implements BrowserSession {
     const loc = this.page.locator(spec.selector).first();
     if ((await this.page.locator(spec.selector).count()) === 0) return null;
     return spec.attr ? loc.getAttribute(spec.attr) : (await loc.innerText()).trim();
+  }
+
+  async readAll(spec: ReadSpec) {
+    return this.page.$$eval(
+      spec.selector,
+      (els: Element[], attr: string | null) => {
+        const shown = (e: Element) => {
+          const b = e.getBoundingClientRect();
+          return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+        };
+        const visible = els.filter(shown);
+        // a hidden copy may hold an old or a sample value: only when nothing is on screen
+        return (visible.length ? visible : els)
+          .slice(0, 40)
+          .map((e) => (attr ? e.getAttribute(attr) : ((e as HTMLElement).innerText ?? e.textContent)) ?? '')
+          .map((t) => t.trim())
+          .filter(Boolean);
+      },
+      spec.attr ?? null,
+    );
   }
 
   async readList(item: string, fields: Record<string, ReadSpec>) {

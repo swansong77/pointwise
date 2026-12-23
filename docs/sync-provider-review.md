@@ -156,3 +156,19 @@ The bank points programs (Chase Ultimate Rewards, Amex Membership Rewards, Citi 
 | TD Bank | TD_BANK | fields found |
 | Truist | TRUIST | fields found |
 | U.S. Bank | US_BANK | fields found |
+
+## Address check and recipe revision (2026-12-23)
+
+The 222 sign-in and account addresses in the recipes were each requested once, signed out. No address left its program's
+own hosts; 21 answered 404, and some sites refuse or drop such requests, which says nothing about the address.
+
+- Replaced from links on the site itself: Alaska and HawaiianMiles (both `alaskaair.com/atmosrewards`), Rakuten, and the
+  sign-in addresses of Bilt, RBFCU and SchoolsFirst.
+- Still 404 when signed out: the account address of 16 programs (their recipe notes say so). The sync now reads the page
+  the sign-in leads to.
+- Every loyalty recipe has text fallbacks for its balance, and every program with tiers lists its own. Chipotle has no tiers,
+  so its status page was removed. Certificates were added for Marriott, Hyatt, IHG, Delta, Alaska and HawaiianMiles.
+- Bank recipes accept every common way of writing a card number and leave deposit and loan accounts out.
+
+**No recipe became verified by this.** Only Hilton has been read with a real account. Run `bash sync.sh test <PROVIDER>` with
+your own account, and `bash sync.sh teach <PROVIDER>` where a value is missing.

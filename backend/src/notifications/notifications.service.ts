@@ -89,11 +89,15 @@ export class NotificationsService {
   private async store(userId: string, type: NotificationType, title: string, body: string, link?: string, dedupeKey?: string) {
     const deferredAt = !isCritical(type) && (await this.quiet(userId)) ? new Date() : null;
     if (dedupeKey) {
-      return this.prisma.notification.upsert({
-        where: { userId_dedupeKey: { userId, dedupeKey } },
-        update: {},
-        create: { userId, type, title, body, link, dedupeKey, deferredAt },
-      });
+      const where = { userId_dedupeKey: { userId, dedupeKey } };
+      try {
+        return await this.prisma.notification.upsert({ where, update: {}, create: { userId, type, title, body, link, dedupeKey, deferredAt } });
+      } catch (e) {
+        // two jobs wrote the same notice at the same moment (an upsert reads, then inserts): the other one's is the notice
+        const same = (e as { code?: string }).code === 'P2002' ? await this.prisma.notification.findUnique({ where }) : null;
+        if (!same) throw e;
+        return same;
+      }
     }
     return this.prisma.notification.create({ data: { userId, type, title, body, link, deferredAt } });
   }

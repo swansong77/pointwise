@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { randomBytes } from 'crypto';
 import { AuthUser, CurrentUser } from '../common/decorators';
 import { PrismaService } from '../common/prisma.service';
-import { periodEndFor } from '../domain/entitlements';
+import { effectivePlan, periodEndFor } from '../domain/entitlements';
 
 const DAY_MS = 86_400_000;
 
@@ -79,10 +79,12 @@ export class ReferralsService {
   async qualifyAndReward(referredUserId: string, now = new Date()): Promise<boolean> {
     const ref = await this.prisma.referral.findUnique({ where: { referredUserId } });
     if (!ref || ref.status === 'REWARDED') return false;
-    await this.prisma.referral.update({
-      where: { id: ref.id },
+    // claimed in one statement: two confirmations at the same moment must not both grant the bonus
+    const claimed = await this.prisma.referral.updateMany({
+      where: { id: ref.id, status: { not: 'REWARDED' } },
       data: { status: 'REWARDED', qualifiedAt: ref.qualifiedAt ?? now, rewardedAt: now },
     });
+    if (claimed.count !== 1) return false;
     for (const uid of [ref.referrerUserId, ref.referredUserId]) {
       await this.grantBonusDays(uid, ref.rewardDays, now).catch((e) =>
         this.log.warn(`failed to grant referral bonus to ${uid}: ${(e as Error).message}`),
@@ -94,7 +96,9 @@ export class ReferralsService {
   private async grantBonusDays(userId: string, days: number, now: Date) {
     const sub = await this.prisma.subscription.findUnique({ where: { userId } });
     if (sub?.interval === 'lifetime') return;
-    const base = sub?.plan === 'PRO' && sub.currentPeriodEnd && sub.currentPeriodEnd > now ? sub.currentPeriodEnd : now;
+    const running = effectivePlan(sub, now) === 'PRO';
+    if (running && !sub!.currentPeriodEnd) return; // no end to extend
+    const base = running && sub?.currentPeriodEnd ? sub.currentPeriodEnd : now;
     const nextEnd = new Date(base.getTime() + days * DAY_MS);
     await this.prisma.subscription.upsert({
       where: { userId },
@@ -108,10 +112,11 @@ export class ReferralsService {
       },
       update: {
         plan: 'PRO',
-        status: sub?.status === 'ACTIVE' && sub.plan === 'PRO' ? 'ACTIVE' : 'TRIALING',
+        // a running plan only gets longer: a member who canceled stays canceled, with more days left
+        status: running ? sub!.status : 'TRIALING',
         interval: sub?.interval ?? 'month',
         currentPeriodEnd: nextEnd,
-        cancelAtPeriodEnd: false,
+        ...(running ? {} : { cancelAtPeriodEnd: false }),
       },
     });
   }

@@ -78,13 +78,14 @@ test.describe('Savings and planning dashboards', () => {
     await noSeriousA11y(page);
   });
 
-  test('PW-DASH-05 the new pages are in the menu', async ({ page, request }) => {
+  test('PW-DASH-05 the dashboards are reachable from the Action Center and the Cards overview, and household offers from the menu', async ({ page, request }) => {
     const u = await apiRegister(request);
     await uiLogin(page, u.email);
     await page.getByTestId('section-cards').click();
-    await page.getByTestId('section-tabs').getByRole('link', { name: 'Offers' }).click();
-    for (const [name, path] of [['Expirations', '/offers/expirations'], ['Savings', '/offers/savings']] as const) {
-      await page.getByTestId('section-subtabs').getByRole('link', { name }).click();
+    // since v2 they are not tabs of their own: other pages lead to them
+    for (const [from, path] of [['/action-center', '/offers/expirations'], ['/cards', '/offers/savings']] as const) {
+      await page.goto(from);
+      await page.getByRole('main').locator(`a[href="${path}"]`).first().click();
       await expect(page).toHaveURL(new RegExp(path));
     }
     await page.getByTestId('section-household').click();

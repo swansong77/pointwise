@@ -88,6 +88,8 @@ beforeAll(async () => {
   await prisma.aiSettings.upsert({ where: { userId: a.userId }, update: { consentedAt: new Date(), monthlyTokenBudget: 5000 }, create: { userId: a.userId, consentedAt: new Date(), monthlyTokenBudget: 5000 } });
   await prisma.bankConnection.create({ data: { userId: a.userId, provider: 'PLAID', itemId: `item-${Date.now()}`, accessTokenEnc: encryptSecret('plaid-access-token-1') } });
   await prisma.mailbox.create({ data: { userId: a.userId, label: 'Mail', kind: 'IMAP', username: 'someone@example.test', secretEnc: encryptSecret('imap-password-1') } });
+  // a secret this server cannot decrypt (its key was changed): it is lost, and must not make the whole backup unrestorable
+  await prisma.mailbox.create({ data: { userId: admin.userId, label: 'Lost key', kind: 'IMAP', username: 'lost@example.test', secretEnc: encryptSecret('lost', 'another-key-that-is-long-enough-0000') } });
   // offer automation: an account (no login: PointWise holds no issuer credentials), a synced inventory, a rule and a policy
   const issuer = await prisma.issuer.findFirstOrThrow();
   const acct = await post('/offer-automation/accounts', { issuerId: issuer.id, holderLabel: 'Alex Gold', connectorKind: 'MOCK', automationOptIn: true, ackTermsRisk: true, walletCardIds: [cardA] }, a.token).expect(201);
@@ -350,6 +352,8 @@ describe('system backup and restore', () => {
     const bank = await prisma.bankConnection.findFirstOrThrow({ where: { userId: a.userId } });
     expect(decryptSecret(bank.accessTokenEnc)).toBe('plaid-access-token-1');
     expect(decryptSecret((await prisma.mailbox.findFirstOrThrow({ where: { userId: a.userId } })).secretEnc)).toBe('imap-password-1');
+    // the undecryptable one came back as a random stand-in (never empty), readable with the new key
+    expect(decryptSecret((await prisma.mailbox.findFirstOrThrow({ where: { userId: admin.userId, label: 'Lost key' } })).secretEnc)).toMatch(/^[A-Z2-7]{32}$/);
     expect(decryptSecret((await prisma.loyaltyAccount.findFirstOrThrow({ where: { userId: a.userId } })).accountNumberEnc!)).toBe('MEMBER-9999');
     expect(decryptSecret((await prisma.aiProvider.findFirstOrThrow({ where: { apiKeyEnc: { not: null } } })).apiKeyEnc!)).toBe('provider-key-1');
     expect(() => decryptSecret(bank.accessTokenEnc, ORIGINAL_KEY)).toThrow();

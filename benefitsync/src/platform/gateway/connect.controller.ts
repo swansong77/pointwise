@@ -163,6 +163,7 @@ export class ConnectController {
     if (link.tier === 'AGENT') {
       const username = (body.username ?? '').trim().slice(0, 200);
       const keepSaved = !body.password && !!ctx.vaultRefs.credential;
+      if (keepSaved && username && link.username && username !== link.username) return html(page('Missing details', '<h1>Enter the password for the new username</h1><p>The saved password belongs to the username you had before.</p>'));
       if (!keepSaved && (!username || !body.password)) return html(page('Missing details', '<h1>Enter your username and password</h1>'));
       if (!keepSaved) {
         if (ctx.vaultRefs.credential) await this.vault.delete(link.tenantId, { ref: ctx.vaultRefs.credential }).catch(() => undefined);

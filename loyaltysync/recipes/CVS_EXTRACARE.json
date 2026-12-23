@@ -31,13 +31,18 @@
         "balance": {
           "selector": "[data-testid*=\"balance\" i], [class*=\"rewards-balance\" i], [class*=\"cash-balance\" i], [class*=\"balance\" i]",
           "parse": "money",
-          "optional": false
+          "optional": false,
+          "pageText": [
+            "(?:(?:available|current|your)\\s+(?:[^\\s\\d$]+\\s+){0,2}?(?:cash|rewards?|earnings|extrabucks|coupons?)(?:\\s+balance)?|(?:cash|rewards?|earnings|extrabucks|coupons?)\\s+(?:balance|available))\\s*(?:is|:)?\\s*\\$\\s?\\d[\\d,]*(?:\\.\\d{2})?"
+          ]
         },
         "expiresAt": {
           "selector": "[data-testid*=\"expir\" i], [class*=\"expir\" i]",
           "parse": "date",
           "optional": true,
-          "regex": "(?:expires?|expiration|valid through)\\s*:?\\s*([A-Za-z]{3,9}\\.? \\d{1,2},? \\d{4}|\\d{1,2}/\\d{1,2}/\\d{2,4})"
+          "pageText": [
+            "(?:points?|pts|miles?|avios|stars|balance)\\b[^.$]{0,40}?\\bexpir\\w*\\s*(?:on|date|by)?\\s*:?\\s*(?:[A-Za-z]{3,9}\\.? \\d{1,2},? \\d{4}|\\d{1,2} [A-Za-z]{3,9}\\.? \\d{4}|\\d{1,2}/\\d{1,2}/\\d{2,4}|\\d{4}-\\d{2}-\\d{2})"
+          ]
         }
       }
     }

@@ -74,7 +74,12 @@ A recipe is JSON (`pointwise-recipe@1`, validated by `sync-platform/src/connecto
 - the program's hosts, which are the only places the browser may go;
 - the sign-in page and its fields;
 - how to tell that you are signed in;
-- the pages to read. Each page holds either single **fields** (a selector, an optional attribute, a parser: `number`, `money`, `date`, `percent`, `boolean` or `text`, and an optional regex or value map) or a **list** (an item selector plus fields read inside each item);
+- the pages to read. Each page holds either single **fields** (a selector, an optional attribute, a parser: `number`, `unsigned-number`, `money`, `date`, `percent`, `boolean` or `text`, and an optional regex or value map) or a **list** (an item selector plus fields read inside each item);
+  - **every visible match** of a single field's selector is tried, short texts first, and the first that parses is used;
+  - `oneOf` lists the only values a field can have (a program's tiers). The longest whole-word match counts, "Member since 2011" and "5 nights to Platinum" do not, and three or more different tiers on the page (a comparison table) give nothing;
+  - `pageText` patterns are searched in the visible page text when no element gave a value. They need a label ("Available points 12,345"), so an advertised bonus is not read as a balance;
+  - a list's `skip` pattern leaves out items that are not records (a checking account among the cards);
+  - an account address that answers 404 does not count as signed in. After signing in, the page the sign-in led to is read instead;
 - for BenefitSync, the optional `ADD_OFFER` action: the offer's own button. It is used only with the member's ADD_OFFERS permission and their approval of that one offer, within the action caps.
 
 **Starters** are `loyaltysync/recipes/*.json` (12 programs) and `benefitsync/recipes/*.json` (6 issuers). They are **unverified best guesses** written from the sites' public structure, so expect to teach some of them.

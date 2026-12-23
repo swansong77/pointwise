@@ -10,8 +10,8 @@
  */
 import { RawRecord, SyncSignal, SyncSignalError } from '../../core/types';
 import { BrowserSession, Snapshot } from './browser';
-import { detectSignal } from './driver';
-import { Recipe, RecipePage, recordsFromPage } from './recipe';
+import { detectSignal, visibleText } from './driver';
+import { chooseText, ITEM_TEXT, PageRead, Recipe, RecipePage, recordsFromPage } from './recipe';
 
 export type HumanReason = 'SIGN_IN' | 'MFA' | 'CAPTCHA';
 
@@ -55,7 +55,8 @@ export async function isSignedIn(session: BrowserSession, recipe: Recipe, s?: Sn
   if (await session.exists(si.selector)) return true;
   // many sites keep "sign out" in a menu that is not on the page until opened (Capital One): on one of the recipe's own
   // account pages with no sign-in form showing, the member is signed in
-  if (!onAccountPage(recipe, snap.url)) return false;
+  // (an account address that answers "not found" shows no sign-in form either, and proves nothing)
+  if (snap.status >= 400 || !onAccountPage(recipe, snap.url)) return false;
   // ...and no part of a sign-in form showing (a site may ask for the username first, on the account's own address)
   for (const sel of [recipe.login.password, ...recipe.login.username.split('||')].map((x) => x.trim()).filter(Boolean))
     if (await (session.visible ? session.visible(sel) : session.exists(sel))) return false;
@@ -169,7 +170,9 @@ export async function pick(session: BrowserSession, selector: string): Promise<s
  */
 async function fillSignIn(session: BrowserSession, recipe: Recipe, o: RecipeRunOptions, opts: { stay?: boolean } = {}): Promise<boolean> {
   const c = o.credentials!;
-  await meet(session, recipe, await session.goto(recipe.login.url), o, false);
+  const first = await meet(session, recipe, await session.goto(recipe.login.url), o, false);
+  // still signed in: the sign-in address leads to the account and has no form to fill in
+  if (await isSignedIn(session, recipe, first)) return true;
   await session.fill(await pick(session, recipe.login.username), c.username);
   if (recipe.login.next) await meet(session, recipe, await session.click(await pick(session, recipe.login.next)), o, false);
   await session.fill(await pick(session, recipe.login.password), c.password);
@@ -188,13 +191,36 @@ export interface ReadResult {
 
 const specs = (fields: Record<string, { selector: string; attr?: string }>) => Object.fromEntries(Object.entries(fields).map(([k, f]) => [k, { selector: f.selector, attr: f.attr }]));
 
-async function readPage(session: BrowserSession, page: RecipePage) {
+async function readPage(session: BrowserSession, page: RecipePage, snap: Snapshot): Promise<PageRead> {
   if (page.fields) {
     const values: Record<string, string | null> = {};
-    for (const [k, f] of Object.entries(page.fields)) values[k] = await session.read({ selector: f.selector, attr: f.attr });
+    for (const [k, f] of Object.entries(page.fields)) {
+      const spec = { selector: f.selector, attr: f.attr };
+      values[k] = chooseText(session.readAll ? await session.readAll(spec) : [await session.read(spec)], f, f.pageText ? visibleText(snap) : '');
+    }
     return { values };
   }
-  return { items: await session.readList(page.list!.item, specs(page.list!.fields)) };
+  return { items: await session.readList(page.list!.item, { ...specs(page.list!.fields), ...(page.list!.skip ? { [ITEM_TEXT]: { selector: ':scope' } } : {}) }) };
+}
+
+const gone = (s: Snapshot) => s.status === 404 || s.status === 410;
+
+/**
+ * Opens an account page. When the site has moved it (404), the page the sign-in led to is used instead, then wherever the
+ * sign-in address leads a signed-in member: both usually show the balance. Null when neither is an account page.
+ */
+async function openPage(session: BrowserSession, recipe: Recipe, page: RecipePage, landing: string, o: RecipeRunOptions): Promise<Snapshot | null> {
+  const snap = await meet(session, recipe, await session.goto(page.url), o, false);
+  if (await isSignedIn(session, recipe, snap)) return snap;
+  if (!gone(snap)) throw new SyncSignalError('SESSION_EXPIRED', 'signed out during the run');
+  // an offers or cards list is not on the landing page: only single values are looked for there
+  if (!page.fields) return null;
+  for (const url of new Set([landing, recipe.login.url])) {
+    if (url === page.url || !/^https?:/.test(url)) continue;
+    const s = await meet(session, recipe, await session.goto(url), o, false);
+    if (!gone(s) && (await isSignedIn(session, recipe, s))) return s;
+  }
+  return null;
 }
 
 /** Reads the recipe's pages (the first always; others when no hint or hinted). */
@@ -205,14 +231,20 @@ export async function readPages(session: BrowserSession, recipe: Recipe, o: Reci
   const pages = recipe.pages.filter((p) => p.name === first || !hint.length || hint.includes(p.name));
   const out: ReadResult = { records: [], missing: [], pages: 0 };
   let at: string | null = null;
+  let snap: Snapshot | null = null;
+  // where the sign-in ended
+  const landing = (await session.snapshot()).url;
   for (const page of pages) {
     // several record kinds can come from one page: open it once
     if (page.url !== at) {
-      const snap = await meet(session, recipe, await session.goto(page.url), o, false);
-      if (!(await isSignedIn(session, recipe, snap))) throw new SyncSignalError('SESSION_EXPIRED', 'signed out during the run');
+      snap = await openPage(session, recipe, page, landing, o);
       at = page.url;
     }
-    const r = recordsFromPage(page, await readPage(session, page), o.now);
+    if (!snap) {
+      if (!page.optional) out.missing.push(`${page.name} (page not found)`);
+      continue;
+    }
+    const r = recordsFromPage(page, await readPage(session, page, snap), o.now);
     out.pages++;
     out.records.push(...r.records);
     if (!page.optional) out.missing.push(...r.missing);

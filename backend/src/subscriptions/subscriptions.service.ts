@@ -23,6 +23,7 @@ import {
   mapLemonStatus,
   mapStripeStatus,
   parseInterval,
+  stripePeriodEnd,
   verifyLemonSqueezySignature,
   verifyStripeSignature,
 } from './billing-providers';
@@ -184,7 +185,8 @@ export class SubscriptionsService {
     const userId = meta.userId ?? (await this.findUserByCustomer('stripe', customerId));
 
     if (userId) {
-      if (event.type === 'checkout.session.completed') {
+      if ((event.type === 'checkout.session.completed' && obj.payment_status !== 'unpaid') || event.type === 'checkout.session.async_payment_succeeded') {
+        // (a delayed payment method completes the session unpaid first; the second event says the money arrived)
         const interval = parseInterval(meta.interval) ?? (obj.mode === 'payment' ? 'lifetime' : 'month');
         const subId = typeof obj.subscription === 'string' ? obj.subscription : null;
         await this.activateFromWebhook(userId, 'stripe', {
@@ -198,7 +200,6 @@ export class SubscriptionsService {
       } else if (event.type === 'customer.subscription.created' || event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted') {
         const status: SubscriptionStatus = event.type === 'customer.subscription.deleted' ? 'CANCELED' : mapStripeStatus(typeof obj.status === 'string' ? obj.status : undefined);
         const subId = typeof obj.id === 'string' ? obj.id : null;
-        const periodEndSec = typeof obj.current_period_end === 'number' ? obj.current_period_end : null;
         const interval = parseInterval(meta.interval) ?? 'month';
         await this.syncFromWebhook(userId, 'stripe', {
           plan: event.type === 'customer.subscription.deleted' ? 'FREE' : 'PRO',
@@ -206,12 +207,12 @@ export class SubscriptionsService {
           interval,
           providerCustomerId: customerId,
           providerSubId: subId,
-          currentPeriodEnd: periodEndSec ? new Date(periodEndSec * 1000) : periodEndFor(interval, now),
+          currentPeriodEnd: stripePeriodEnd(obj) ?? periodEndFor(interval, now),
           cancelAtPeriodEnd: Boolean(obj.cancel_at_period_end) || status === 'CANCELED',
         });
       } else if (event.type === 'invoice.payment_failed') {
         await this.prisma.subscription.updateMany({
-          where: { userId, provider: 'stripe' },
+          where: { userId, provider: 'stripe', NOT: { interval: 'lifetime' } },
           data: { status: 'PAST_DUE' },
         });
       }
@@ -237,9 +238,7 @@ export class SubscriptionsService {
     const attrs = payload.data?.attributes ?? {};
     if (!eventName || !objId) throw new BadRequestException('Malformed LemonSqueezy webhook payload');
 
-    const dedupeId = payload.meta?.webhook_id
-      ? `ls:${payload.meta.webhook_id}`
-      : `ls:${eventName}:${objId}:${String(attrs.updated_at ?? '')}`;
+    const dedupeId = (payload.meta?.webhook_id ? `ls:${payload.meta.webhook_id}` : `ls:${eventName}:${objId}:${String(attrs.updated_at ?? '')}`).slice(0, 120);
     if (await this.prisma.billingWebhookEvent.findUnique({ where: { eventId: dedupeId } })) {
       return { received: true, duplicate: true };
     }
@@ -248,7 +247,11 @@ export class SubscriptionsService {
     const userId = payload.meta?.custom_data?.userId ?? (await this.findUserByCustomer('lemonsqueezy', customerId));
     if (userId) {
       const interval = parseInterval(payload.meta?.custom_data?.interval) ?? (eventName === 'order_created' ? 'lifetime' : 'month');
-      if (eventName === 'order_created' || eventName === 'subscription_created' || eventName === 'subscription_payment_success') {
+      // a subscription's first payment also sends order_created; only a one-time (lifetime) order is handled as an order
+      if (eventName === 'subscription_payment_success') {
+        // the object is an invoice: its id is not the subscription's, and it has no renewal date (subscription_updated does)
+        await this.prisma.subscription.updateMany({ where: { userId, provider: 'lemonsqueezy', status: 'PAST_DUE' }, data: { status: 'ACTIVE' } });
+      } else if (eventName === 'subscription_created' || (eventName === 'order_created' && interval === 'lifetime')) {
         const renewsAt = typeof attrs.renews_at === 'string' ? new Date(attrs.renews_at) : null;
         await this.activateFromWebhook(userId, 'lemonsqueezy', {
           interval,
@@ -272,14 +275,14 @@ export class SubscriptionsService {
         });
       } else if (eventName === 'subscription_payment_failed') {
         await this.prisma.subscription.updateMany({
-          where: { userId, provider: 'lemonsqueezy' },
+          where: { userId, provider: 'lemonsqueezy', NOT: { interval: 'lifetime' } },
           data: { status: 'PAST_DUE' },
         });
       }
     }
 
     await this.prisma.billingWebhookEvent.create({
-      data: { provider: 'lemonsqueezy', eventId: dedupeId.slice(0, 120), eventType: eventName.slice(0, 80), userId },
+      data: { provider: 'lemonsqueezy', eventId: dedupeId, eventType: eventName.slice(0, 80), userId },
     });
     return { received: true };
   }
@@ -319,6 +322,14 @@ export class SubscriptionsService {
       cancelAtPeriodEnd: boolean;
     },
   ) {
+    const have = await this.prisma.subscription.findUnique({ where: { userId } });
+    if (have && d.interval !== 'lifetime') {
+      // a lifetime purchase is kept whatever happens to a subscription the member had before it
+      if (have.plan === 'PRO' && have.interval === 'lifetime') return;
+      // news about an older subscription must not end the one that replaced it
+      const other = !!have.providerSubId && !!d.providerSubId && have.provider === provider && have.providerSubId !== d.providerSubId;
+      if (other && (d.plan === 'FREE' || d.status === 'CANCELED') && effectivePlan(have) === 'PRO') return;
+    }
     await this.prisma.subscription.upsert({
       where: { userId },
       create: { userId, ...d, provider },
