@@ -24,6 +24,8 @@
 #   SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD SMTP_SECURE MAIL_FROM    turn on e-mail
 #   PW_PUBLIC_URL PW_SITE_ADDRESS PW_HTTP_PORT PW_HTTPS_PORT             set the address and ports directly
 #   PW_TIMEZONE              the time zone (same as --timezone)
+#   PW_DEPLOY_BRANCH         the branch this server follows when it is not main (deploy.sh then updates it from there)
+#   PW_ENVIRONMENT           staging or preview-<name>: a second PointWise, in a folder of its own, next to production
 #   PW_ENV_FILE COMPOSE_PROJECT_NAME                         use another settings file or Docker project
 set -euo pipefail
 # shellcheck source=deploy/lib.sh
@@ -66,6 +68,13 @@ else
   BACKUP_PASSPHRASE_NEW="$(rand_hex 16)"
   env_set BACKUP_PASSPHRASE "$BACKUP_PASSPHRASE_NEW"
   chmod 600 "$PW_ENV_FILE"
+  [ -z "${PW_DEPLOY_BRANCH:-}" ] || { valid_branch_name "$PW_DEPLOY_BRANCH" || die "Not a branch name: $PW_DEPLOY_BRANCH"; env_set PW_DEPLOY_BRANCH "$PW_DEPLOY_BRANCH"; }
+  if [ -n "${PW_ENVIRONMENT:-}" ]; then
+    env_set PW_ENVIRONMENT "$(resolve_env_name "" "$PW_ENVIRONMENT")"
+    # the sync services' local ports are production's when it runs here too
+    env_set PW_LS_HOST_PORT "$(free_port_from 4101 4199)"
+    env_set PW_BS_HOST_PORT "$(free_port_from 4201 4299)"
+  fi
 
   # the address
   if [ "$HYBRID" = "1" ]; then
@@ -122,6 +131,7 @@ else
   fi
 fi
 
+use_folder_env
 [ -n "$(env_get PW_PUBLIC_URL)" ] || die "PW_PUBLIC_URL is empty in $PW_ENV_FILE."
 if [ "$TAILSCALE" = "1" ] && [ "$NEW_ENV" = "0" ] && [ "$(env_get PW_ACCESS)" != "tailscale" ]; then
   die "This server already has its settings. To switch it to Tailscale, run: bash deploy/tailscale.sh"
@@ -143,7 +153,8 @@ ok "Settings are valid: $(env_get PW_PUBLIC_URL), time zone $(env_get TZ)"
 say "Building and starting PointWise (the first build takes several minutes)"
 # build first: the worker, scheduler and notification service reuse the API image, and starting them before it exists makes Docker try
 # (and fail, noisily) to download it
-if [ -n "$(env_get PW_BACKEND_IMAGE)" ] || [ -n "${PW_BACKEND_IMAGE:-}" ]; then pw_compose pull; else pw_compose build; fi
+case "$PW_BACKEND_IMAGE" in pointwise/backend:*) PREBUILT=0 ;; *) PREBUILT=1 ;; esac
+if [ "$PREBUILT" = 1 ]; then pw_compose pull; else pw_compose build; fi
 prepare_ports
 pw_compose up -d
 say "Waiting for the database, API and web app"

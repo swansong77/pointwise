@@ -66,7 +66,7 @@ curl -fsSL -H "Authorization: token $PW_GIT_TOKEN" https://raw.githubusercontent
 
 The token is used for the download only and is not stored. To get later updates from a private repository, add a read-only deploy key (Guide 3, A1).
 
-Other settings: `PW_DIR=/somewhere` changes the install folder, `PW_BRANCH=...` the branch, `PW_REPO=...` the repository (for a fork). Run it again at any time to refresh the download; your `.env` and data are kept.
+Other settings: `PW_DIR=/somewhere` changes the install folder, `PW_BRANCH=...` the branch (the server then keeps following it), `PW_REPO=...` the repository (for a fork). Run it again at any time to refresh the download; your `.env` and data are kept.
 
 Prefer to see what you run? Download it, read it, then run it: `curl -fsSLo get.sh <address>`, `less get.sh`, `sudo bash get.sh --domain ...`. The step-by-step version of the same thing is Parts 1 and 2 below.
 

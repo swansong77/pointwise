@@ -10,13 +10,14 @@ set -euo pipefail
 # shellcheck source=deploy/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
+if [ "${1:-}" = --target ]; then use_folder_env "${2:?--target needs an environment name}"; shift 2; else use_folder_env; fi
 EMAIL="${1:-}"
 [ -n "$EMAIL" ] || die "Usage: bash deploy/make-admin.sh you@example.com   (set PW_ADMIN_PASSWORD to create the account first)"
 check_docker
 [ -f "$PW_ENV_FILE" ] || die "No settings file at $PW_ENV_FILE. Run deploy/install.sh first."
 
 exists() {
-  [ "$(printf 'SELECT count(*) FROM "User" WHERE lower(email) = lower(:'"'"'email'"'"');\n' | pw_compose exec -T postgres psql -U pointwise -d pointwise -tA -v email="$EMAIL")" != "0" ]
+  [ "$(printf 'SELECT count(*) FROM "User" WHERE lower(email) = lower(:'"'"'email'"'"');\n' | pw_compose exec -T postgres psql -U pointwise -d "$PW_DB_NAME" -tA -v email="$EMAIL")" != "0" ]
 }
 
 if ! exists; then
@@ -32,6 +33,6 @@ if ! exists; then
   ' || die "The account could not be created (the message above says why; the password may be too weak)."
 fi
 
-printf 'UPDATE "User" SET role = '"'"'ADMIN'"'"' WHERE lower(email) = lower(:'"'"'email'"'"');\n' | pw_compose exec -T postgres psql -U pointwise -d pointwise -v email="$EMAIL" >/dev/null
-[ "$(printf 'SELECT role FROM "User" WHERE lower(email) = lower(:'"'"'email'"'"');\n' | pw_compose exec -T postgres psql -U pointwise -d pointwise -tA -v email="$EMAIL")" = "ADMIN" ] || die "Could not make $EMAIL an administrator."
-ok "$EMAIL is an administrator. Sign out and back in if you were already signed in."
+printf 'UPDATE "User" SET role = '"'"'ADMIN'"'"' WHERE lower(email) = lower(:'"'"'email'"'"');\n' | pw_compose exec -T postgres psql -U pointwise -d "$PW_DB_NAME" -v email="$EMAIL" >/dev/null
+[ "$(printf 'SELECT role FROM "User" WHERE lower(email) = lower(:'"'"'email'"'"');\n' | pw_compose exec -T postgres psql -U pointwise -d "$PW_DB_NAME" -tA -v email="$EMAIL")" = "ADMIN" ] || die "Could not make $EMAIL an administrator."
+ok "$EMAIL is an administrator ($PW_ENV_NAME). Sign out and back in if you were already signed in."

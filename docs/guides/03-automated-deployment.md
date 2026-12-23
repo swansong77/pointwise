@@ -86,7 +86,7 @@ To remove them: `sudo bash deploy/systemd/install-timers.sh --remove`.
 
 ### A4. Decide what "new code" means
 
-The timer deploys whatever lands on the branch the checkout follows. To keep a gate between your work and the server, develop on other branches and merge to `main` only when it is ready. If you would rather approve each update by hand, skip the timer and run `bash deploy/deploy.sh` yourself.
+The timer deploys whatever lands on `main`, or on the branch named by `PW_DEPLOY_BRANCH` in `.env`. A commit that did not come up healthy is not tried again until a newer one arrives. To keep a gate between your work and the server, develop on other branches and merge to `main` only when it is ready. If you would rather approve each update by hand, skip the timer and run `bash deploy/deploy.sh` yourself.
 
 ---
 
@@ -214,6 +214,8 @@ git reset --hard <good commit>            # (option B: revert on main instead, s
 bash deploy/deploy.sh --no-pull
 ```
 
+If the update had already changed the database, the script stops here: the older code does not know the newer tables. Restore the backup from before the update (next section), or add `--skip-migrate-check` when you know the older code works with them.
+
 With option A the timer would redeploy the newer commit on its next check; to hold back, run `sudo systemctl stop pointwise-deploy.timer` until you are ready (`start` to resume), or `git revert` the bad commit on the branch.
 
 ### The old version refuses to start on the new database
@@ -256,19 +258,34 @@ ls -lh ~/pointwise/backups | tail    # BACKUP_KEEP controls how many stay
 
 **Certificates.** Caddy renews them itself. If HTTPS ever shows a warning, `docker compose -p pointwise-prod logs caddy` says why (usually DNS or a blocked port 80).
 
+## A second PointWise: staging or a preview
+
+One folder is one PointWise. A folder is production unless its `.env` says `PW_ENVIRONMENT=...`, and the scripts refuse to put anything else in it. To try a branch on the same server, give it a folder, settings, secrets and ports of its own:
+
+```bash
+git clone https://github.com/swansong77/pointwise.git ~/pointwise-preview && cd ~/pointwise-preview
+git checkout feature/chase-ur
+PW_ENVIRONMENT=preview-chase-ur PW_DEPLOY_BRANCH=feature/chase-ur \
+  bash deploy/install.sh --private-address http://192.168.1.20:8081
+bash deploy.sh          # later updates, in the same folder
+```
+
+It has its own Docker project (`pointwise-preview-chase-ur`), databases and image names. `backup.sh`, `restore.sh` and `make-admin.sh` work on the folder they are in; add `--target preview-chase-ur` first to stop if that is not the one you mean. Remove it with `docker compose -p pointwise-preview-chase-ur down -v` and delete the folder.
+
 ## Quick reference
 
 | I want to… | Run |
 |---|---|
 | deploy default `main` now | `bash deploy.sh` (or `bash deploy/deploy.sh`) |
-| deploy `pointwise-v2` or a feature branch | `bash deploy.sh pointwise-v2` or `bash deploy.sh feature/chase-ur` |
-| deploy via environment variable | `DEPLOY_BRANCH=pointwise-v2 bash deploy.sh` |
-| check migration & env readiness without deploying | `bash deploy.sh pointwise-v2 --dry-run` |
+| make this server follow another branch | put `PW_DEPLOY_BRANCH=pointwise-v2` in `.env`, then `bash deploy.sh` |
+| put a branch that is not merged on production once | `bash deploy.sh feature/chase-ur --env prod --allow-unmerged` |
+| try a branch beside production | see [A second PointWise](#a-second-pointwise-staging-or-a-preview) |
+| check migration & env readiness without deploying | `bash deploy.sh --dry-run` |
 | deploy without pulling new code (after editing `.env`) | `bash deploy/deploy.sh --no-pull` |
 | deploy only if there is something new | `bash deploy/deploy.sh --if-changed` |
 | deploy ready-made images | `PW_BACKEND_IMAGE=… PW_FRONTEND_IMAGE=… bash deploy/deploy.sh --registry` |
 | back up now | `bash deploy/backup.sh` |
-| restore | `bash deploy/restore.sh backups/<file>` |
+| restore | `bash deploy/restore.sh backups/<file>` (into this folder's PointWise; it says which) |
 | add an administrator | `bash deploy/make-admin.sh someone@example.com` |
 | see services | `docker compose -p pointwise-prod ps` |
 | read logs | `docker compose -p pointwise-prod logs -f --tail 100 backend` |

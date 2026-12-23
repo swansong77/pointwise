@@ -13,8 +13,8 @@
 #   --dir DIR          PointWise's folder there (default /opt/pointwise)
 #   --ref REF          what to ship (default origin/main: pushed and merged code only). This checkout must be at that
 #                      commit, so the checks below test exactly what is shipped
-#   --branch NAME      target branch name on server (default derived from --ref, or main)
-#   --env NAME         environment name (default: prod for main, staging for develop, preview-<slug> for others)
+#   --allow-unmerged   ship a commit that is not in origin/main (this always goes to production)
+#   --skip-migrate-check   ship code older than the server's database (it must be known to work with it)
 #   --ssh-opts "..."   extra ssh options
 #   --skip-checks      do not run make check and make build here (the server still builds and health-checks)
 #   --skip-build       run make check but not make build
@@ -32,14 +32,15 @@ ok()   { printf '\033[1;32m ok\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mwarn\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[1;31mfail\033[0m %s\n' "$*" >&2; exit 1; }
 
-HOST="" DIR=/opt/pointwise REF=origin/main BRANCH="" ENV_NAME="" SSH_OPTS="" CHECKS=1 BUILD=1 YES=0
+HOST="" DIR=/opt/pointwise REF=origin/main UNMERGED=0 SKIP_MIGRATE=0 SSH_OPTS="" CHECKS=1 BUILD=1 YES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --to) HOST="${2:?--to needs USER@HOST}"; shift 2 ;;
     --dir) DIR="${2:?--dir needs a folder}"; shift 2 ;;
     --ref) REF="${2:?--ref needs a git ref}"; shift 2 ;;
-    --branch) BRANCH="${2:?--branch needs a branch name}"; shift 2 ;;
-    --env) ENV_NAME="${2:?--env needs an environment name}"; shift 2 ;;
+    --allow-unmerged) UNMERGED=1; shift ;;
+    --skip-migrate-check) SKIP_MIGRATE=1; shift ;;
+    --branch|--env) die "$1 is gone: this script only ships to production. Choose the commit with --ref; other environments have their own folder and run deploy.sh there." ;;
     --ssh-opts) SSH_OPTS="${2:-}"; shift 2 ;;
     --skip-checks) CHECKS=0; shift ;;
     --skip-build) BUILD=0; shift ;;
@@ -48,13 +49,6 @@ while [ $# -gt 0 ]; do
     *) die "Unknown option: $1 (try --help)" ;;
   esac
 done
-if [ -z "$BRANCH" ]; then
-  case "$REF" in
-    origin/*) BRANCH="${REF#origin/}" ;;
-    main|develop|pointwise-v2|feature/*|fix/*|hotfix/*) BRANCH="$REF" ;;
-    *) BRANCH="main" ;;
-  esac
-fi
 [ -n "$HOST" ] || die "Say which server: --to user@192.168.1.20 (try --help)"
 case "$HOST$DIR" in *[\ \;\&\|\$\`\"\'\\]*) die "--to and --dir must not contain spaces or shell characters." ;; esac
 
@@ -68,9 +62,27 @@ rlib() { rrun "bash -c '. deploy/lib.sh; $1'"; }
 # ── 1. this machine ─────────────────────────────────────────────────────────────
 say "1/6 Checking the code here"
 git rev-parse --git-dir >/dev/null 2>&1 || die "$ROOT is not a git checkout."
-case "$REF" in origin/*) git fetch --quiet origin || die "git fetch failed." ;; esac
+if git remote get-url origin >/dev/null 2>&1; then git fetch --quiet origin || die "git fetch failed."; fi
 COMMIT="$(git rev-parse --verify "$REF^{commit}" 2>/dev/null)" || die "Unknown ref: $REF"
 SHORT="$(git rev-parse --short "$COMMIT")"
+# main's code goes to production; anything else only when that is said out loud
+BRANCH=main
+if git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+  if ! git merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main; then
+    [ "$UNMERGED" = 1 ] || die "$REF ($SHORT) is not merged into origin/main, and this ships to production. Merge it first, or add --allow-unmerged. Nothing was shipped."
+    warn "$REF ($SHORT) is not merged into origin/main (--allow-unmerged)."
+    BRANCH="${REF#origin/}"
+    printf '%s' "$BRANCH" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9._/-]*$' || BRANCH=unmerged
+  fi
+else
+  warn "This checkout has no origin/main, so whether $SHORT is merged is unknown."
+fi
+# options the deploy script in that commit knows (an older one refuses new options)
+DEPLOY_OPTS=""
+knows() { git show "$COMMIT:deploy/deploy.sh" 2>/dev/null | grep -c -- "^ *$1)" >/dev/null; }
+if knows --branch; then DEPLOY_OPTS=" --branch '$BRANCH' --env prod"; fi
+if [ "$BRANCH" != main ] && knows --allow-unmerged; then DEPLOY_OPTS="$DEPLOY_OPTS --allow-unmerged"; fi
+if [ "$SKIP_MIGRATE" = 1 ] && knows --skip-migrate-check; then DEPLOY_OPTS="$DEPLOY_OPTS --skip-migrate-check"; fi
 SUBJECT="$(git log -1 --format=%s "$COMMIT" | cut -c1-70)"
 if [ "$CHECKS" = 1 ]; then
   [ "$(git rev-parse HEAD)" = "$COMMIT" ] || die "This checkout is at $(git rev-parse --short HEAD), not $REF ($SHORT). The checks must test what is shipped: git checkout main && git pull --ff-only (or --skip-checks)."
@@ -110,7 +122,7 @@ fi
 say "3/6 Copying $SHORT to the server"
 STAGE=".release-$SHORT"
 git archive --format=tar "$COMMIT" | rrun "rm -rf '$STAGE' && mkdir -p '$STAGE' && tar -xf - -C '$STAGE'" || die "Copying the code failed; nothing was changed."
-rrun "PW_ENV_FILE='$DIR/.env' PW_DEPLOY_DIR='$DIR' bash '$STAGE/deploy/check-env.sh' --branch '$BRANCH' ${ENV_NAME:+--env '$ENV_NAME'}" \
+rrun "PW_ENV_FILE='$DIR/.env' PW_DEPLOY_DIR='$DIR' bash '$STAGE/deploy/check-env.sh' $(knows --branch && printf %s "--branch '$BRANCH' --env prod")" \
   || { rrun "rm -rf '$STAGE'" || true; die "The server's settings are not ready for $SHORT (above); nothing was changed."; }
 
 # ── 4. switch the files ─────────────────────────────────────────────────────────
@@ -126,8 +138,8 @@ if [ "$ACCESS" = hybrid ]; then rrun "bash deploy/hybrid.sh --refresh --no-start
 
 # ── 5. deploy ───────────────────────────────────────────────────────────────────
 say "5/6 Deploying on the server (backup, build, restart, health checks; rolls back by itself on failure)"
-if ! rrun "${PW_PROMOTE_DEPLOY_CMD:-bash deploy/deploy.sh --no-pull --branch '$BRANCH' ${ENV_NAME:+--env '$ENV_NAME'}}"; then
-  die "The deploy did not come up healthy and went back to the previous containers (above). The files are $SHORT; to match the running version: bash scripts/promote-to-prod.sh --to $HOST --dir $DIR --ref ${OLD:-<previous commit>} --skip-checks"
+if ! rrun "${PW_PROMOTE_DEPLOY_CMD:-bash deploy/deploy.sh --no-pull$DEPLOY_OPTS}"; then
+  die "The deploy did not come up healthy and went back to the previous containers (above). The files are $SHORT; to match the running version: bash scripts/promote-to-prod.sh --to $HOST --dir $DIR --ref ${OLD:-<previous commit>} --skip-checks (add --skip-migrate-check if the new database migrations already ran and the old code works with them)"
 fi
 rrun "printf '%s\n' '$COMMIT' > .pointwise-commit"
 

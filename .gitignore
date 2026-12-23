@@ -55,6 +55,10 @@ extension-companion/dist-firefox/
 /backup-task.log
 /tscert-launchd.log
 /.pw-production
+/.pw-previous-*
+/.pw-failed-commit
+/.env.*
+!/.env.example
 /.pointwise-commit
 /.release-*/
 /deploy/certs/*

@@ -1,5 +1,4 @@
-# Example: branch-aware deploy to your own server (defaulting to main -> prod, develop -> staging,
-# pointwise-v2 / feature/* -> preview-*).
+# Example: deploy main to your own server. (.github/workflows/deploy.yml does the same for several branches and environments.)
 #
 # NOT active as shipped; see .github/workflows/deploy.yml or copy and configure your GitHub Environment secrets.
 # It is free for private repositories within GitHub's monthly free minutes, and free for public ones.
@@ -21,13 +20,8 @@
 name: deploy
 on:
   push:
-    branches: [main, develop, pointwise-v2]
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      branch:
-        description: "Branch to deploy (default: triggered branch)"
-        required: false
-        type: string
 
 concurrency: { group: deploy, cancel-in-progress: false }
 
@@ -99,8 +93,8 @@ jobs:
           PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
           ACTOR: ${{ github.repository_owner }}
         run: |
-          BRANCH="${{ github.event.inputs.branch || github.ref_name }}"
+          [ "$GITHUB_REF_NAME" = main ] || { echo "This workflow deploys main only."; exit 1; }
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$USER_@$HOST" \
-            "cd '$DIR' && git fetch --quiet origin && git checkout -B '$BRANCH' 'origin/$BRANCH' \
+            "cd '$DIR' && git fetch --quiet origin && git checkout --quiet -B main '$GITHUB_SHA' \
              && { [ -z '$PULL_TOKEN' ] || echo '$PULL_TOKEN' | docker login ghcr.io -u '$ACTOR' --password-stdin; } \
-             && PW_BACKEND_IMAGE='$BACKEND' PW_FRONTEND_IMAGE='$FRONTEND' bash deploy/deploy.sh --registry --no-pull --branch '$BRANCH'"
+             && PW_BACKEND_IMAGE='$BACKEND' PW_FRONTEND_IMAGE='$FRONTEND' bash deploy/deploy.sh --registry --no-pull --branch main"

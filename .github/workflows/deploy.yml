@@ -5,6 +5,9 @@
 #   pointwise-v2 -> preview-pointwise-v2
 #   feature/*   -> preview-<slug>
 #
+# Every environment needs its own folder on the server (DEPLOY_PATH) with its own settings file; deploy.sh refuses to mix them.
+# Production only takes commits that are in main.
+#
 # Deployment only runs when repository variable DEPLOY_ENABLED == 'true' (and corresponding
 # GitHub Environment secrets DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY / DEPLOY_PATH exist).
 name: Branch Deploy
@@ -40,22 +43,37 @@ jobs:
       gh_environment: ${{ steps.resolve.outputs.gh_environment }}
       tag: ${{ steps.resolve.outputs.tag }}
       owner: ${{ steps.resolve.outputs.owner }}
+      sha: ${{ steps.resolve.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # names chosen by people reach the shell as variables, never as text pasted into the script
       - id: resolve
+        env:
+          BRANCH: ${{ github.event.inputs.branch || github.ref_name }}
+          EXPLICIT: ${{ github.event.inputs.environment || '' }}
+          EVENT: ${{ github.event_name }}
         run: |
-          BRANCH="${{ github.event.inputs.branch || github.ref_name }}"
-          EXPLICIT="${{ github.event.inputs.environment || '' }}"
-          ENV_NAME="$(bash -c '. deploy/lib.sh; resolve_env_name "$1" "$2"' _ "$BRANCH" "$EXPLICIT")"
+          set -euo pipefail
+          . deploy/lib.sh
+          valid_branch_name "$BRANCH" || die "Not a branch name this workflow accepts."
+          ENV_NAME="$(resolve_env_name "$BRANCH" "$EXPLICIT")"
+          # one commit for the whole run: what is checked is what is built, tagged and deployed
+          if [ "$EVENT" = push ]; then SHA="$GITHUB_SHA"; else SHA="$(git rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")"; fi
+          if [ "$ENV_NAME" = prod ] && [ "$BRANCH" != main ]; then
+            git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || die "$BRANCH is not merged into main, so it is not deployed to production."
+          fi
           GH_ENV="$ENV_NAME"
           if [ "$ENV_NAME" = "prod" ]; then GH_ENV="production"; fi
-          TAG="${ENV_NAME}-${GITHUB_SHA::12}"
-          OWNER="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
-          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
-          echo "env_name=$ENV_NAME" >> "$GITHUB_OUTPUT"
-          echo "gh_environment=$GH_ENV" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
+          {
+            echo "branch=$BRANCH"
+            echo "env_name=$ENV_NAME"
+            echo "gh_environment=$GH_ENV"
+            echo "sha=$SHA"
+            echo "tag=${ENV_NAME}-${SHA::12}"
+            echo "owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          } >> "$GITHUB_OUTPUT"
 
   verify:
     needs: plan
@@ -63,7 +81,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.plan.outputs.branch }}
+          ref: ${{ needs.plan.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -77,9 +95,12 @@ jobs:
           done
           (cd sync-platform && npm run prepare-dev)
       - name: Run static checks, unit tests, and migration validation
+        env:
+          BRANCH: ${{ needs.plan.outputs.branch }}
+          ENV_NAME: ${{ needs.plan.outputs.env_name }}
         run: |
           make check
-          bash deploy/check-migrations.sh --branch "${{ needs.plan.outputs.branch }}" --env "${{ needs.plan.outputs.env_name }}" --offline
+          bash deploy/check-migrations.sh --branch "$BRANCH" --env "$ENV_NAME" --offline
 
   images:
     needs: [plan, verify]
@@ -88,7 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.plan.outputs.branch }}
+          ref: ${{ needs.plan.outputs.sha }}
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -145,6 +166,7 @@ jobs:
           USER_: ${{ secrets.DEPLOY_USER }}
           DIR: ${{ secrets.DEPLOY_PATH }}
           BRANCH: ${{ needs.plan.outputs.branch }}
+          SHA: ${{ needs.plan.outputs.sha }}
           ENV_NAME: ${{ needs.plan.outputs.env_name }}
           OWNER: ${{ needs.plan.outputs.owner }}
           TAG: ${{ needs.plan.outputs.tag }}
@@ -152,7 +174,8 @@ jobs:
           ACTOR: ${{ github.repository_owner }}
         run: |
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$USER_@$HOST" \
-            "cd '$DIR' && git fetch --quiet origin && git checkout -B '$BRANCH' 'origin/$BRANCH' \
+            "cd '$DIR' && { [ ! -f .pw-production ] || [ '$ENV_NAME' = prod ] || { echo 'DEPLOY_PATH is the production folder'; exit 1; }; } \
+             && git fetch --quiet origin && git checkout --quiet -B '$BRANCH' '$SHA' \
              && { [ -z '$PULL_TOKEN' ] || echo '$PULL_TOKEN' | docker login ghcr.io -u '$ACTOR' --password-stdin; } \
              && PW_BACKEND_IMAGE='ghcr.io/$OWNER/pointwise-backend:$TAG' \
                 PW_FRONTEND_IMAGE='ghcr.io/$OWNER/pointwise-frontend:$TAG' \

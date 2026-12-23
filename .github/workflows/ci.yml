@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main, develop, pointwise-v2, "feature/**"]
+  # every pull request, also one stacked on another branch
   pull_request:
-    branches: [main, develop, pointwise-v2, "feature/**"]
 
 jobs:
   check:
@@ -83,3 +83,12 @@ jobs:
             echo "== $d"
             (cd "$d" && npm audit --omit=dev --audit-level=high)
           done
+
+  deploy-scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Branch and environment rules of the deploy scripts
+        run: |
+          bash deploy/tests/test-branch-deploy.sh
+          bash deploy/tests/test-branch-safety.sh

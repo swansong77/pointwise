@@ -54,7 +54,19 @@ case "$(env_get BILLING_PROVIDER | tr '[:upper:]' '[:lower:]')" in
   *) problem "BILLING_PROVIDER must be mock, stripe, or lemonsqueezy" ;;
 esac
 # Non-production environments must never reuse live billing keys or collide with production URL/DB
+OWN="$(env_get PW_ENVIRONMENT)"
+[ -z "$OWN" ] || OWN="$(resolve_env_name "" "$OWN")"
+[ -z "$OWN" ] || [ "$OWN" = "$ENV_NAME" ] || problem "$PW_ENV_FILE is for '$OWN' (PW_ENVIRONMENT), not '$ENV_NAME'"
 if [ "$ENV_NAME" != "prod" ]; then
+  # a plain .env that does not say what it is for is production's
+  [ -n "$OWN" ] || [ "$(basename "$PW_ENV_FILE")" != .env ] || problem "$PW_ENV_FILE is production's settings file. '$ENV_NAME' needs its own, with PW_ENVIRONMENT=$ENV_NAME and its own secrets"
+  PROD_FILE="${PW_DEPLOY_DIR:-$PW_ROOT}/.env"
+  if [ -f "$PROD_FILE" ] && ! [ "$PROD_FILE" -ef "$PW_ENV_FILE" ]; then
+    for k in PW_PUBLIC_URL POSTGRES_PASSWORD JWT_ACCESS_SECRET NEXTAUTH_SECRET TOKEN_ENC_KEY; do
+      v="$(env_get "$k")"
+      [ -z "$v" ] || [ "$v" != "$(PW_ENV_FILE="$PROD_FILE" env_get "$k")" ] || problem "$k is the same as in $PROD_FILE; '$ENV_NAME' needs its own"
+    done
+  fi
   case "$(env_get STRIPE_SECRET_KEY)" in
     sk_live_*|rk_live_*) problem "Non-production env '$ENV_NAME' (branch '$BRANCH') cannot use live Stripe key (sk_live_/rk_live_)" ;;
   esac

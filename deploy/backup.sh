@@ -2,6 +2,7 @@
 # Makes an encrypted backup of the running production stack and copies it to ./backups (mode 600).
 #
 #   bash deploy/backup.sh                 uses BACKUP_PASSPHRASE from .env
+#   bash deploy/backup.sh --target NAME   stop unless this folder is that environment (prod, staging, preview-...)
 #   bash deploy/backup.sh --env           also carries the secrets that keep members signed in (they are inside the encrypted file)
 #
 # Run it from cron or a systemd timer for off-schedule copies; the server also makes its own nightly backup inside Docker
@@ -9,6 +10,9 @@
 set -euo pipefail
 # shellcheck source=deploy/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+TARGET=""
+if [ "${1:-}" = --target ]; then TARGET="${2:?--target needs an environment name}"; shift 2; fi
+use_folder_env "$TARGET"
 check_docker
 PASS="$(env_get BACKUP_PASSPHRASE)"
 [ -n "$PASS" ] || die "BACKUP_PASSPHRASE is empty in $PW_ENV_FILE."
@@ -23,4 +27,4 @@ chmod 600 "$PW_ROOT/backups/$(basename "$FILE")"
 KEEP="$(env_get BACKUP_KEEP)"; KEEP="${KEEP:-14}"
 # shellcheck disable=SC2012
 ls -1t "$PW_ROOT"/backups/*.pwbackup 2>/dev/null | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f "$old"; done
-ok "Backup saved: $PW_ROOT/backups/$(basename "$FILE")"
+ok "Backup of $PW_ENV_NAME saved: $PW_ROOT/backups/$(basename "$FILE")"
