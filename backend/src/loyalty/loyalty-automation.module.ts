@@ -251,7 +251,9 @@ export class LoyaltyIngestController {
       const ctx = await this.auto.memberAndAccounts(userId, profileId, rule.programCode);
       if (!ctx) throw new BadRequestException('That household member is not in your household. Reload the members in the extension.');
       member = ctx.member;
-      const mismatch = dto.confirmMember ? null : memberMismatch({ selected: ctx.member, members: ctx.members, accounts: ctx.accounts, programName: rule.name, pageDigits: digits, detectedName: dto.detectedMemberName });
+      const read0 = parsed.observations.find((o) => o.entity === 'ACCOUNT' && o.field === 'balance')?.value;
+      const pageBalance = hasCards ? null : typeof read0 === 'number' ? read0 : null;
+      const mismatch = dto.confirmMember ? null : memberMismatch({ selected: ctx.member, members: ctx.members, accounts: ctx.accounts, programName: rule.name, pageDigits: digits, detectedName: dto.detectedMemberName, pageBalance });
       if (mismatch) return { accepted: false, mismatch: { memberId: mismatch.memberId, memberName: mismatch.memberName, memberRole: memberRole(ctx.members.find((m) => m.id === mismatch.memberId)!) }, reason: `${mismatch.reason} Switch to ${mismatch.memberName}, or confirm ${ctx.member.nickname}.`, ...base };
     }
     // the member is part of the evidence: the same page text for two members (or an explicit override retry) is distinct

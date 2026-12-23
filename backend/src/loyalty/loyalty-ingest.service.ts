@@ -7,7 +7,7 @@ import { decideUpdate, FieldState, Incoming, refreshConfidence, SOURCE_RELIABILI
 import { ParsedObservation } from '../domain/loyalty-email';
 import { parseConditions } from '../domain/loyalty-conditions';
 import { ALIASES, catalogByCode, codesOf } from '../domain/program-catalog';
-import { canonicalProgramCode, cardExternalKey, matchWalletCard, normalizeLast4, programSubAccountStrategy, reconcileAccountBalance, resolveCardEcosystem, sanitizePoints, validateCardIdentityCandidate, WalletCardCandidate } from '../domain/balance-reconciliation';
+import { canonicalProgramCode, cardExternalKey, looksLikeCardProduct, matchWalletCard, normalizeLast4, programSubAccountStrategy, reconcileAccountBalance, resolveCardEcosystem, sanitizePoints, slugCardName, validateCardIdentityCandidate, WalletCardCandidate } from '../domain/balance-reconciliation';
 
 const ACCOUNT_FIELDS = ['balance', 'pendingBalance', 'lifetimePoints', 'statusLevel', 'statusDeadline', 'expiresAt', 'lastActivityAt'] as const;
 type AccountField = (typeof ACCOUNT_FIELDS)[number];
@@ -98,6 +98,13 @@ type Prov = Record<string, { sourceType: SourceType; reliability: number; observ
 const toJson = (v: unknown): Prisma.InputJsonValue => (v instanceof Date ? v.toISOString() : v === undefined ? null : (v as Prisma.InputJsonValue)) ?? Prisma.JsonNull as never;
 
 /** The single funnel every loyalty observation passes through (email, statement, extension, manual, future APIs). */
+const isPurchase = (name: string): boolean => {
+  const c = validateCardIdentityCandidate(name);
+  return !c.ok && c.reason === 'MERCHANT_OR_TRANSACTION';
+};
+/** What a saved row becomes when it was a purchase, not a card: kept for the record, out of the list and the sum. */
+const NOT_A_CARD = { active: false, status: 'ARCHIVED' as const, lastError: 'This was a purchase in the activity list, not a card.' };
+
 @Injectable()
 export class LoyaltyIngestService {
   constructor(private readonly prisma: PrismaService) {}
@@ -480,9 +487,8 @@ export class LoyaltyIngestService {
       ? await this.prisma.walletCard.findMany({
           where: {
             wallet: { userId: ctx.userId },
-            status: { not: 'CLOSED' },
           },
-          select: { id: true, profileId: true, lastFour: true, nickname: true, sourceRef: true, cardholder: true, profile: { select: { nickname: true, firstName: true, lastName: true } }, card: { select: { name: true, currency: { select: { code: true } } } } },
+          select: { id: true, status: true, profileId: true, lastFour: true, nickname: true, sourceRef: true, cardholder: true, profile: { select: { nickname: true, firstName: true, lastName: true } }, card: { select: { name: true, currency: { select: { code: true } } } } },
         })
       : [];
     const profiles = this.prisma.profile?.findMany
@@ -491,7 +497,9 @@ export class LoyaltyIngestService {
     const holderNames = profiles.flatMap((p) => [p.nickname, p.firstName, p.lastName, [p.firstName, p.lastName].filter(Boolean).join(' ')].filter((x): x is string => Boolean(x)));
     const codeSet = new Set(codes);
     const eligibleWalletCards = rawWalletCards.filter((w) => !w.card.currency?.code || codeSet.has(w.card.currency.code));
-    const earningWalletCards = eligibleWalletCards.filter((w) => w.card.currency?.code && codeSet.has(w.card.currency.code));
+    // a closed card may still be on the issuer's page: it is recognised by its digits, but never expected
+    const closedIds = new Set(rawWalletCards.filter((w) => w.status === 'CLOSED').map((w) => w.id));
+    const earningWalletCards = eligibleWalletCards.filter((w) => !closedIds.has(w.id) && w.card.currency?.code && codeSet.has(w.card.currency.code));
     const walletCandidates: WalletCardCandidate[] = eligibleWalletCards.map((w) => ({
       id: w.id,
       profileId: w.profileId,
@@ -502,6 +510,10 @@ export class LoyaltyIngestService {
       sourceRef: w.sourceRef ?? null,
       holderName: w.profile?.nickname ?? ([w.profile?.firstName, w.profile?.lastName].filter(Boolean).join(' ') || null),
     }));
+
+    const openCandidates = walletCandidates.filter((w) => !closedIds.has(w.id));
+    const closedCandidates = walletCandidates.filter((w) => closedIds.has(w.id) && w.profileId === account.profileId);
+    const walletNames = new Set(walletCandidates.flatMap((w) => [w.cardName, w.nickname]).filter((x): x is string => !!x).map(slugCardName));
 
     const priorSubRows = await this.prisma.subAccountBalance.findMany({ where: { loyaltyAccountId: account.id } });
     const priorByKey = new Map(priorSubRows.map((s) => [s.externalKey, s]));
@@ -521,6 +533,11 @@ export class LoyaltyIngestService {
         await log(obs, 'CARD', null, 'balance', 'REJECTED', `Rejected suspect card identity "${c.cardName}" (${identityCheck.reason}).`, undefined, `:${extKey}`);
         continue;
       }
+      // a shop no list knows ("KEY FOOD ••1234 40 pts") has no card word in it either; its digits are those of the card that paid
+      if (!looksLikeCardProduct(c.cardName) && !walletNames.has(slugCardName(c.cardName))) {
+        await log(obs, 'CARD', null, 'balance', 'REJECTED', `"${c.cardName}" is not a card PointWise knows; it may be a purchase.`, undefined, `:${extKey}`);
+        continue;
+      }
       const priorSub = priorByKey.get(extKey);
       if (priorSub && !ctx.force) {
         const dropMsg = implausibleDrop({
@@ -538,7 +555,12 @@ export class LoyaltyIngestService {
           continue;
         }
       }
-      const matchedCard = matchWalletCard(walletCandidates, c.cardName, c.last4, account.profileId, c.providerAccountId);
+      const closedMatch = () => {
+        const d = normalizeLast4(c.last4);
+        const hits = d ? closedCandidates.filter((w) => normalizeLast4(w.lastFour) === d) : [];
+        return hits.length === 1 ? hits[0] : null;
+      };
+      const matchedCard = matchWalletCard(openCandidates, c.cardName, c.last4, account.profileId, c.providerAccountId) ?? closedMatch();
       const pending = c.pendingBalance != null ? sanitizePoints(c.pendingBalance) : null;
       const productTitle = (matchedCard?.cardName ?? c.cardName).slice(0, 120);
       const nickTitle = matchedCard?.nickname?.trim() ? matchedCard.nickname.trim().slice(0, 80) : null;
@@ -596,6 +618,10 @@ export class LoyaltyIngestService {
       }
       cardsUpdated++;
     }
+
+    // purchases an earlier version saved as cards leave the list and the sum
+    const purchases = priorSubRows.filter((s) => s.active && s.subType === 'CARD' && !s.walletCardId && isPurchase(s.cardName)).map((s) => s.id);
+    if (purchases.length) await this.prisma.subAccountBalance.updateMany({ where: { id: { in: purchases } }, data: NOT_A_CARD });
 
     const allSubRows = await this.prisma.subAccountBalance.findMany({ where: { loyaltyAccountId: account.id } });
     const memberWalletCards = earningWalletCards.filter((w) => w.profileId === account.profileId || (w.profileId == null && earningWalletCards.length === 1));
@@ -759,11 +785,12 @@ export class LoyaltyIngestService {
         }
       } else {
         const check = validateCardIdentityCandidate(s.cardName, { holderNames: [...holderNames, s.accountHolderName] });
-        if (!check.ok && s.status !== 'STALE') {
+        if (!check.ok && (s.status !== 'STALE' || isPurchase(s.cardName))) {
           await this.prisma.subAccountBalance.update({
             where: { id: s.id },
-            data: { status: 'STALE', lastError: 'Suspect card identity: link card in Wallet or recapture.' },
+            data: isPurchase(s.cardName) ? NOT_A_CARD : { status: 'STALE', lastError: 'Suspect card identity: link card in Wallet or recapture.' },
           });
+          if (isPurchase(s.cardName)) Object.assign(s, NOT_A_CARD);
           flagged++;
         }
       }
@@ -778,11 +805,12 @@ export class LoyaltyIngestService {
       for (const [acctId, list] of byAccount.entries()) {
         const cardSum = list.reduce((sum, x) => sum + Math.max(0, x.balance), 0);
         if (cardSum <= 0) continue;
-        const parent = this.prisma.loyaltyAccount.findFirst ? await this.prisma.loyaltyAccount.findFirst({ where: { id: acctId }, select: { balance: true } }) : null;
+        const parent = this.prisma.loyaltyAccount.findFirst ? await this.prisma.loyaltyAccount.findFirst({ where: { id: acctId }, select: { balance: true, reportedBalance: true } }) : null;
         if (parent && parent.balance !== cardSum) {
+          const reported = parent.reportedBalance ?? null;
           await this.prisma.loyaltyAccount.update({
             where: { id: acctId },
-            data: { balance: cardSum, calculatedBalance: cardSum, verificationStatus: 'MATCHED' },
+            data: { balance: cardSum, calculatedBalance: cardSum, reconciliationDelta: reported === null ? null : cardSum - reported, verificationStatus: reported === null || reported === cardSum ? 'MATCHED' : 'MISMATCH' },
           });
         }
       }

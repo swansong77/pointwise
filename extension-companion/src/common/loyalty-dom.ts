@@ -40,7 +40,22 @@ const PROMO_RE = /\b(?:earn(?:ed|s)?|bonus|up to|get|offer|spend|welcome|refer(?
 const SUMMARY_HEADER_WORD_RE = /^\s*(?:total|available|rewards?|thank\s*you|ultimate|membership|aadvantage)/i;
 const NOISE_CARD_NAME_RE = /^(?:total|combined|all|hi|hello|welcome|mr\.?|ms\.?|mrs\.?|account|balance|available|rewards|points|miles|summary|statement|payment|minimum due|activity|transactions?|recent activity)$/i;
 const MERCHANT_RE = /\b(?:wal[-\s]?mart|sam'?s\s*club|costco|amazon(?:\.com)?|amzn|target|shell|exxon|chevron|mobil|sunoco|bp|starbucks|dunkin|mcdonald'?s|chipotle|home\s*depot|lowe'?s|best\s*buy|whole\s*foods|trader\s*joe'?s|kroger|publix|safeway|albertsons|cvs|walgreens|rite\s*aid|uber(?:\s*eats)?|lyft|doordash|grubhub|instacart|netflix|spotify|hulu|disney\+?|apple\.com|google\s*\*|paypal\s*\*|sq\s*\*|tst\*|pos\s+|ach\s+|purchase|merchant|earning\s+on)\b/i;
-const CARD_KEYWORD_RE = /\b(?:card|visa|mastercard|amex|american\s+express|chase|sapphire|freedom|ink|citi|strata|diamond|simplicity|costco\s+anywhere|custom\s+cash|double\s+cash|thankyou|aadvantage|capital\s+one|venture|quicksilver|savor|spark|wells\s+fargo|autograph|active\s+cash|reflect|attune|bilt|bank\s+of\s+america|customized\s+cash|unlimited\s+cash|premium\s+rewards|us\s+bank|altitude|discover|reserve|preferred|unlimited|flex|select|platinum|elite|premier|business|world|explorer|quest|club|united|delta|skymiles|bonvoy|honors|hyatt|ihg|one\s+rewards|southwest|alaska|jetblue|aeroplan)\b/i;
+const CARD_KEYWORD_RE = /\b(?:card|visa|mastercard|amex|american\s+express|chase|sapphire|freedom|ink|citi|strata|diamond|simplicity|costco\s+anywhere|custom\s+cash|double\s+cash|thankyou|aadvantage|capital\s+one|venture|quicksilver|savor|spark|wells\s+fargo|autograph|active\s+cash|reflect|attune|bilt|bank\s+of\s+america|customized\s+cash|unlimited\s+cash|premium\s+rewards|us\s+bank|altitude|discover|reserve|preferred|unlimited|flex|select|platinum|elite|premier|business|world|explorer|quest|united|delta|skymiles|bonvoy|honors|hyatt|ihg|one\s+rewards|southwest|alaska|jetblue|aeroplan)\b/i;
+/** Page wording around a purchase in an activity list; screen-reader text is often glued to the merchant ("detailsWAL-MART"). */
+const ACTIVITY_COPY_RE = /\b(?:show|hide|view|see)\s+(?:more|less|all)\b|transaction\s+details|(?:recent|points?)\s+(?:points?\s+)?activity/i;
+
+/** Places that share a brand with a card: "DELTA AIR LINES" and "HYATT REGENCY" are purchases, "Delta SkyMiles Gold Card" is not. */
+const PLACE_RE = /\b(?:air|air\s?lines?|airways|hotels?|resorts?|inn|suites?|regency|place|rentals?|market|stores?|pharmacy|restaurant|grill|cafe|coffee|pizza|foods?|gas|fuel|parking|online|\.com)\b/i;
+const CARD_WORD_RE = /\b(?:card|visa|mastercard|amex|american\s+express|aadvantage|aviator|skymiles|mileageplus|aeroplan|bonvoy|honors|signature|infinite)\b/i;
+
+/** The name without a card picker's own label, and with glued words apart. */
+function tidyCardLabel(raw: string): string {
+  return raw
+    .replace(/([a-z])([A-Z]{2,})/g, '$1 $2')
+    .replace(/^\s*(?:choose|select|switch)\s+(?:an?\s+|your\s+)?(?:account|card)s?\s*:?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 const TX_ROW_CUE_RE = /(?:\$\s*\d[\d,]*\.\d{2}|\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])(?:\/\d{2,4})?\b|\+\s*\d[\d,]*\s*(?:pts|points?|miles?)\b)/i;
 const SUMMARY_LABEL_RE =
   /(?:total\s+(?:available\s+)?(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|combined\s+(?:balance|points?|miles?)|available\s+(?:ultimate\s+rewards|thankyou|membership\s+rewards|points?|miles?)|all\s+points?\s+available)\s*(?:balance)?\s*(?:is|:|-\s+)?\s*(?<![-$\u2212.\d,])(\d{1,3}(?:,\d{3})+|\d{1,9})(?![\d,]*\.\d)(?![\d,])\s*(?:pts|points?|miles?)?\b/gi;
@@ -87,7 +102,7 @@ export function inferProgramFromRewardText(text: string): { programCode?: string
 }
 
 function cleanExtractedCardName(rawName: string): { cardName: string; accountHolderName?: string } {
-  let s = rawName
+  let s = tidyCardLabel(rawName)
     .replace(/^(?:card|account|product|rewards?|selected|switch\s+to)\s*[:\-]\s*/i, '')
     .replace(/\s*[-–|•]\s*(?:thank\s*you|aadvantage|ultimate\s+rewards|membership\s+rewards).*/i, '')
     .replace(/\s+/g, ' ')
@@ -103,7 +118,8 @@ function cleanExtractedCardName(rawName: string): { cardName: string; accountHol
 }
 
 function isValidExtractedCardName(cardName: string, fragment: string, holderNames: string[] = []): boolean {
-  if (!cardName || cardName.length < 3 || NOISE_CARD_NAME_RE.test(cardName)) return false;
+  if (!cardName || cardName.length < 3 || NOISE_CARD_NAME_RE.test(cardName) || ACTIVITY_COPY_RE.test(cardName)) return false;
+  if (PLACE_RE.test(cardName) && !CARD_WORD_RE.test(cardName)) return false;
   const hasCardKeyword = CARD_KEYWORD_RE.test(cardName);
   if (MERCHANT_RE.test(cardName) && !/costco\s+anywhere|amazon\s+prime\s+(?:visa|rewards|store)|target\s+circle\s+card|walmart\s+(?:rewards|onepay)/i.test(cardName)) {
     return false;
@@ -196,6 +212,8 @@ export function parseRewardsExtraction(raw: RawPageExtraction): ParsedRewardsExt
       if (PROMO_RE.test(fragment)) continue;
       const { cardName, accountHolderName } = cleanExtractedCardName(m[1]);
       if (!isValidExtractedCardName(cardName, fragment, holderNames)) continue;
+      // outside a card picker, a name without any card word is a shop no list knows
+      if (basePriority < 30 && !CARD_KEYWORD_RE.test(cardName)) continue;
       const last4 = m[2];
       const balance = Number(m[3].replace(/,/g, ''));
       if (!Number.isFinite(balance) || balance < 0) continue;

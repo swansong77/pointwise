@@ -203,6 +203,8 @@ export function verificationView(r: Pick<DashRow, 'verificationStatus' | 'calcul
   if (!status || status === 'UNVERIFIED') return null;
   const cardSubs = r.subAccounts?.filter((s) => s.kind === 'CARD') ?? [];
   const captured = cardSubs.filter((s) => s.capturedAt || s.balance !== null).length;
+  if (status === 'MATCHED' && r.reportedBalance == null && r.calculatedBalance != null && cardSubs.length)
+    return { tone: 'info', label: 'Sum of cards', detail: `${cardSubs.length} card${cardSubs.length === 1 ? '' : 's'}, no portal total to compare` };
   if (status === 'MATCHED') {
     return { tone: 'good', label: 'Matched', detail: r.calculatedBalance != null && cardSubs.length ? `${cardSubs.length} card${cardSubs.length === 1 ? '' : 's'} verified` : null };
   }

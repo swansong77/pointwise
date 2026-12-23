@@ -7,7 +7,7 @@
  * against real program emails or pages, so every rule carries `verified: false`, the output says so, and a
  * rule that does not match produces nothing rather than a guess. Message bodies are never stored.
  */
-import { inferProgramCodeFromLabel, validateCardIdentityCandidate } from './balance-reconciliation';
+import { inferProgramCodeFromLabel, looksLikeCardProduct, validateCardIdentityCandidate } from './card-identity';
 import { parseOfferDate } from './offer-import';
 
 export const LOYALTY_PARSER_VERSION = 'loyalty-email/1';
@@ -144,6 +144,10 @@ const CERT_RES: Array<[string, 'FREE_NIGHT' | 'COMPANION' | 'UPGRADE', RegExp]> 
 ];
 const CERT_ISSUE = /\b(?:earned|received|added|issued|credited|awarded|now (?:has|have)|you have|available)\b/i;
 const CAP_RE = new RegExp(`(?:valid\\s+)?(?:for\\s+)?(?:stays?\\s+)?(?:up to|worth up to|up-to)\\s*${NUM}\\s*points?`, 'i');
+/** Terms and advertising that name an award without giving one. */
+const CERT_FINE_PRINT = /\b(?:except|unless|exclud(?:e|es|ing)|not (?:count|qualify|eligible|earn)|(?:does|do) not|specifically designated|toward(?:s)?|to (?:earn|qualify for)|when you|after you|apply (?:now|today)|new cardmembers?|terms (?:and|&) conditions|non-revenue)\b/i;
+/** Wording that says this member has one. */
+const CERT_OWNED = /\b(?:you(?:'|’)?ve|you have|you (?:now |just )?(?:earned|received)|your (?:new|companion|free night|[\w ]{0,20}(?:certificate|award|pass)))\b|\b(?:has|have) been (?:added|issued|credited|deposited|awarded)\b/i;
 const CERT_EXPIRES = new RegExp(`(?:expires?|valid\\s+(?:through|until|thru)|use (?:it )?by)\\s*(?:on|:)?\\s*${DATE}`, 'i');
 const CERT_COUNT = /\b(\d{1,2})\s*(?:x\s*)?(?:free night|companion|upgrade)/i;
 const EARN_RE = new RegExp(`(?:you )?(?:earned|received|were credited with)\\s+${NUM}\\s*${UNIT}`, 'i');
@@ -222,7 +226,7 @@ export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
       .replace(/^(?:card|account|product|rewards?|selected|switch\s+to)\s*[:\-]\s*/i, '')
       .replace(/\s+/g, ' ')
       .trim();
-    if (!validateCardIdentityCandidate(cardName, { rawContext: m[0] }).ok) continue;
+    if (!validateCardIdentityCandidate(cardName, { rawContext: m[0] }).ok || !looksLikeCardProduct(cardName)) continue;
     const last4 = m[2];
     const balance = toInt(m[3]);
     if (!Number.isFinite(balance) || balance < 0) continue;
@@ -239,7 +243,7 @@ export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
 
   // Multiline header-first card format:
   // "Total ThankYou® Points\nfor card ending in 8976\n\n1,947"
-  // "Total Available Miles\nfor card ending in 7004\n\n123,575"
+  // "Total Available Miles\nfor card ending in 1234\n\n90,000"
   const headerCardRe = new RegExp(
     `([^\\n]{0,90}?(?:thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|aadvantage®?|capital\\s+one|wells\\s+fargo|bilt|total\\s+available|available|rewards?)[A-Za-z®™℠\\s]{0,30}?\\b(?:points?|pts|miles?|rewards?))\\s*(?:\\n|\\s)+(?:for\\s+)?(?:card|account)\\s+(?:ending\\s+in|ending|••••|••|\\*{2,}|x{2,}|\\.{3}|-)\\s*(\\d{4,5})\\b(?:[\\s\\n:–\\-•]*(?:available|balance|points?|pts|miles?|rewards?))?[\\s\\n:–\\-•]{1,28}${UNSIGNED_NUM}(?!\\s*[xX%])`,
     'gi',
@@ -262,7 +266,7 @@ export function parseCardBalancesFromText(text: string): ParsedCardBalance[] {
     }
   }
 
-  // Ending-first multiline format ("for card ending in 7004\nTotal Available Miles\n123,575")
+  // Ending-first multiline format ("for card ending in 1234\nTotal Available Miles\n90,000")
   const endingFirstRe = new RegExp(
     `(?:for\\s+)?(?:card\\s+)?(?:ending\\s+in|••••|••|\\*{2,}|x{2,}|\\.{3})\\s*(\\d{4,5})\\b[^\\n]{0,30}\\n\\s*([^\\n]{0,80}?(?:thank\\s*you®?|ultimate\\s+rewards®?|membership\\s+rewards®?|aadvantage®?|total\\s+available|available\\s+(?:points?|miles?)|rewards?\\s+balance)[^\\n]{0,30}?)\\s*(?:[\\s\\n:–\\-•]*(?:available|balance))?[\\s\\n:–\\-]{1,28}${UNSIGNED_NUM}(?!\\s*[xX%])`,
     'gi',
@@ -395,6 +399,7 @@ export function parseLoyaltyText(program: ProgramRule | null, subject: string, t
     if (!m) continue;
     const near = snippet(body, m.index, 320);
     if (!CERT_ISSUE.test(near) && !CERT_EXPIRES.test(near)) continue;
+    if (CERT_FINE_PRINT.test(near) && !CERT_OWNED.test(near)) continue;
     const exp = CERT_EXPIRES.exec(near);
     const cap = CAP_RE.exec(near);
     const count = CERT_COUNT.exec(near);

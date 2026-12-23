@@ -296,8 +296,9 @@ describe('OPP-CHASE-UR-002: Chase card identity resolution & historical repair',
       cardName: 'Chase Freedom',
     });
     expect(legacyRows[2]).toMatchObject({
-      status: 'STALE',
-      lastError: 'Suspect card identity: link card in Wallet or recapture.',
+      status: 'ARCHIVED',
+      active: false,
+      lastError: expect.stringMatching(/a purchase/),
     });
   });
 });

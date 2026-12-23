@@ -49,7 +49,9 @@ export function memberMismatch(input: {
   selected: HouseholdMemberRef;
   members: HouseholdMemberRef[];
   /** this program's accounts in the household */
-  accounts: Array<{ profileId: string; accountLast4: string | null }>;
+  accounts: Array<{ profileId: string; accountLast4: string | null; balance?: number }>;
+  /** the balance the page shows */
+  pageBalance?: number | null;
   programName: string;
   pageDigits?: string | null;
   detectedName?: string | null;
@@ -69,6 +71,14 @@ export function memberMismatch(input: {
   if (name.length >= 2 && firstName(selected.nickname) !== name) {
     const others = members.filter((m) => m.id !== selected.id && firstName(m.nickname) === name);
     if (others.length === 1) return { memberId: others[0].id, memberName: others[0].nickname, reason: `This page greets ${input.detectedName}, which looks like ${others[0].nickname}, not ${selected.nickname}.` };
+  }
+  // no number and no name to go by: exactly another member's balance, and not the chosen member's, is most likely their page
+  const shown = input.pageBalance;
+  if (shown && shown >= 100) {
+    const holders = new Set(accounts.filter((a) => a.balance === shown).map((a) => a.profileId));
+    const own = accounts.filter((a) => a.profileId === selected.id && (a.balance ?? 0) > 0);
+    const other = holders.size === 1 && own.length && !holders.has(selected.id) ? byId.get([...holders][0]) : undefined;
+    if (other && firstName(selected.nickname) !== name) return { memberId: other.id, memberName: other.nickname, reason: `This page shows ${shown.toLocaleString('en-US')}, exactly ${other.nickname}'s ${programName} balance and not ${selected.nickname}'s.` };
   }
   return null;
 }

@@ -106,6 +106,7 @@ sync-copy: ## copy sync-platform into loyaltysync, benefitsync and sync-runner a
 	cd sync-platform && npm run sync:all
 sync-check: ## check the copies are current
 	cd sync-platform && npm run -s check:all
+	@node loyaltysync/scripts/sync-core.js --check && echo 'parser copies are current'
 send-test-alert: ## send a made-up card alert e-mail to the local API (docs/auto-capture.md)
 	bash scripts/send-test-alert.sh
 
