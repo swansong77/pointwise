@@ -357,7 +357,11 @@ describe("TC-EXT-HH: household members in the extension", () => {
   });
 
   it("switching to Me mid-session: the same page text updates Me's account (the member is part of the capture)", async () => {
-    const r = (await snap({ program: "AMEX_MR", text: AMEX("87,654"), householdMemberId: alex, householdMemberRole: "Me" }).expect(200)).body;
+    // exactly Sam's balance, and nothing on the page says whose it is: asked first, saved only once confirmed
+    const asked = (await snap({ program: "AMEX_MR", text: AMEX("87,654"), householdMemberId: alex, householdMemberRole: "Me" }).expect(200)).body;
+    expect(asked).toMatchObject({ accepted: false, mismatch: { memberId: sam, memberName: "Sam" } });
+    expect(await balanceOf(alexMr)).toBe(100_000);
+    const r = (await snap({ program: "AMEX_MR", text: AMEX("87,654"), householdMemberId: alex, householdMemberRole: "Me", confirmMember: true }).expect(200)).body;
     expect(r).toMatchObject({ accepted: true, accountId: alexMr, member: { name: "Alex" } });
     expect([await balanceOf(alexMr), await balanceOf(samMr)]).toEqual([87_654, 87_654]);
   });

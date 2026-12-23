@@ -4,7 +4,8 @@
  * decides what to do when a new observation meets a stored value (ADR-017, ADR-018):
  *
  *   - a lower-reliability observation NEVER overwrites a higher-reliability one;
- *   - the same value from another source confirms it;
+ *   - ...except its own source's newer reading: the trust stored with a value must not lock that source out;
+ *   - the same value from another source confirms it (within 1%, but the more exact reading is then taken);
  *   - different values from sources within 10 reliability points are a conflict for the user to settle;
  *   - a stored value that has gone stale is flagged, and the newer lower-reliability observation waits as pending
  *     (never silently applied);
@@ -124,7 +125,9 @@ export function decideUpdate(field: string, current: FieldState | null, incoming
     return make('KEEP', `Older than the stored value (${dayKey(incoming.observedAt)} < ${dayKey(current.observedAt)}); kept as history only.`, { currentStale: stale });
   }
 
-  if (!isMaterial(current.value, incoming.value)) {
+  // a small difference is no disagreement, but 504,000 is not 500,000: a source at least as good sets the exact number
+  const nudged = typeof current.value === 'number' && typeof incoming.value === 'number' && current.value !== incoming.value && inRel >= current.reliability;
+  if (!nudged && !isMaterial(current.value, incoming.value)) {
     const different = incoming.sourceType !== current.sourceType;
     return make('CONFIRM', different ? `Confirmed by a second source (${SOURCE_LABEL[incoming.sourceType]}).` : 'Same value observed again.', {
       currentStale: false,
@@ -134,6 +137,9 @@ export function decideUpdate(field: string, current: FieldState | null, incoming
   }
 
   if (inRel >= current.reliability) return make('ACCEPT', inRel > current.reliability ? `Higher reliability (${inRel} > ${current.reliability}).` : 'Newer observation of equal reliability.', { currentStale: stale, next: asState() });
+
+  // the same source again, later: what it says now replaces what it said then, whatever trust was stored at the time
+  if (incoming.sourceType === current.sourceType) return make('ACCEPT', `Newer reading from the same source (${SOURCE_LABEL[incoming.sourceType]}).`, { currentStale: stale, next: asState() });
 
   // lower reliability from here on
   if (current.reliability - inRel <= CONFLICT_BAND) return make('CONFLICT', `Sources disagree (${SOURCE_LABEL[incoming.sourceType]} ${inRel} vs ${SOURCE_LABEL[current.sourceType]} ${current.reliability}); needs your decision.`, { currentStale: stale });

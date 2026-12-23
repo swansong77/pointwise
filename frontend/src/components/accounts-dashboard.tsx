@@ -566,6 +566,7 @@ function AccountRow(props: {
               <td className="p-0" />
               <td className="py-1.5 pl-12 pr-3 text-slate-800">
                 <span>{s.cardProductName ?? s.name}</span>
+                {s.last4 && <span className="ml-1.5 font-mono text-slate-600 xl:hidden">••{s.last4}</span>}
                 {s.cardNickname && s.cardNickname !== (s.cardProductName ?? s.name) && (
                   <span className="ml-1.5 text-[11px] text-slate-500">({s.cardNickname})</span>
                 )}
@@ -626,7 +627,7 @@ function AccountRow(props: {
                 <span>
                   Verification:{' '}
                   <strong className={r.verificationStatus === 'MATCHED' ? 'text-emerald-800' : r.verificationStatus === 'MISMATCH' ? 'text-amber-800' : 'text-sky-800'}>
-                    {r.verificationStatus === 'MATCHED' ? '✅ Matched' : r.verificationStatus === 'MISMATCH' ? '⚠ Difference Detected' : 'Partial coverage'}
+                    {r.verificationStatus === 'MATCHED' && r.reportedBalance == null ? 'Sum of cards (no portal total to compare)' : r.verificationStatus === 'MATCHED' ? '✅ Matched' : r.verificationStatus === 'MISMATCH' ? '⚠ Difference Detected' : 'Partial coverage'}
                   </strong>
                 </span>
                 {r.calculatedBalance != null && <span className="tabular-nums">Card sum: <strong>{num(r.calculatedBalance)}</strong> {r.unit}</span>}

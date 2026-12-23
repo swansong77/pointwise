@@ -99,7 +99,7 @@ export class LoyaltyAutomationService {
     const member = members.find((m) => m.id === memberId);
     if (!member) return null;
     const codes = codesFor(programCode);
-    const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, OR: [{ program: { code: { in: codes } } }, { currency: { code: { in: codes } } }] }, select: { profileId: true, accountLast4: true } });
+    const accounts = await this.prisma.loyaltyAccount.findMany({ where: { userId, OR: [{ program: { code: { in: codes } } }, { currency: { code: { in: codes } } }] }, select: { profileId: true, accountLast4: true, balance: true } });
     return { member, members, accounts };
   }
 
