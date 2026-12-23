@@ -23,14 +23,17 @@
   "pages": [
     {
       "name": "balance",
-      "url": "https://www.rakuten.com/account/activity",
+      "url": "https://www.rakuten.com/account",
       "record": "CASHBACK",
       "optional": false,
       "fields": {
         "balanceCents": {
           "selector": "[data-testid*=\"cash-back-balance\" i], [class*=\"cashBack\" i]",
           "parse": "money",
-          "optional": false
+          "optional": false,
+          "pageText": [
+            "(?:(?:available|current|your)\\s+(?:[^\\s\\d$]+\\s+){0,2}?(?:cash ?back|cash|earnings|rewards?|payable)(?:\\s+balance)?|(?:cash ?back|cash|earnings|rewards?|payable)\\s+(?:balance|available))\\s*(?:is|:)?\\s*\\$\\s?\\d[\\d,]*(?:\\.\\d{2})?"
+          ]
         },
         "pendingCents": {
           "selector": "[data-testid*=\"pending\" i], [class*=\"pending\" i]",
@@ -40,5 +43,5 @@
       }
     }
   ],
-  "notes": "Starter, not verified: the selectors are best guesses from the public site. Run `bash sync.sh test RAKUTEN`; if a value is missing, `bash sync.sh teach RAKUTEN`. Sign-in page checked on 2026-11-30 (no account): loads and its fields are found."
+  "notes": "Starter, not verified: the selectors are best guesses from the public site. Run `bash sync.sh test RAKUTEN`; if a value is missing, `bash sync.sh teach RAKUTEN`. Sign-in page checked on 2026-11-30 (no account): loads and its fields are found. Address updated on 2026-12-23 from the links on the site itself."
 }

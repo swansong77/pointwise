@@ -20,6 +20,10 @@ export const FieldSchema = z.object({
   regex: z.string().max(400).optional(),
   /** lower-case substring → value (for states such as "Added" → ADDED) */
   map: z.record(z.string(), z.string()).optional(),
+  /** the only values this field can have (a program's tiers); the one the text names is kept, else nothing */
+  oneOf: z.array(z.string().min(1).max(60)).min(1).max(30).optional(),
+  /** when no element gives a value: patterns looked for in the page's visible text (single-value pages only) */
+  pageText: z.array(z.string().min(1).max(600)).max(6).optional(),
   optional: z.boolean().default(false),
 });
 export type RecipeField = z.infer<typeof FieldSchema>;
@@ -33,7 +37,14 @@ export const PageSchema = z
     url: z.string().url(),
     record: z.enum(RECORD_KINDS),
     fields: z.record(z.string(), FieldSchema).optional(),
-    list: z.object({ item: Css, fields: z.record(z.string(), FieldSchema) }).optional(),
+    list: z
+      .object({
+        item: Css,
+        /** items whose text matches are not records (a checking account among the cards) */
+        skip: z.string().max(400).optional(),
+        fields: z.record(z.string(), FieldSchema),
+      })
+      .optional(),
     /** values added to every record from this page (for example { category: 'FREE_NIGHT' }) */
     constants: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
     /** a page that may be missing (for example no certificates) */
@@ -127,6 +138,55 @@ function valid(y: number, mo: number, d: number): string | null {
   return x.getUTCFullYear() === y && x.getUTCMonth() === mo - 1 && x.getUTCDate() === d ? x.toISOString().slice(0, 10) : null;
 }
 
+/**
+ * The first count (points, miles) in a text. Thousands may be grouped by a comma, a dot, a space or an apostrophe, but by
+ * the same one throughout: "12,345 200 bonus" is 12,345, not 12,345,200. Dates, percentages and masked or labelled
+ * account numbers are not counts.
+ */
+function countIn(text: string): { value: number; decimals: boolean } | null {
+  const s = text
+    .replace(/\b\d{1,2}\/\d{1,2}\/\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/g, ' | ')
+    .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b/gi, ' | ')
+    .replace(/\b\d+(?:\.\d+)?\s*%/g, ' | ')
+    .replace(/(?:[*•●]+|#)\s*\d+/g, ' | ');
+  const m = /([-−]?)(\d{1,3}(?:([,. '’])\d{3})(?:\3\d{3})*(?!\d)|\d+)(\.\d{1,2}(?!\d))?/.exec(s);
+  if (!m) return null;
+  const n = Number(m[2].replace(/\D/g, '') + (m[4] ?? ''));
+  return Number.isFinite(n) ? { value: Math.round(m[1] ? -n : n), decimals: !!m[4] } : null;
+}
+
+const literal = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+
+/**
+ * The one of `values` a text names: whole words, the earliest, and of those the longest ("Platinum Pro", not "Platinum").
+ * A tier still to be reached ("5 nights to Platinum") and a label ("Member since 2011") do not count.
+ */
+function namedIn(text: string, values: string[]): string | null {
+  let best: { at: number; value: string } | null = null;
+  for (const v of [...values].sort((a, b) => b.length - a.length)) {
+    const m = new RegExp(`(?<![A-Za-z0-9])(?<!\\b(?:to|until|reach|earn|towards?|next|unlock)\\s(?:(?:tier|level|status)\\s?:?\\s)?)${literal(v)}(?![A-Za-z0-9])(?!\\s+(?:since|number|no\\.|#|id\\b|name|benefits|services))`, 'i').exec(text);
+    if (m && (!best || m.index < best.at)) best = { at: m.index, value: v };
+  }
+  return best?.value ?? null;
+}
+
+/**
+ * Which of the elements a selector matched holds the value: the first that parses, short texts first (a long one is
+ * usually a whole panel). For a field with fixed values, elements that name three or more different ones (a table
+ * of all tiers) say nothing about the member; with two, the first is the member's and the other the next to reach. Failing that, the page's visible text is searched with the field's own patterns.
+ */
+export function chooseText(candidates: Array<string | null>, f: RecipeField, pageText = ''): string | null {
+  const texts = candidates.filter((x): x is string => !!x && !!x.trim());
+  const good = [...texts.filter((x) => x.length <= 80), ...texts.filter((x) => x.length > 80)].filter((x) => parseValue(x, f) !== null);
+  if (good.length && (!f.oneOf || new Set(good.map((x) => parseValue(x, f))).size <= 2)) return good[0];
+  const page = pageText.replace(/\s+/g, ' ');
+  for (const p of f.pageText ?? []) {
+    const m = new RegExp(p, 'i').exec(page);
+    if (m && parseValue(m[0], f) !== null) return m[0];
+  }
+  return null;
+}
+
 /** One raw string from the page → the field's value (null when it does not parse). */
 export function parseValue(raw: string | null, f: RecipeField): string | number | boolean | null {
   if (raw === null) return null;
@@ -138,28 +198,25 @@ export function parseValue(raw: string | null, f: RecipeField): string | number 
   }
   if (f.map) {
     const low = s.toLowerCase();
-    const hit = Object.entries(f.map).find(([k]) => low.includes(k.toLowerCase()));
+    // the longest key wins ("added" before "add"): a recipe stored as jsonb does not keep the order it was written in
+    const hit = Object.entries(f.map)
+      .sort(([a], [b]) => b.length - a.length)
+      .find(([k]) => low.includes(k.toLowerCase()));
     if (hit) return hit[1];
   }
+  if (f.oneOf) return namedIn(s, f.oneOf);
   switch (f.parse) {
     case 'unsigned-number': {
-      if (/^\s*[-−$£€]/.test(s) || /\$\s*\d/.test(s)) return null;
-      const m = /(?<![-$−])\b\d[\d,.\s]*/.exec(s);
-      if (!m) return null;
-      if (/\.\d{2}\b/.test(m[0]) && !/\.\d{3}\b/.test(m[0])) return null;
-      const n = Number(m[0].replace(/[,\s]/g, '').replace(/\.(?=\d{3}\b)/g, ''));
-      return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+      if (/^\s*[-−$£€]/.test(s) || /[$£€]\s*\d/.test(s)) return null;
+      const n = countIn(s);
+      return n === null || n.value < 0 || n.decimals ? null : n.value;
     }
-    case 'number': {
-      const m = /-?\d[\d,.\s]*/.exec(s);
-      if (!m) return null;
-      const n = Number(m[0].replace(/[,\s]/g, '').replace(/\.(?=\d{3}\b)/g, ''));
-      return Number.isFinite(n) ? Math.round(n) : null;
-    }
+    case 'number':
+      return countIn(s)?.value ?? null;
     case 'money': {
-      const m = /-?\d[\d,]*(?:\.\d{1,2})?/.exec(s.replace(/\s/g, ''));
+      const m = /(-?)[$£€]?(-?)(\d[\d,]*(?:\.\d{1,2})?)/.exec(s.replace(/\s/g, '').replace(/−/g, '-'));
       if (!m) return null;
-      const n = Number(m[0].replace(/,/g, ''));
+      const n = Number(m[3].replace(/,/g, '')) * (m[1] || m[2] ? -1 : 1);
       return Number.isFinite(n) ? Math.round(n * 100) : null;
     }
     case 'percent': {
@@ -179,6 +236,9 @@ export function parseValue(raw: string | null, f: RecipeField): string | number 
 
 /** What the browser read for one page: single values, or one map per list item. */
 export type PageRead = { values: Record<string, string | null> } | { items: Array<Record<string, string | null>> };
+
+/** The key a list item's own text is read under (for `skip`); never part of a record. */
+export const ITEM_TEXT = '__text';
 
 export interface PageResult {
   records: RawRecord[];
@@ -208,7 +268,9 @@ export function recordsFromPage(page: RecipePage, read: PageRead, observedAt: Da
   const records: RawRecord[] = [];
   // an empty list is fine on an optional page (no certificates yet); otherwise the item selector probably broke
   if (!read.items.length && !page.optional) missing.push(`${page.name}.items`);
+  const skip = page.list!.skip ? new RegExp(page.list!.skip, 'i') : null;
   for (const item of read.items) {
+    if (skip?.test((item[ITEM_TEXT] ?? '').replace(/\s+/g, ' '))) continue;
     const before = missing.length;
     const data = build(item, page.list!.fields);
     if (missing.length === before) records.push({ kind: page.record, data, observedAt });

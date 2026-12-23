@@ -24,7 +24,7 @@ test.describe('Shopping planner', () => {
     await uiLogin(page, u.email);
     await page.goto('/offers/plan');
 
-    await page.getByLabel('Item (optional)').fill('Hilton stay');
+    await page.getByLabel('Item, SKU, or product URL').fill('Hilton stay');
     await page.locator('#pp-merchant').fill('Hilton');
     await page.locator('#pp-amount').fill('1200');
     await page.locator('#pp-when').fill(isoDate(40));
@@ -61,7 +61,7 @@ test.describe('Shopping planner', () => {
     await apiAddCard(request, u.token, 'contoso-gold');
     await uiLogin(page, u.email);
     await page.goto('/offers/plan');
-    await page.getByLabel('Item (optional)').fill('MacBook Pro');
+    await page.getByLabel('Item, SKU, or product URL').fill('MacBook Pro');
     await page.locator('#pp-amount').fill('2200');
     await page.getByTestId('plan-go').click();
     await expect(page.getByTestId('plans')).toBeVisible();
@@ -77,7 +77,7 @@ test.describe('Shopping planner', () => {
     await expect(go).toBeDisabled();
     await page.locator('#pp-amount').fill('100');
     await expect(go).toBeDisabled();
-    await page.getByLabel('Item (optional)').fill('dinner out');
+    await page.getByLabel('Item, SKU, or product URL').fill('dinner out');
     await expect(go).toBeEnabled();
   });
 });

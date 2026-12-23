@@ -51,7 +51,7 @@ export const FIELDS: Record<ServiceName, FieldDef[]> = {
   ],
 };
 
-const STATE_MAP = { added: 'ADDED', enrolled: 'ADDED', 'added to card': 'ADDED', add: 'AVAILABLE', enroll: 'AVAILABLE', activate: 'AVAILABLE', select: 'AVAILABLE', used: 'USED', redeemed: 'USED', expired: 'EXPIRED' };
+const STATE_MAP = { added: 'ADDED', enrolled: 'ADDED', activated: 'ADDED', 'not added': 'AVAILABLE', 'not enrolled': 'AVAILABLE', 'not activated': 'AVAILABLE', 'added to card': 'ADDED', add: 'AVAILABLE', enroll: 'AVAILABLE', activate: 'AVAILABLE', select: 'AVAILABLE', used: 'USED', redeemed: 'USED', expired: 'EXPIRED' };
 const PAGE_NAME: Record<Kind, string> = { BALANCE: 'balance', STATUS: 'balance', CASHBACK: 'balance', CERTIFICATE: 'certificates', CARD: 'credits', TRACKER: 'credits', ENROLLMENT: 'credits', OFFER: 'offers' };
 const ORDER: Kind[] = ['BALANCE', 'CASHBACK', 'STATUS', 'CERTIFICATE', 'CARD', 'TRACKER', 'ENROLLMENT', 'OFFER'];
 const GENERIC_SIGNED_IN = 'a[href*="logout" i], a[href*="signout" i], a[href*="sign-out" i]';
@@ -134,7 +134,7 @@ export function buildRecipe(meta: RecipeMeta, m: Marks, now = new Date()): Recip
         fields.merchant ??= { selector: ':scope', parse: 'text', regex: '^(.{1,80}?)(?:\\s[-–:|]|$)', optional: false };
         // the merchant names the offer at the program (no offer id is visible on most pages)
         fields.externalKey = { ...fields.merchant, optional: false };
-        fields.state ??= { selector: ':scope', parse: 'text', map: STATE_MAP, regex: '(added|enrolled|used|redeemed|expired|add|enroll|activate)', optional: false };
+        fields.state ??= { selector: ':scope', parse: 'text', map: STATE_MAP, regex: '((?:not )?(?:added|enrolled|activated)|used|redeemed|expired|add|enroll|activate)', optional: false };
       }
       if (d.record === 'TRACKER') fields.usedCents ??= { selector: ':scope', parse: 'money', optional: false };
       p.list = { item: l.item, fields };

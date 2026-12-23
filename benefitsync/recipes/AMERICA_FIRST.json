@@ -29,12 +29,13 @@
       "optional": false,
       "list": {
         "item": "[data-testid*=\"account-tile\" i], [class*=\"account-tile\" i], [class*=\"account-card\" i], [data-testid*=\"account-card\" i], [class*=\"accountTile\" i]",
+        "skip": "^(?!.*\\b(?:credit|charge|visa|mastercard|amex|rewards) ?card\\b)(?!.*\\b(?:visa|mastercard)\\b).*\\b(?:checking|savings|money market|certificate|CDs?|IRA|brokerage|investment|mortgage|home equity|HELOC|(?:auto|personal|student|vehicle) loan|line of credit)\\b",
         "fields": {
           "key": {
             "selector": ":scope",
             "parse": "text",
             "optional": false,
-            "regex": "(?:ending in|\\.\\.\\.|-|\\*)\\s*(\\d{4})"
+            "regex": "(?:ending(?: in| with)?|account|\\.{2,}|…|[•●*]+|\\b[xX]{2,}|(?<!\\d)-|\\()\\s*:?\\s*(\\d{4})(?!\\d)"
           },
           "product": {
             "selector": "h2, h3, [class*=\"card-name\" i], [data-testid*=\"card-name\" i], [class*=\"account-name\" i], [data-testid*=\"account-name\" i]",
@@ -45,11 +46,11 @@
             "selector": ":scope",
             "parse": "text",
             "optional": true,
-            "regex": "(?:ending in|\\.\\.\\.|-|\\*)\\s*(\\d{4})"
+            "regex": "(?:ending(?: in| with)?|account|\\.{2,}|…|[•●*]+|\\b[xX]{2,}|(?<!\\d)-|\\()\\s*:?\\s*(\\d{4})(?!\\d)"
           }
         }
       }
     }
   ],
-  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test AMERICA_FIRST`; if a value is missing, `bash sync.sh teach AMERICA_FIRST`. Username first, then password (checked 2026-12-01)."
+  "notes": "Starter, not verified: the sign-in and account pages and the selectors are best guesses from the public site. Run `bash sync.sh test AMERICA_FIRST`; if a value is missing, `bash sync.sh teach AMERICA_FIRST`. Username first, then password (checked 2026-12-01). Signed out, the account address answered \"not found\" on 2026-12-23: PointWise Sync then reads the page the sign-in leads to."
 }

@@ -1,7 +1,7 @@
 import { RecipeConnector, RunnerBridge, RunnerResult, RunnerResultSchema } from '../../src/connectors/agent/recipe.connector';
 import { BrowserSession, ReadSpec, Snapshot } from '../../src/connectors/agent/browser';
 import { StoredCookie } from '../../src/connectors/agent/driver';
-import { parseDate, parseRecipe, parseValue, Recipe, RECIPE_SCHEMA, recordsFromPage, RecipePage } from '../../src/connectors/agent/recipe';
+import { chooseText, ITEM_TEXT, parseDate, parseRecipe, parseValue, Recipe, RECIPE_SCHEMA, recordsFromPage, RecipePage } from '../../src/connectors/agent/recipe';
 import { addOffer, ensureSignedIn, HumanHelp, isSignedIn, onAccountPage, pick, readPages } from '../../src/connectors/agent/recipe-run';
 import { RawRecord, SyncSignalError } from '../../src/core/types';
 import { testContext } from '../support/context';
@@ -168,6 +168,101 @@ describe('recipe format', () => {
     const required: RecipePage = { ...r.pages[2], optional: false };
     expect(recordsFromPage(required, { items: [] }, now).missing).toEqual(['certificates.items']);
     expect(recordsFromPage(r.pages[2], { items: [] }, now).missing).toEqual([]);
+  });
+});
+
+describe('reading values the way real account pages show them', () => {
+  const f = (parse: 'number' | 'unsigned-number' | 'money' | 'text', extra = {}) => ({ selector: 'x', parse, optional: false, ...extra });
+
+  it('keeps numbers next to each other apart, and skips dates, percentages and masked numbers', () => {
+    expect(parseValue('12,345 10 nights', f('number'))).toBe(12345);
+    expect(parseValue('12,345 200 bonus', f('unsigned-number'))).toBe(12345);
+    expect(parseValue('1 234 567 miles', f('number'))).toBe(1234567);
+    expect(parseValue('As of 12/01/2026: 45,000', f('number'))).toBe(45000);
+    expect(parseValue('As of Dec 1, 2026 45,000', f('number'))).toBe(45000);
+    expect(parseValue('Card ••••1234 · 8,000 points', f('unsigned-number'))).toBe(8000);
+    expect(parseValue('10% bonus on 500', f('number'))).toBe(500);
+    expect(parseValue('-1,200', f('number'))).toBe(-1200);
+    expect(parseValue('1234.56', f('unsigned-number'))).toBeNull();
+    expect(parseValue('12,345 points ($61)', f('unsigned-number'))).toBeNull();
+    expect(parseValue('-$5.25', f('money'))).toBe(-525);
+  });
+
+  it('maps states by the longest word, in whatever order the database returned the map', () => {
+    // Postgres jsonb sorts keys by length: "add" comes back before "added"
+    const map = { add: 'AVAILABLE', used: 'USED', added: 'ADDED', activate: 'AVAILABLE', activated: 'ADDED', 'not added': 'AVAILABLE' };
+    expect(['Added', 'Add', 'Activated', 'Activate', 'Not added', 'Used'].map((s) => parseValue(s, f('text', { map })))).toEqual(['ADDED', 'AVAILABLE', 'ADDED', 'AVAILABLE', 'AVAILABLE', 'USED']);
+  });
+
+  it('names a tier as a whole word, the longest one, and not a label or a tier still to reach', () => {
+    const t = (s: string) => parseValue(s, f('text', { oneOf: ['Member', 'Gold', 'Platinum', 'Platinum Pro', 'Titanium Elite'] }));
+    expect(t('Platinum Pro')).toBe('Platinum Pro');
+    expect(t('PLATINUM member')).toBe('Platinum');
+    expect(t('Member since 2011 · Titanium Elite')).toBe('Titanium Elite');
+    expect(t('10 nights to Platinum. You are Gold')).toBe('Gold');
+    expect(t('Next tier: Platinum')).toBeNull();
+    expect(t('Goldman')).toBeNull();
+    expect(t('Member number 123')).toBeNull();
+  });
+
+  it('takes the first element that parses, and the page text only when none does', () => {
+    const bal = f('unsigned-number', { pageText: ['available points:? [\\d,]+'] });
+    expect(chooseText(['Points balance', '', null, '12,345'], bal)).toBe('12,345');
+    expect(chooseText(['a long panel '.repeat(10) + '99', '12,345'], bal)).toBe('12,345');
+    expect(chooseText(['Points balance'], bal, 'Hello.  Available\npoints: 7,500 ')).toBe('Available points: 7,500');
+    expect(chooseText(['Points balance'], bal, 'nothing here')).toBeNull();
+    // a table of every tier says nothing about the member; one name repeated does
+    const tier = f('text', { oneOf: ['Gold', 'Silver', 'Diamond'], pageText: ['your status: \\w+'] });
+    expect(chooseText(['Silver', 'Gold', 'Diamond'], tier, '')).toBeNull();
+    expect(chooseText(['Silver', 'Gold', 'Diamond'], tier, 'Your status: Gold')).toBe('Your status: Gold');
+    expect(chooseText(['Gold', 'Diamond'], tier)).toBe('Gold'); // the member's tier, then the next one
+    expect(chooseText(['Gold', 'Gold member'], tier)).toBe('Gold');
+  });
+
+  it('leaves out list items the recipe skips, without calling the list broken', () => {
+    const page: RecipePage = { name: 'c', url: `${B}/a`, record: 'CARD', optional: false, list: { item: 'li', skip: 'checking', fields: { product: { selector: 'h2', parse: 'text', optional: false } } } };
+    const r = recordsFromPage(page, { items: [{ product: 'Everyday', [ITEM_TEXT]: 'Everyday\nChecking' }, { product: 'Gold', [ITEM_TEXT]: 'Gold Card' }] }, new Date());
+    expect(r.records.map((x) => x.data)).toEqual([{ product: 'Gold' }]);
+    expect(recordsFromPage(page, { items: [{ product: 'E', [ITEM_TEXT]: 'Checking' }] }, new Date())).toEqual({ records: [], missing: [] });
+  });
+});
+
+describe('an account address the site no longer has (404)', () => {
+  const now = new Date();
+  /** signed in or not, `/account` is gone; signing in leads to `/home`, which shows the balance */
+  const moved = (signedIn: boolean, home = true) => {
+    let url = `${B}/home`;
+    const gotos: string[] = [];
+    const snap = (): Snapshot => ({ url, status: url === `${B}/account` || (!home && url === `${B}/home`) ? 404 : 200, html: '' });
+    const s = {
+      goto: async (u: string) => (gotos.push((url = u)), snap()),
+      snapshot: async () => snap(),
+      exists: async (sel: string) => sel === '#me' && signedIn && snap().status === 200,
+      read: async (x: ReadSpec) => (url === `${B}/home` && x.selector === '#points' ? '9,000' : null),
+      readList: async () => [],
+    } as unknown as BrowserSession;
+    return { s, gotos };
+  };
+
+  it('is not a signed-in page', async () => {
+    const m = moved(false);
+    await m.s.goto(`${B}/account`);
+    expect(await isSignedIn(m.s, recipe())).toBe(false);
+    await sig(ensureSignedIn(moved(false).s, recipe(), { now }), 'SESSION_EXPIRED');
+  });
+
+  it('reads the page the sign-in led to instead, and says so when there is none', async () => {
+    const m = moved(true);
+    const out = await readPages(m.s, { ...recipe(), pages: [recipe().pages[0]] }, { now });
+    expect(out.records[0].data).toEqual({ balance: 9000 });
+    expect(m.gotos).toEqual([`${B}/account`, `${B}/home`]);
+    const e = await sig(readPages(moved(true, false).s, { ...recipe(), pages: [recipe().pages[0]] }, { now }), 'UNAVAILABLE');
+    expect(e.message).toMatch(/balance|page not found/);
+  });
+
+  it('does not fill in a sign-in form when the sign-in address shows the member signed in', async () => {
+    const m = moved(true);
+    expect(await ensureSignedIn(m.s, recipe(), { credentials: { username: 'me', password: 'pw' }, now })).toBe('LOGIN');
   });
 });
 

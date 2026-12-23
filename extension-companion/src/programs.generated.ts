@@ -33,7 +33,7 @@ export const PROGRAMS: ProgramInfo[] = [
       "ATMOS_POINTS"
     ],
     "refresh": {
-      "url": "https://www.alaskaair.com/account/overview",
+      "url": "https://www.alaskaair.com/atmosrewards/account/overview",
       "auto": true
     },
     "tuned": true
@@ -214,7 +214,7 @@ export const PROGRAMS: ProgramInfo[] = [
       "hawaiianairlines.com"
     ],
     "refresh": {
-      "url": "https://www.hawaiianairlines.com/my-account",
+      "url": "https://www.alaskaair.com/atmosrewards/account/overview",
       "auto": true
     },
     "tuned": true
@@ -983,7 +983,7 @@ export const PROGRAMS: ProgramInfo[] = [
       "rakuten.com"
     ],
     "refresh": {
-      "url": "https://www.rakuten.com/account/activity",
+      "url": "https://www.rakuten.com/account",
       "auto": true
     },
     "tuned": true

@@ -28,7 +28,13 @@ export async function apiFetch<T>(path: string, init: RequestInit & { token?: st
   });
   if (res.status === 204) return undefined as T;
   const text = await res.text();
-  const data = text ? JSON.parse(text) : undefined;
+  let data;
+  try {
+    data = text ? JSON.parse(text) : undefined;
+  } catch {
+    // not the API's answer: the proxy in front of it says "Internal Server Error" when the API is down or too slow
+    throw new ApiError(res.ok ? 502 : res.status, 'PointWise did not answer properly. It may be restarting or still working: wait a moment, then reload the page.');
+  }
   if (!res.ok) {
     const msg = Array.isArray(data?.message) ? data.message.join(', ') : (data?.message ?? res.statusText);
     throw new ApiError(res.status, msg);

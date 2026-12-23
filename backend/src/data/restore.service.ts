@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { randomBytes } from 'crypto';
 import { encryptSecret } from '../common/crypto';
 import { PrismaService } from '../common/prisma.service';
 import { BackupHeader, DigestBook, manifestProblems, parseLine, rowLine } from '../domain/backup-format';
@@ -29,6 +30,12 @@ export interface RestoreResult {
 
 const delegateName = (model: string) => model.charAt(0).toLowerCase() + model.slice(1);
 const BATCH = 500;
+
+/**
+ * Stands in for a required secret the backup had to leave out (it did not decrypt on the old server either). Random, never
+ * empty: an empty two-step secret would have codes anyone can work out. The member enters the real one again.
+ */
+const unknownSecret = () => [...randomBytes(32)].map((b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b & 31]).join('');
 
 /**
  * Restores a backup into this database. It checks the whole file first (a wrong passphrase or damage is found before
@@ -113,7 +120,10 @@ export class RestoreService {
           }
           book.add(line.m, rowLine(line.m, line.r));
           const encoded = { ...(line.r as Record<string, never>) };
-          for (const c of SECRET_COLUMNS[line.m] ?? []) if (typeof encoded[c] === 'string') encoded[c] = encryptSecret(encoded[c] as unknown as string, secretKeyFor(line.m)) as never;
+          for (const c of SECRET_COLUMNS[line.m] ?? []) {
+            if (typeof encoded[c] === 'string') encoded[c] = encryptSecret(encoded[c] as unknown as string, secretKeyFor(line.m)) as never;
+            else if (meta.fields.find((f) => f.name === c)?.isRequired) encoded[c] = encryptSecret(unknownSecret(), secretKeyFor(line.m)) as never;
+          }
           const idField = meta.fields.find((f) => f.isId)!.name;
           const defers = deferred.filter((d) => d.model === line.m);
           const data = decodeRow(meta, encoded);

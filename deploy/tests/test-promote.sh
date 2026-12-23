@@ -28,7 +28,9 @@ while [ \$# -gt 0 ]; do
   case "\$1" in -o|-i|-p|-l) shift 2 ;; -t|-T|-q|-N) shift ;; *) break ;; esac
 done
 shift   # the host
-exec $SH -c "\$*"
+# the script puts the server's own folders first in PATH; the fakes stay ahead of them, or a Mac with the real Tailscale would use it
+cmd="\$*"
+exec $SH -c "\${cmd/export PATH=/export PATH=$TMP/bin:}"
 FAKE
 REAL_DOCKER="$(command -v docker)"
 cat > "$TMP/bin/docker" <<FAKE

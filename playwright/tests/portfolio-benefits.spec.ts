@@ -68,6 +68,9 @@ test.describe('Portfolio & benefits', () => {
     await form.getByLabel('Resets').selectOption('QUARTERLY');
     await form.getByLabel('Amount per period ($)').fill('15');
     await form.getByRole('button', { name: 'Add benefit' }).click();
+    // in the last 30 days of a quarter it is listed under Expiring instead of Available
+    await expect(page.getByRole('button', { name: /^(Available|Expiring) \(1\)/ })).toBeVisible();
+    await page.getByRole('button', { name: /^(Available|Expiring) \(1\)/ }).click();
     await expect(page.getByTestId('benefit-row').filter({ hasText: 'Cell phone protection credit' })).toContainText('Quarterly');
   });
 

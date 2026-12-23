@@ -53,9 +53,11 @@ test.describe('Universal search', () => {
     const settled = page.waitForResponse((r) => r.url().includes('/search/suggest?q=expir'));
     await box.fill('expir'); // a page, by the start of its name
     await settled;
-    await expect(list.getByRole('option').filter({ hasText: 'Expirations' })).toBeVisible();
-    await box.press('ArrowDown');
-    await box.press('ArrowDown');
+    // two pages match now: the offers' "Expirations" and "Points Expirations"
+    const wanted = list.getByRole('option', { name: /^Page Expirations/ });
+    await expect(wanted).toBeVisible();
+    for (let i = 0; i < 8 && (await wanted.getAttribute('aria-selected')) !== 'true'; i++) await box.press('ArrowDown');
+    await expect(wanted).toHaveAttribute('aria-selected', 'true');
     await box.press('Enter');
     await expect(page).toHaveURL(/\/offers\/expirations/);
     await expect(page.getByRole('dialog')).toBeHidden();
@@ -113,7 +115,8 @@ test.describe('Universal search', () => {
     const box = page.getByRole('combobox');
     await box.fill('purple monkey');
     await box.press('Enter');
-    await expect(page.getByTestId('search-summary')).toContainText('could not tell');
+    await expect(page.getByTestId('search-summary')).toContainText(/could not tell|I can answer questions about/);
+    // (the second wording is the offline model's: since v2 a permitted model may suggest where to look)
     // the answer claims no confidence (the page behind the dialog may show the briefing's own confidence)
     await expect(page.getByRole('dialog').getByText(/Confidence/)).toHaveCount(0);
     await page.getByRole('link', { name: 'Ask the assistant' }).click();

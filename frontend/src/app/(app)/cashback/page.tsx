@@ -98,10 +98,10 @@ function Lookup() {
           }}
         >
           <Field label="Store" htmlFor="cb-merchant">
-            <Input id="cb-merchant" value={f.merchant} onChange={(e) => setF({ ...f, merchant: e.target.value })} placeholder="Target, Hilton…" required />
+            <Input id="cb-merchant" value={f.merchant} onChange={(e) => { const merchant = e.target.value; setF((x) => ({ ...x, merchant })); }} placeholder="Target, Hilton…" required />
           </Field>
           <Field label="Amount ($)" htmlFor="cb-amount">
-            <Input id="cb-amount" type="number" min={1} value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} required />
+            <Input id="cb-amount" type="number" min={1} value={f.amount} onChange={(e) => { const amount = e.target.value; setF((x) => ({ ...x, amount })); }} required />
           </Field>
           <Button type="submit" loading={busy}>
             Find the best site

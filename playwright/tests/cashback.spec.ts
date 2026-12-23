@@ -100,7 +100,7 @@ test('the administrator adds, imports and reads rates; a household picks its sit
   await axe(u);
 
   await u.goto('/offers/plan');
-  await u.getByLabel('Merchant').fill('Hilton');
+  await u.getByLabel('Merchant', { exact: true }).fill('Hilton');
   await u.getByLabel('Amount ($)').fill('500');
   await u.getByTestId('plan-go').click();
   const card = u.getByTestId('cashback-card');
@@ -114,8 +114,11 @@ test('the administrator adds, imports and reads rates; a household picks its sit
 
   // the lookup on the sites page gives the same answer
   await u.goto('/cashback');
+  // what is typed before the page's scripts run is lost
+  await u.waitForLoadState('networkidle');
   await u.getByLabel('Store').fill('Hilton');
   await u.getByLabel('Amount ($)').fill('500');
+  await expect(u.getByLabel('Store')).toHaveValue('Hilton');
   await u.getByRole('button', { name: 'Find the best site' }).click();
   await expect(u.getByTestId('cashback-pick')).toContainText('Rakuten');
   await ctx.close();

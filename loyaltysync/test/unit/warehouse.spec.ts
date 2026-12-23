@@ -56,6 +56,7 @@ describe('LoyaltySync WarehouseService updates', () => {
         update: jest.fn().mockResolvedValue(acct),
       },
       subAccountSnapshot: {
+        findUnique: jest.fn().mockResolvedValue(null),
         upsert: jest.fn().mockResolvedValue({}),
       },
       balanceSnapshot: {
@@ -87,5 +88,16 @@ describe('LoyaltySync WarehouseService updates', () => {
         ]),
       }),
     }));
+
+    // the same cards with the same balances, read again: no new snapshot and no event
+    tx.loyaltyAccount.upsert.mockResolvedValue({ ...acct, balance: 120540 });
+    tx.loyaltyAccount.findUnique.mockResolvedValue({ ...acct, balance: 120540 });
+    tx.subAccountSnapshot.findUnique.mockResolvedValue({ label: 'Sapphire Reserve', balance: 120540, pendingBalance: null, status: 'ACTIVE' } as never);
+    const again = await svc.apply({ tenantId: 't1', memberId: 'm1', linkId: 'l2', tier: 'AGENT', reliability: 70, now }, [
+      { provider: 'CHASE_UR', entity: 'SUB_ACCOUNT', field: 'cardBalance', value: { externalKey: 'card:1369', subType: 'CARD', label: 'Sapphire Reserve', last4: '1369', balance: 120540 }, rule: 'r1', ruleConfidence: 95, observedAt: now },
+    ]);
+    expect(again.changes).toBe(0);
+    expect(tx.balanceSnapshot.create).toHaveBeenCalledTimes(1);
+    expect(outbox.enqueue).toHaveBeenCalledTimes(1);
   });
 });
